@@ -11,6 +11,7 @@ import type { CreateRegister, Register } from '../shared/street.ts';
 import type { ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { Series } from './series.ts';
+import { inPlace, type Codec } from './squeeze.ts';
 import type { SavedWorld, Vault, WorldMeta } from './storage.ts';
 import { createHistoryClient, createRegister } from './wiring.ts';
 
@@ -124,7 +125,7 @@ export class Session {
     this.id = saved?.meta.id ?? `${history.seed}-${Date.now().toString(36)}`;
     this.status = { ...history.status };
     this.live = this.shown = history.snapshot;
-    this.keyframes = new Keyframes(shell.earth);
+    this.keyframes = new Keyframes(shell.earth, shell.codec);
     this.series = new Series(saved?.data.series);
     if (saved) {
       this.keyframes.frames = saved.frames.slice().sort((a, b) => a.year - b.year);
@@ -689,6 +690,8 @@ export class Shell {
     readonly vault: Vault,
     /** Where histories and registers come from. Tests pass their own; the page uses the wiring. */
     private readonly sources: { createHistoryClient: CreateHistoryClient; createRegister: CreateRegister } = { createHistoryClient, createRegister },
+    /** What packs the keyframes. The page passes one that works in a worker. */
+    readonly codec: Codec = inPlace,
   ) {}
 
   async refresh(): Promise<void> {

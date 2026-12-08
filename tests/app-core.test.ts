@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { ago, area, coordinates, count, list, money, percent, short } from '../src/app/format.ts';
-import { Keyframes, squeeze, unsqueeze } from '../src/app/keyframes.ts';
+import { Keyframes } from '../src/app/keyframes.ts';
 import { Series } from '../src/app/series.ts';
+import { squeeze, unsqueeze } from '../src/app/squeeze.ts';
 import { memoryVault, type SavedWorld } from '../src/app/storage.ts';
 import { ageOf, positionOf, secondsAt, ticks, yearAtPosition, yearAtSeconds } from '../src/app/timeline.ts';
 import { readEarth } from '../src/earth/node.ts';

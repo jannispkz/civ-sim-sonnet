@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import { App } from './App.tsx';
 import { Shell } from './session.ts';
+import { workerCodec } from './squeeze.ts';
 import { openVault } from './storage.ts';
 import './styles.css';
 import { secondsAt, yearAtSeconds } from './timeline.ts';
@@ -9,7 +10,7 @@ import { loadEarth } from './wiring.ts';
 const root = document.getElementById('app')!;
 root.innerHTML = '<p class="loading">Drawing the Earth</p>';
 const earth = await loadEarth();
-const shell = new Shell(earth, openVault());
+const shell = new Shell(earth, openVault(), undefined, workerCodec());
 root.textContent = '';
 render(<App shell={shell} />, root);
 

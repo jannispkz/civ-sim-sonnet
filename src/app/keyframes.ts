@@ -6,6 +6,7 @@ import { Flag, type Earth } from '../shared/earth.ts';
 import { CELLS, cellAreaKm2 } from '../shared/grid.ts';
 import type { Route, WorldSnapshot } from '../shared/world.ts';
 import { routeSignature } from '../atlas/scene.ts';
+import { inPlace, type Codec } from './squeeze.ts';
 import { secondsAt } from './timeline.ts';
 
 export interface Keyframe {
@@ -31,25 +32,6 @@ const SLICE = 60000;
 
 const breathe = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function through(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
-  const piped = new Blob([bytes as BlobPart]).stream().pipeThrough(stream as ReadableWritablePair<Uint8Array, Uint8Array>);
-  return new Uint8Array(await new Response(piped).arrayBuffer());
-}
-
-/** One byte says whether the rest is deflated, for runtimes without compression streams. */
-export async function squeeze(bytes: Uint8Array): Promise<Uint8Array> {
-  const out = typeof CompressionStream === 'function' ? await through(bytes, new CompressionStream('deflate-raw')) : bytes;
-  const packed = new Uint8Array(out.length + 1);
-  packed[0] = out === bytes ? 0 : 1;
-  packed.set(out, 1);
-  return packed;
-}
-
-export async function unsqueeze(packed: Uint8Array): Promise<Uint8Array> {
-  const body = packed.subarray(1);
-  return packed[0] === 1 ? through(body, new DecompressionStream('deflate-raw')) : body;
-}
-
 const text = new TextEncoder();
 const untext = new TextDecoder();
 
@@ -65,7 +47,10 @@ export class Keyframes {
   private unpacked: { key: string; routes: Route[] } | null = null;
   budget = BUDGET;
 
-  constructor(earth: Earth) {
+  constructor(
+    earth: Earth,
+    private readonly codec: Codec = inPlace,
+  ) {
     let count = 0;
     for (let c = 0; c < CELLS; c++) if (earth.flags[c] & Flag.Land) count++;
     this.land = new Uint32Array(count);
@@ -147,9 +132,9 @@ export class Keyframes {
         this.sinceRoutes = 0;
         const lean = snapshot.routes.map((r) => ({ kind: r.kind, weight: Math.round(r.weight * 100) / 100, points: r.points.map((v) => Math.round(v * 100) / 100) }));
         await breathe();
-        this.routes.set(key, await squeeze(text.encode(JSON.stringify(lean))));
+        this.routes.set(key, await this.codec.squeeze(text.encode(JSON.stringify(lean))));
       }
-      const frame: Keyframe = { year: snapshot.year, bytes: await squeeze(await this.pack(snapshot)), routes: key };
+      const frame: Keyframe = { year: snapshot.year, bytes: await this.codec.squeeze(await this.pack(snapshot)), routes: key };
       // A world that was loaded and run again from an earlier year replaces what it had kept.
       this.frames = this.frames.filter((f) => f.year < frame.year);
       this.frames.push(frame);
@@ -182,11 +167,11 @@ export class Keyframes {
 
   /** Rebuilds a snapshot that the map can show. Counts of people are rounded by the density byte. */
   async decode(frame: Keyframe): Promise<WorldSnapshot> {
-    const raw = await unsqueeze(frame.bytes);
+    const raw = await this.codec.unsqueeze(frame.bytes);
     const length = new DataView(raw.buffer, raw.byteOffset).getUint32(0, true);
     const meta = JSON.parse(untext.decode(raw.subarray(4, 4 + length))) as Omit<WorldSnapshot, 'cells' | 'routes'>;
     const stored = this.routes.get(frame.routes);
-    if (this.unpacked?.key !== frame.routes) this.unpacked = { key: frame.routes, routes: stored ? (JSON.parse(untext.decode(await unsqueeze(stored))) as Route[]) : [] };
+    if (this.unpacked?.key !== frame.routes) this.unpacked = { key: frame.routes, routes: stored ? (JSON.parse(untext.decode(await this.codec.unsqueeze(stored))) as Route[]) : [] };
     const routes = this.unpacked.routes;
     const land = this.land;
     const n = land.length;
