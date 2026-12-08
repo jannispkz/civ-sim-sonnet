@@ -1,0 +1,709 @@
+/**
+ * The map: a WebGL2 picture of the Earth and of one snapshot of history on it.
+ *
+ * The ground (land, sea and the layer's colours) is the costly part, so it is painted into a
+ * picture of its own and only repainted when the view or the world changes. Lines, settlements,
+ * markers and names are cheap and are drawn over it every frame.
+ */
+import { Flag, type Earth } from '../shared/earth.ts';
+import { HEIGHT, WIDTH, cellAt } from '../shared/grid.ts';
+import type { RouteKind, WorldSnapshot } from '../shared/world.ts';
+import { bakeNoise, bakeStatic, type StaticLayers } from './bake.ts';
+import { Camera, wrapLon } from './camera.ts';
+import { QuadBuffer, Shader, Texture, type GL } from './gl.ts';
+import { Labels } from './labels.ts';
+import { LAYERS, RAMPS, type Layer, type Rgb } from './layers.ts';
+import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
+import {
+  BLIT_FRAGMENT,
+  FULLSCREEN_VERTEX,
+  GROUND_FRAGMENT,
+  LABEL_FRAGMENT,
+  LABEL_VERTEX,
+  LINE_FRAGMENT,
+  LINE_VERTEX,
+  MARKER_FRAGMENT,
+  MARKER_VERTEX,
+  PATH_SAMPLES,
+  SPRITE_FRAGMENT,
+  SPRITE_VERTEX,
+} from './shaders.ts';
+
+const MASK_WIDTH = 4096;
+const MASK_HEIGHT = 2048;
+const ATLAS = 2048;
+export const MAX_MARKERS = 30000;
+
+export interface Pick {
+  lon: number;
+  lat: number;
+  cell: number;
+  land: boolean;
+  /** A settlement under the pointer, if any. */
+  city: PlacedCity | null;
+}
+
+interface Ripple {
+  lon: number;
+  lat: number;
+  color: Rgb;
+  born: number;
+}
+
+interface LineBatch {
+  buffer: QuadBuffer;
+  vao: WebGLVertexArrayObject;
+  /** The weights below which this kind of line is left out at some zoom, falling. */
+  thresholds: number[];
+  sorted: SortedSegments | null;
+}
+
+/** The weight classes of each kind of line. They match the least weights `frame` asks for. */
+const LINE_CLASSES: Record<RouteKind | 'river', number[]> = {
+  river: [0.9, 0.4],
+  sea: [0.55, 0.3],
+  track: [],
+  road: [0.45, 0.2],
+  rail: [0.5, 0.25],
+  air: [0.35],
+};
+
+export interface MapStats {
+  /** Share of full sharpness the ground was last painted at. */
+  quality: number;
+  markers: number;
+  labels: number;
+  cities: number;
+  groundPaints: number;
+  frames: number;
+}
+
+export function webgl2(canvas: HTMLCanvasElement): GL | null {
+  if (typeof WebGL2RenderingContext === 'undefined') return null;
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  return gl instanceof WebGL2RenderingContext ? gl : null;
+}
+
+export class AtlasMap {
+  readonly camera = new Camera();
+  readonly stats: MapStats = { quality: 1, markers: 0, labels: 0, cities: 0, groundPaints: 0, frames: 0 };
+  /** Marker speed: 0 stops them, 1 is watching pace. */
+  motion = 1;
+  /** Fill the map with exactly `MAX_MARKERS` markers, for measuring. */
+  crowd = false;
+  /** For measuring only: bits that leave out lines (1), settlements (2), markers (4) and labels (8). */
+  mute = 0;
+
+  private readonly gl: GL;
+  private readonly statics: StaticLayers;
+  private readonly packer: CellPacker;
+  private readonly labels: Labels;
+  private readonly landMask: Uint8Array;
+  private dpr = 1;
+  private layer: Layer = 'natural';
+  private world: WorldSnapshot | null = null;
+  private pending: WorldSnapshot | null = null;
+  private stage = 0;
+  private placed: PlacedCity[] = [];
+  private routeMark = -1;
+  private selection: { lon: number; lat: number } | null = null;
+  private ripples: Ripple[] = [];
+  private last = 0;
+  private groundDirty = true;
+  private sharpenAt = Infinity;
+  private quality = 1;
+  private slow = 0;
+  private fast = 0;
+  private retryAfter = 2;
+  private sinceDrop = 0;
+  private clocks = new Float32Array(5);
+  private disposed = false;
+  private paintedLast = false;
+  private redraw = true;
+
+  private readonly ground: Shader;
+  private readonly blit: Shader;
+  private readonly lines: Shader;
+  private readonly markers: Shader;
+  private readonly sprites: Shader;
+  private readonly text: Shader;
+  private readonly tex: {
+    mask: Texture;
+    base: Texture;
+    terrain: Texture;
+    human: Texture;
+    social: Texture;
+    density: Texture;
+    noise: Texture;
+    palette: Texture;
+    polity: Texture;
+    category: Texture;
+    paths: Texture | null;
+    text: Texture;
+  };
+  private readonly palette = new Uint8Array(256 * 256 * 4);
+  private target: { texture: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number } | null = null;
+  private painted = { width: 1, height: 1 };
+  private readonly rivers: LineBatch;
+  private readonly routes: Record<RouteKind, LineBatch>;
+  private readonly markerBuffer: QuadBuffer;
+  private readonly markerVao: WebGLVertexArrayObject;
+  private readonly spriteBuffer: QuadBuffer;
+  private readonly spriteVao: WebGLVertexArrayObject;
+  private readonly overlayBuffer: QuadBuffer;
+  private readonly overlayVao: WebGLVertexArrayObject;
+  private readonly labelBuffer: QuadBuffer;
+  private readonly labelVao: WebGLVertexArrayObject;
+  private spriteData = new Float32Array(12 * 1024);
+  private readonly overlayData = new Float32Array(12 * 40);
+
+  constructor(
+    readonly canvas: HTMLCanvasElement,
+    readonly earth: Earth,
+    gl: GL,
+  ) {
+    this.gl = gl;
+    this.statics = bakeStatic(earth);
+    this.packer = new CellPacker(this.statics);
+
+    this.ground = new Shader(gl, FULLSCREEN_VERTEX, GROUND_FRAGMENT);
+    this.blit = new Shader(gl, FULLSCREEN_VERTEX, BLIT_FRAGMENT);
+    this.lines = new Shader(gl, LINE_VERTEX, LINE_FRAGMENT);
+    this.markers = new Shader(gl, MARKER_VERTEX, MARKER_FRAGMENT);
+    this.sprites = new Shader(gl, SPRITE_VERTEX, SPRITE_FRAGMENT);
+    this.text = new Shader(gl, LABEL_VERTEX, LABEL_FRAGMENT);
+
+    const cells = { width: WIDTH, height: HEIGHT, repeatX: true };
+    const rgba = { internal: gl.RGBA8, format: gl.RGBA, type: gl.UNSIGNED_BYTE };
+    const ids = { internal: gl.R16UI, format: gl.RED_INTEGER, type: gl.UNSIGNED_SHORT, filter: gl.NEAREST };
+    const mask = drawMask(earth);
+    this.landMask = mask.land;
+    this.tex = {
+      mask: new Texture(gl, { width: MASK_WIDTH, height: MASK_HEIGHT, internal: gl.RG8, format: gl.RG, type: gl.UNSIGNED_BYTE, repeatX: true, mipmaps: true }, mask.pixels),
+      base: new Texture(gl, { ...cells, ...rgba }, this.statics.base),
+      terrain: new Texture(gl, { ...cells, ...rgba }, this.statics.terrain),
+      human: new Texture(gl, { ...cells, ...rgba, mipmaps: true }, this.packer.human),
+      social: new Texture(gl, { ...cells, ...rgba }, this.packer.social),
+      density: new Texture(gl, { ...cells, internal: gl.R8, format: gl.RED, type: gl.UNSIGNED_BYTE }, this.packer.density),
+      noise: new Texture(gl, { width: 256, height: 256, ...rgba, repeatX: true, repeatY: true, mipmaps: true }, bakeNoise(256)),
+      palette: new Texture(gl, { width: 256, height: 256, ...rgba, filter: gl.NEAREST }, this.palette),
+      polity: new Texture(gl, { ...cells, ...ids }, this.packer.polity),
+      category: new Texture(gl, { ...cells, ...ids }, this.packer.category),
+      paths: null,
+      text: new Texture(gl, { width: ATLAS, height: ATLAS, ...rgba }, null),
+    };
+
+    this.rivers = this.lineBatch(LINE_CLASSES.river);
+    this.setLines(this.rivers, riverSegments(earth));
+    this.routes = Object.fromEntries(ROUTE_KINDS.map((k) => [k, this.lineBatch(LINE_CLASSES[k])])) as Record<RouteKind, LineBatch>;
+    this.markerBuffer = new QuadBuffer(gl, 4);
+    this.markerVao = this.markerBuffer.layout([[0, 4]]);
+    this.spriteBuffer = new QuadBuffer(gl, 12);
+    this.spriteVao = this.spriteBuffer.layout([
+      [0, 4],
+      [1, 4],
+      [2, 4],
+    ]);
+    this.overlayBuffer = new QuadBuffer(gl, 12);
+    this.overlayVao = this.overlayBuffer.layout([
+      [0, 4],
+      [1, 4],
+      [2, 4],
+    ]);
+    this.labelBuffer = new QuadBuffer(gl, 10);
+    this.labelVao = this.labelBuffer.layout([
+      [0, 4],
+      [1, 4],
+      [2, 2],
+    ]);
+
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.labels = new Labels(earth, ATLAS, this.dpr, this.onLand, (w, h) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      return c;
+    });
+    this.labels.onRaster = (x, y, image) => {
+      gl.bindTexture(gl.TEXTURE_2D, this.tex.text.texture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, image.width, image.height, gl.RGBA, gl.UNSIGNED_BYTE, image.data);
+    };
+    this.resize();
+  }
+
+  private lineBatch(thresholds: number[]): LineBatch {
+    const buffer = new QuadBuffer(this.gl, 8);
+    return {
+      buffer,
+      vao: buffer.layout([
+        [0, 4],
+        [1, 4],
+      ]),
+      thresholds,
+      sorted: null,
+    };
+  }
+
+  private setLines(batch: LineBatch, segments: Float32Array): void {
+    batch.sorted = sortSegments(segments, batch.thresholds);
+    batch.buffer.set(batch.sorted.data);
+  }
+
+  /** Matches the drawing surface to the element's size. Returns whether it changed. */
+  resize(): boolean {
+    const box = this.canvas.getBoundingClientRect();
+    const width = Math.max(1, Math.round(box.width * this.dpr));
+    const height = Math.max(1, Math.round(box.height * this.dpr));
+    if (this.canvas.width === width && this.canvas.height === height && this.target) return false;
+    this.canvas.width = width;
+    this.canvas.height = height;
+    this.camera.resize(box.width, box.height);
+    const gl = this.gl;
+    if (this.target) {
+      gl.deleteTexture(this.target.texture);
+      gl.deleteFramebuffer(this.target.frame);
+    }
+    const texture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const frame = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.target = { texture, frame, width, height };
+    this.groundDirty = true;
+    return true;
+  }
+
+  /** Shows a snapshot. The work is spread over the next few frames. */
+  setWorld(snapshot: WorldSnapshot): void {
+    if (snapshot === this.world || snapshot === this.pending) return;
+    this.pending = snapshot;
+    this.stage = 0;
+  }
+
+  setLayer(layer: Layer): void {
+    if (layer === this.layer) return;
+    this.layer = layer;
+    this.labels.setTone(layer === 'night' ? 'night' : 'day');
+    if (this.world) this.uploadCategory(this.world);
+    this.groundDirty = true;
+  }
+
+  setSelection(place: { lon: number; lat: number } | null): void {
+    this.selection = place;
+    this.redraw = true;
+  }
+
+  /** A ripple where something just happened. */
+  ripple(lon: number, lat: number, color: Rgb): void {
+    if (this.ripples.length > 30) this.ripples.shift();
+    this.ripples.push({ lon, lat, color, born: this.last });
+    this.redraw = true;
+  }
+
+  /** What is under a point of the screen. */
+  pick(x: number, y: number): Pick {
+    const [lon, lat] = this.camera.toWorld(x, y);
+    const cell = cellAt(lon, Math.max(-89.99, Math.min(89.99, lat)));
+    let city: PlacedCity | null = null;
+    let best = Infinity;
+    const px = this.camera.scale;
+    for (const p of this.placed) {
+      if (px < p.minPx) continue;
+      const [cx, cy] = this.camera.toScreen(p.lon, p.lat);
+      const reach = Math.max(p.radius + 6, Math.min(60, p.footprint * px));
+      const d = Math.hypot(cx - x, cy - y);
+      if (d < reach && d / reach < best) {
+        best = d / reach;
+        city = p;
+      }
+    }
+    return { lon, lat, cell, land: (this.earth.flags[cell] & Flag.Land) !== 0, city };
+  }
+
+  /** Where a settlement is drawn (not the middle of its cell). */
+  cityPlace(id: number): { lon: number; lat: number } | null {
+    const p = this.placed.find((c) => c.city.id === id);
+    return p ? { lon: p.lon, lat: p.lat } : null;
+  }
+
+  visibleLabels(): string[] {
+    return this.labels.visible();
+  }
+
+  private onLand = (lon: number, lat: number): boolean => {
+    const x = Math.floor(((wrapLon(lon) + 180) / 360) * MASK_WIDTH) % MASK_WIDTH;
+    const y = Math.min(MASK_HEIGHT - 1, Math.max(0, Math.floor(((90 - lat) / 180) * MASK_HEIGHT)));
+    return this.landMask[y * MASK_WIDTH + x] > 127;
+  };
+
+  private uploadCategory(world: WorldSnapshot): void {
+    if (this.layer === 'faith' || this.layer === 'culture') {
+      this.packer.packIds(this.layer === 'faith' ? world.cells.faith : world.cells.culture, this.packer.category);
+      this.tex.category.set(this.packer.category);
+      fillPalette(this.palette, this.layer === 'faith' ? world.faiths : world.cultures, this.layer);
+    } else {
+      fillPalette(this.palette, world.polities, 'political');
+    }
+    this.tex.palette.set(this.palette);
+  }
+
+  /** One slice of the work a new snapshot brings. Returns whether more is left. */
+  private absorb(): boolean {
+    const next = this.pending;
+    if (!next) return false;
+    switch (this.stage++) {
+      case 0:
+        this.packer.packHuman(next);
+        this.packer.packSocial(next);
+        return true;
+      case 1:
+        this.packer.packIds(next.cells.polity, this.packer.polity);
+        this.tex.human.set(this.packer.human);
+        this.tex.social.set(this.packer.social);
+        this.tex.density.set(this.packer.density);
+        this.tex.polity.set(this.packer.polity);
+        this.uploadCategory(next);
+        this.world = next;
+        this.groundDirty = true;
+        return true;
+      case 2: {
+        this.placed = placeCities(next.cities, next.year, this.onLand);
+        if (this.spriteData.length < this.placed.length * 12) this.spriteData = new Float32Array(this.placed.length * 24);
+        this.spriteBuffer.set(this.spriteData, citySprites(this.placed, this.spriteData));
+        this.labels.setCities(this.placed);
+        this.labels.setStates(stateShapes(next, this.statics.land));
+        this.stats.cities = this.placed.length;
+        this.redraw = true;
+        return true;
+      }
+      default: {
+        const mark = routeSignature(next.routes) ^ (this.crowd ? 1 : 0);
+        if (mark !== this.routeMark) {
+          this.routeMark = mark;
+          this.setRoutes(next);
+        }
+        if (this.pending === next) this.pending = null;
+        this.redraw = true;
+        return false;
+      }
+    }
+  }
+
+  private setRoutes(world: WorldSnapshot): void {
+    const gl = this.gl;
+    const maxRows = Math.min(8192, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
+    const scene = buildRoutes(world.routes, { samples: PATH_SAMPLES, maxRows, maxMarkers: MAX_MARKERS, exact: this.crowd });
+    for (const kind of ROUTE_KINDS) this.setLines(this.routes[kind], scene.segments[kind]);
+    this.tex.paths?.dispose();
+    this.tex.paths = new Texture(gl, { width: PATH_SAMPLES, height: Math.max(1, scene.rows), internal: gl.RG32F, format: gl.RG, type: gl.FLOAT, filter: gl.NEAREST }, scene.paths);
+    this.markerBuffer.set(scene.markers, scene.markerCount);
+    this.stats.markers = scene.markerCount;
+  }
+
+  /** Drops the sharpness of the ground while frames run long, and raises it again when they do not. */
+  private govern(dt: number): void {
+    this.sinceDrop += dt;
+    // A paint's cost shows in the time until the frame after it.
+    if (!this.paintedLast) return;
+    if (dt > 0.021) {
+      this.fast = 0;
+      if (++this.slow >= 4 && this.quality > 0.5) {
+        this.quality = Math.max(0.5, this.quality - 0.25);
+        this.slow = 0;
+        // Each failed attempt to go back up waits twice as long before the next.
+        if (this.sinceDrop < this.retryAfter * 1.5) this.retryAfter = Math.min(60, this.retryAfter * 2);
+        this.sinceDrop = 0;
+      }
+    } else {
+      this.slow = Math.max(0, this.slow - 1);
+      this.fast += dt;
+      if (this.fast > this.retryAfter && this.quality < 1) {
+        this.quality = Math.min(1, this.quality + 0.25);
+        this.fast = 0;
+        this.sinceDrop = 0;
+      }
+    }
+  }
+
+  private common(shader: Shader, width: number, height: number, scale: number): void {
+    const c = this.camera;
+    shader.f('uCenter', c.lon, c.lat).f('uScale', c.scaleX * scale, c.scale * scale).f('uView', width, height);
+  }
+
+  private paintGround(quality: number): void {
+    const gl = this.gl;
+    const target = this.target!;
+    const width = Math.max(1, Math.round(target.width * quality));
+    const height = Math.max(1, Math.round(target.height * quality));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.BLEND);
+    const s = this.ground.use();
+    this.common(s, width, height, (width / target.width) * this.dpr);
+    s.f('uPx', this.camera.scale).f('uQuality', (width / target.width) * this.dpr);
+    s.i('uLayer', LAYERS.indexOf(this.layer)).f('uEra', eraOf(this.world?.year ?? -9999));
+    const ramp = this.layer === 'wealth' ? RAMPS.wealth : RAMPS.population;
+    s.fv(
+      'uRamp',
+      3,
+      ramp.flatMap((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+    );
+    const t = this.tex;
+    const units: [string, Texture][] = [
+      ['uMask', t.mask],
+      ['uBase', t.base],
+      ['uTerrain', t.terrain],
+      ['uHuman', t.human],
+      ['uSocial', t.social],
+      ['uDensity', t.density],
+      ['uNoise', t.noise],
+      ['uPalette', t.palette],
+      ['uPolity', t.polity],
+      ['uCategory', this.layer === 'faith' || this.layer === 'culture' ? t.category : t.polity],
+    ];
+    units.forEach(([name, texture], unit) => {
+      texture.bind(unit);
+      s.i(name, unit);
+    });
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.painted = { width, height };
+    this.stats.quality = quality;
+    this.stats.groundPaints++;
+  }
+
+  private drawLines(batch: LineBatch, width: number, weightWidth: number, minWeight: number, color: number[], color2: number[] = color, dash: [number, number] = [0, 1]): void {
+    if (batch.buffer.count === 0 || !batch.sorted || color[3] <= 0) return;
+    const gl = this.gl;
+    const d = this.dpr;
+    this.lines
+      .f('uWidth', width * d)
+      .f('uWeightWidth', weightWidth * d)
+      .f('uMinWeight', minWeight)
+      .f('uColor', color[0], color[1], color[2], color[3])
+      .f('uColor2', color2[0], color2[1], color2[2], color2[3])
+      .f('uDash', dash[0] * d, dash[1]);
+    gl.bindVertexArray(batch.vao);
+    // Three copies of the world side by side cover any view, also one across the date line.
+    const reachDegrees = this.camera.width / 2 / this.camera.scaleX + 0.5;
+    for (const offset of [-360, 0, 360]) {
+      const runs = segmentRuns(batch.sorted, this.camera.lon - reachDegrees - offset, this.camera.lon + reachDegrees - offset, minWeight);
+      if (runs.length === 0) continue;
+      this.lines.f('uOffset', offset);
+      for (let i = 0; i < runs.length; i += 2) batch.buffer.draw(runs[i], runs[i + 1]);
+    }
+  }
+
+  /** Draws one frame if anything changed. Call it from every animation frame. */
+  frame(now: number): void {
+    if (this.disposed || this.gl.isContextLost()) return;
+    const seconds = now / 1000;
+    const dt = this.last ? Math.min(0.1, seconds - this.last) : 0.016;
+    this.last = seconds;
+    this.stats.frames++;
+    const resized = this.resize();
+    const moved = this.camera.update(dt) || resized;
+    this.absorb();
+    if (moved) this.groundDirty = true;
+    this.govern(dt);
+    this.paintedLast = false;
+
+    const c = this.camera;
+    const px = c.scale;
+    const gl = this.gl;
+    const night = this.layer === 'night';
+    const plain = this.layer === 'natural';
+    const labelsBusy = this.labels.update(c, now, dt, !night);
+    const hasMarkers = this.stats.markers > 0 && this.motion > 0;
+    const hasRipples = this.ripples.length > 0;
+    if (!this.groundDirty && seconds >= this.sharpenAt) {
+      // The view has been still for a moment: paint the ground once more at full sharpness.
+      this.sharpenAt = Infinity;
+      this.paintGround(1);
+    } else if (this.groundDirty) {
+      this.paintGround(this.quality);
+      this.paintedLast = true;
+      this.groundDirty = false;
+      this.sharpenAt = this.quality < 1 ? seconds + 0.2 : Infinity;
+    } else if (!hasMarkers && !hasRipples && !labelsBusy && !this.redraw) {
+      return;
+    }
+    this.redraw = false;
+
+    const target = this.target!;
+    gl.viewport(0, 0, target.width, target.height);
+    gl.disable(gl.BLEND);
+    this.blit.use().i('uImage', 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, target.texture);
+    // Only the painted corner of the picture is stretched over the screen.
+    gl.viewport(0, 0, Math.round((target.width * target.width) / this.painted.width), Math.round((target.height * target.height) / this.painted.height));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    const zoom = Math.log2(Math.max(1, px / 3.5));
+    const fade = (from: number, to: number) => Math.min(1, Math.max(0, (px - from) / (to - from)));
+    const quiet = plain ? 1 : night ? 0.5 : 0.45;
+
+    if (!(this.mute & 1)) {
+    this.common(this.lines.use(), target.width, target.height, this.dpr);
+    const riverColor = night ? [0.1, 0.16, 0.24, 0.9] : plain ? [0.2, 0.43, 0.56, 0.95] : [0.3, 0.5, 0.62, 0.8];
+    this.drawLines(this.rivers, Math.min(1.7, 0.45 + zoom * 0.12), Math.min(2.6, 0.5 + zoom * 0.28), px < 7 ? 0.9 : px < 26 ? 0.4 : 0, riverColor);
+    const r = this.routes;
+    const sea = night ? [0.5, 0.62, 0.78, 0.22] : [0.86, 0.93, 0.95, (0.2 + 0.16 * fade(5, 16)) * quiet];
+    this.drawLines(r.sea, 0.8, 0.4, px < 6 ? 0.55 : px < 14 ? 0.3 : 0, sea, [sea[0], sea[1], sea[2], 0], [7, 0.55]);
+    const track = [0.36, 0.25, 0.16, 0.85 * quiet * fade(15, 24) * (night ? 0 : 1)];
+    this.drawLines(r.track, 1, 0.3, 0, track, [track[0], track[1], track[2], 0], [5, 0.45]);
+    const road = night ? [0.9, 0.7, 0.4, 0.25 * fade(7, 12)] : [0.4, 0.25, 0.15, 0.62 * quiet * fade(7, 12)];
+    this.drawLines(r.road, 0.55 + Math.min(0.6, zoom * 0.07), 0.8, px < 16 ? 0.45 : px < 40 ? 0.2 : 0, road);
+    const rail = night ? [0.8, 0.75, 0.7, 0.2 * fade(5, 9)] : [0.17, 0.15, 0.17, 0.8 * quiet * fade(5, 9)];
+    // A railway is a fine dark line with a beat in it, as on a printed map.
+    this.drawLines(r.rail, 0.85 + Math.min(0.7, zoom * 0.09), 0.5, px < 10 ? 0.5 : px < 30 ? 0.25 : 0, rail, [rail[0], rail[1], rail[2], rail[3] * 0.35], [6, 0.62]);
+    const air = night ? [1, 0.82, 0.55, 0.16] : [1, 1, 1, 0.2 * quiet];
+    this.drawLines(r.air, 0.8, 0.5, px < 6 ? 0.35 : 0, air);
+    }
+
+    if (this.spriteBuffer.count > 0 && !(this.mute & 2)) {
+      const s = this.sprites.use();
+      this.common(s, target.width, target.height, this.dpr);
+      s.f('uPx', px).f('uDpr', this.dpr).f('uEra', eraOf(this.world?.year ?? -9999)).f('uGlow', night ? 1 : 0);
+      gl.bindVertexArray(this.spriteVao);
+      this.spriteBuffer.draw();
+    }
+
+    if (this.stats.markers > 0 && this.tex.paths && !(this.mute & 4)) {
+      // Markers keep a gentle pace on screen: they slow down in world terms as the view closes in.
+      const pace = this.motion * (px / 3.5) ** -0.72;
+      for (let k = 0; k < 5; k++) this.clocks[k] += dt * pace;
+      const size = (lo: number, hi: number) => (lo + (hi - lo) * Math.min(1, zoom / 8)) * this.dpr;
+      const m = this.markers.use();
+      this.common(m, target.width, target.height, this.dpr);
+      this.tex.paths.bind(0);
+      m.i('uPaths', 0).f('uGlow', night ? 1 : 0);
+      m.fv('uClock', 1, this.clocks);
+      m.fv('uSize', 1, [size(1.5, 4), size(1.5, 4), size(1.4, 6), size(1.9, 7.5), size(2.2, 8.5)]);
+      m.fv('uShow', 1, [fade(15, 26), fade(9, 16), fade(6, 10), 1, 1]);
+      m.fv('uTint', 3, night ? [1, 0.8, 0.5, 1, 0.8, 0.5, 1, 0.85, 0.6, 1, 0.9, 0.7, 1, 0.95, 0.85] : [0.83, 0.62, 0.36, 0.9, 0.7, 0.42, 0.95, 0.9, 0.8, 0.98, 0.97, 0.92, 1, 1, 1]);
+      gl.bindVertexArray(this.markerVao);
+      this.markerBuffer.draw(0, this.stats.markers);
+    }
+
+    // Ripples and the ring round the chosen place.
+    let n = 0;
+    const o = this.overlayData;
+    this.ripples = this.ripples.filter((ripple) => seconds - ripple.born < 2.6);
+    for (const ripple of this.ripples) {
+      o.set([ripple.lon, ripple.lat, 34, 0, 9, 0, (seconds - ripple.born) / 2.6, 0, ripple.color[0] / 255, ripple.color[1] / 255, ripple.color[2] / 255, 1], n++ * 12);
+    }
+    if (this.selection) o.set([this.selection.lon, this.selection.lat, 15, 0, 8, 0, 0, 0, 1, 0.84, 0.42, 1], n++ * 12);
+    if (n > 0) {
+      const s = this.sprites.use();
+      this.common(s, target.width, target.height, this.dpr);
+      s.f('uPx', px).f('uDpr', this.dpr);
+      this.overlayBuffer.set(o, n);
+      gl.bindVertexArray(this.overlayVao);
+      this.overlayBuffer.draw();
+    }
+
+    this.stats.labels = this.labels.count;
+    if (this.labels.count > 0 && !(this.mute & 8)) {
+      const s = this.text.use();
+      this.common(s, target.width, target.height, this.dpr);
+      this.tex.text.bind(0);
+      s.i('uText', 0).f('uAtlas', ATLAS, ATLAS);
+      this.labelBuffer.set(this.labels.data, this.labels.count);
+      gl.bindVertexArray(this.labelVao);
+      this.labelBuffer.draw();
+    }
+    gl.bindVertexArray(null);
+  }
+
+  /** Forces the next frame to repaint, for when something outside changed what should show. */
+  invalidate(): void {
+    this.groundDirty = true;
+    this.routeMark = -1;
+    if (this.world && !this.pending) {
+      this.pending = this.world;
+      this.stage = 3;
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+
+/** Rivers as line segments; the weight says how great the river is. */
+function riverSegments(earth: Earth): Float32Array {
+  let count = 0;
+  for (const river of earth.rivers) count += Math.max(0, river.points.length / 2 - 1);
+  const out = new Float32Array(count * 8);
+  let o = 0;
+  for (const river of earth.rivers) {
+    const p = river.points;
+    let along = 0;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      // A river that crosses the date line is not drawn round the world.
+      if (Math.abs(p[i + 2] - p[i]) > 180) continue;
+      out[o] = p[i];
+      out[o + 1] = p[i + 1];
+      out[o + 2] = p[i + 2];
+      out[o + 3] = p[i + 3];
+      out[o + 4] = along;
+      out[o + 5] = (river.size - 1) / 2;
+      along += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+      o += 8;
+    }
+  }
+  return out.subarray(0, o);
+}
+
+/**
+ * Draws the coasts and lakes into a picture finer than the grid: red is land, green is lake.
+ * The outline of the land comes from here, not from the cells.
+ */
+function drawMask(earth: Earth): { pixels: Uint8Array; land: Uint8Array } {
+  const canvas = document.createElement('canvas');
+  canvas.width = MASK_WIDTH;
+  canvas.height = MASK_HEIGHT;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, MASK_WIDTH, MASK_HEIGHT);
+  const trace = (rings: Float32Array[], color: string) => {
+    ctx.fillStyle = color;
+    // One path for all rings, filled by the even-odd rule: an inland sea is a ring inside a ring.
+    ctx.beginPath();
+    for (const ring of rings) {
+      for (let i = 0; i < ring.length; i += 2) {
+        const x = ((ring[i] + 180) / 360) * MASK_WIDTH;
+        const y = ((90 - ring[i + 1]) / 180) * MASK_HEIGHT;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    }
+    ctx.fill('evenodd');
+  };
+  trace(earth.coasts, '#f00');
+  ctx.globalCompositeOperation = 'lighter';
+  trace(earth.lakes, '#0f0');
+  const image = ctx.getImageData(0, 0, MASK_WIDTH, MASK_HEIGHT).data;
+  const pixels = new Uint8Array(MASK_WIDTH * MASK_HEIGHT * 2);
+  const land = new Uint8Array(MASK_WIDTH * MASK_HEIGHT);
+  for (let i = 0, n = MASK_WIDTH * MASK_HEIGHT; i < n; i++) {
+    pixels[i * 2] = image[i * 4];
+    pixels[i * 2 + 1] = image[i * 4 + 1];
+    land[i] = image[i * 4 + 1] > 127 ? 0 : image[i * 4];
+  }
+  return { pixels, land };
+}

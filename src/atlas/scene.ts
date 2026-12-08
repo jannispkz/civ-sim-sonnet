@@ -1,0 +1,530 @@
+/**
+ * Turns a snapshot of the world into the lists the renderer draws. No browser is needed here, so
+ * it can be tested under Bun.
+ */
+import { CELLS, WIDTH, cellAreaKm2, cellLat, cellLon } from '../shared/grid.ts';
+import { mix, roll } from '../shared/rng.ts';
+import type { CityInfo, PolityInfo, Route, RouteKind, WorldSnapshot } from '../shared/world.ts';
+import { Strife } from '../shared/world.ts';
+import type { StaticLayers } from './bake.ts';
+import { wrapLon } from './camera.ts';
+import { tint, type Rgb } from './layers.ts';
+
+const RAD = Math.PI / 180;
+
+/** Marker kinds, in the order the marker shader numbers them. */
+export const MARKER_KINDS = ['caravan', 'cart', 'train', 'ship', 'plane'] as const;
+const ROUTE_MARKER: Record<RouteKind, number> = { track: 0, road: 1, rail: 2, sea: 3, air: 4 };
+export const ROUTE_KINDS: readonly RouteKind[] = ['sea', 'track', 'road', 'rail', 'air'];
+
+/** Longitudes made continuous, so that a lane across the date line does not run round the world. */
+export function unwrap(points: ArrayLike<number>): number[] {
+  const out: number[] = [];
+  let shift = 0;
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    if (i > 0) {
+      const step = points[i] - points[i - 2];
+      if (step > 180) shift -= 360;
+      else if (step < -180) shift += 360;
+    }
+    out.push(points[i] + shift, points[i + 1]);
+  }
+  return out;
+}
+
+/** Points along the shortest way round the globe between two places. */
+export function greatCircle(lon1: number, lat1: number, lon2: number, lat2: number, count: number): number[] {
+  const a = [Math.cos(lat1 * RAD) * Math.cos(lon1 * RAD), Math.cos(lat1 * RAD) * Math.sin(lon1 * RAD), Math.sin(lat1 * RAD)];
+  const b = [Math.cos(lat2 * RAD) * Math.cos(lon2 * RAD), Math.cos(lat2 * RAD) * Math.sin(lon2 * RAD), Math.sin(lat2 * RAD)];
+  const angle = Math.acos(Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+  const out: number[] = [];
+  let previous = lon1;
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const s = Math.sin(angle);
+    const ka = s < 1e-6 ? 1 - t : Math.sin((1 - t) * angle) / s;
+    const kb = s < 1e-6 ? t : Math.sin(t * angle) / s;
+    const x = a[0] * ka + b[0] * kb;
+    const y = a[1] * ka + b[1] * kb;
+    const z = a[2] * ka + b[2] * kb;
+    let lon = Math.atan2(y, x) / RAD;
+    // Stay continuous with the point before.
+    lon = previous + wrapLon(lon - previous);
+    previous = lon;
+    out.push(lon, Math.atan2(z, Math.hypot(x, y)) / RAD);
+  }
+  return out;
+}
+
+/** The drawn line of a route: flights follow the globe, everything else its own points. */
+export function routeLine(route: Route): number[] {
+  const p = unwrap(route.points);
+  if (route.kind !== 'air' || p.length < 4) return p;
+  const out: number[] = [];
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const leg = greatCircle(p[i], p[i + 1], p[i + 2], p[i + 3], 20);
+    out.push(...(i === 0 ? leg : leg.slice(2)));
+  }
+  return out;
+}
+
+/** The same number of points for every route, evenly spaced along it. */
+export function resample(line: number[], count: number, out: Float32Array, offset: number): number {
+  const n = line.length / 2;
+  const along = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    const lat = (line[i * 2 + 1] + line[i * 2 - 1]) / 2;
+    along[i] = along[i - 1] + Math.hypot((line[i * 2] - line[i * 2 - 2]) * Math.cos(lat * RAD), line[i * 2 + 1] - line[i * 2 - 1]);
+  }
+  const total = along[n - 1];
+  let j = 0;
+  for (let k = 0; k < count; k++) {
+    const want = (total * k) / (count - 1);
+    while (j < n - 2 && along[j + 1] < want) j++;
+    const span = along[j + 1] - along[j];
+    const f = span > 0 ? Math.min(1, (want - along[j]) / span) : 0;
+    out[offset + k * 2] = line[j * 2] + (line[j * 2 + 2] - line[j * 2]) * f;
+    out[offset + k * 2 + 1] = line[j * 2 + 1] + (line[j * 2 + 3] - line[j * 2 + 1]) * f;
+  }
+  return total;
+}
+
+export interface RouteScene {
+  /** Per kind: eight floats a segment (start, end, distance along, weight, two spare). */
+  segments: Record<RouteKind, Float32Array>;
+  /** `samples` points for each of `rows` routes, as longitude and latitude. */
+  paths: Float32Array;
+  rows: number;
+  samples: number;
+  /** Four floats a marker: route row, phase, speed (negative runs the route backwards), kind. */
+  markers: Float32Array;
+  markerCount: number;
+}
+
+/** How fast each kind crosses the map, in degrees a second at world zoom. */
+const SPEED = [0.22, 0.3, 0.75, 0.55, 2.6];
+/** Markers per degree of route at full traffic. */
+const TRAFFIC = [0.35, 0.5, 0.6, 0.3, 0.05];
+
+export interface RouteOptions {
+  samples: number;
+  /** Rows the path picture can hold. Lighter routes beyond it get no markers. */
+  maxRows: number;
+  maxMarkers: number;
+  /** Fill up to exactly `maxMarkers`, for measuring. */
+  exact?: boolean;
+}
+
+export function buildRoutes(routes: readonly Route[], options: RouteOptions): RouteScene {
+  const lines = routes.map(routeLine);
+  const counts: Record<RouteKind, number> = { track: 0, road: 0, rail: 0, sea: 0, air: 0 };
+  routes.forEach((r, i) => (counts[r.kind] += Math.max(0, lines[i].length / 2 - 1)));
+  const segments = Object.fromEntries(ROUTE_KINDS.map((k) => [k, new Float32Array(counts[k] * 8)])) as Record<RouteKind, Float32Array>;
+  const cursor: Record<RouteKind, number> = { track: 0, road: 0, rail: 0, sea: 0, air: 0 };
+
+  // The heaviest routes get the rows, so that when there are too many the busy ones still move.
+  const order = routes.map((_, i) => i).sort((a, b) => routes[b].weight - routes[a].weight);
+  const rows = Math.min(order.length, options.maxRows);
+  const paths = new Float32Array(Math.max(1, rows) * options.samples * 2);
+  const lengths = new Float32Array(rows);
+  const wanted = new Float32Array(rows);
+  let total = 0;
+
+  for (let i = 0; i < routes.length; i++) {
+    const route = routes[i];
+    const line = lines[i];
+    const target = segments[route.kind];
+    let o = cursor[route.kind];
+    let along = 0;
+    for (let k = 0; k + 3 < line.length; k += 2) {
+      target[o] = line[k];
+      target[o + 1] = line[k + 1];
+      target[o + 2] = line[k + 2];
+      target[o + 3] = line[k + 3];
+      target[o + 4] = along;
+      target[o + 5] = route.weight;
+      along += Math.hypot(line[k + 2] - line[k], line[k + 3] - line[k + 1]);
+      o += 8;
+    }
+    cursor[route.kind] = o;
+  }
+  for (let row = 0; row < rows; row++) {
+    const i = order[row];
+    if (lines[i].length < 4) continue;
+    lengths[row] = resample(lines[i], options.samples, paths, row * options.samples * 2);
+    const kind = ROUTE_MARKER[routes[i].kind];
+    wanted[row] = kind === 4 ? 0.6 + routes[i].weight * 2.4 : lengths[row] * TRAFFIC[kind] * (0.25 + routes[i].weight);
+    total += wanted[row];
+  }
+
+  const scale = total > options.maxMarkers || (options.exact && total > 0) ? options.maxMarkers / total : 1;
+  const markers = new Float32Array(Math.ceil(Math.min(total * scale, options.maxMarkers) + rows) * 4);
+  let count = 0;
+  let carry = 0;
+  for (let row = 0; row < rows && count < options.maxMarkers; row++) {
+    if (lengths[row] <= 0) continue;
+    const i = order[row];
+    const kind = ROUTE_MARKER[routes[i].kind];
+    // Fractions are carried over, so that many short routes still add up to the right number.
+    carry += wanted[row] * scale;
+    const n = Math.floor(carry);
+    carry -= n;
+    for (let k = 0; k < n && count < options.maxMarkers; k++) {
+      const key = mix(i, k, 77);
+      const speed = (SPEED[kind] * (0.8 + 0.4 * roll(key, 1))) / lengths[row];
+      markers[count * 4] = row;
+      markers[count * 4 + 1] = roll(key, 2);
+      markers[count * 4 + 2] = roll(key, 3) < 0.5 ? speed : -speed;
+      markers[count * 4 + 3] = kind;
+      count++;
+    }
+  }
+  return { segments, paths, rows, samples: options.samples, markers, markerCount: count };
+}
+
+/** A cheap fingerprint of the routes: snapshots arrive as fresh copies, so identity says nothing. */
+export function routeSignature(routes: readonly Route[]): number {
+  let h = routes.length;
+  for (let i = 0; i < routes.length; i++) {
+    const r = routes[i];
+    h = mix(h, r.points.length, r.kind.charCodeAt(0) + r.kind.length * 131, (r.weight * 1000) | 0);
+    if (r.points.length >= 2) h = mix(h, (r.points[0] * 100) | 0, (r.points[r.points.length - 1] * 100) | 0);
+  }
+  return h;
+}
+
+const KIND_INDEX: Record<CityInfo['kind'], number> = { camp: 0, village: 1, town: 2, city: 3, metropolis: 4 };
+const KIND_RADIUS = [2.6, 2.6, 3.6, 4.6, 5.6];
+/** Zoom levels at which a tile of this many degrees may show one more settlement. */
+const TIERS: readonly [number, number][] = [
+  [30, 0],
+  [15, 6.5],
+  [7.5, 13],
+  [3.75, 26],
+  [1.875, 52],
+  [0.9375, 105],
+];
+const LAST_TIER = 190;
+
+export interface PlacedCity {
+  city: CityInfo;
+  lon: number;
+  lat: number;
+  /** Radius of its map symbol in screen pixels. */
+  radius: number;
+  /** Radius of its built-up ground in degrees of latitude. */
+  footprint: number;
+  /** The zoom (screen pixels per degree) from which it shows. */
+  minPx: number;
+  importance: number;
+}
+
+/** How tightly people are packed in a town, per square kilometre. Old towns are crowded. */
+function townDensity(year: number): number {
+  if (year < 1800) return 16000;
+  if (year < 1950) return 16000 - ((year - 1800) / 150) * 9000;
+  return Math.max(3600, 7000 - ((year - 1950) / 76) * 3400);
+}
+
+/**
+ * Places every settlement on the map. Which ones show at which zoom is decided per map tile, so
+ * that an empty continent shows its few camps while a crowded one shows only its great cities.
+ */
+export function placeCities(cities: readonly CityInfo[], year: number, onLand: (lon: number, lat: number) => boolean): PlacedCity[] {
+  const density = townDensity(year);
+  const placed: PlacedCity[] = cities.map((city) => {
+    const lon0 = cellLon(city.cell);
+    const lat0 = cellLat(city.cell);
+    // Towns do not sit in the middle of their cell. A few tries find a spot on dry land.
+    let lon = lon0;
+    let lat = lat0;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const jx = (roll(city.id, 11, attempt) - 0.5) * 0.19;
+      const jy = (roll(city.id, 12, attempt) - 0.5) * 0.19;
+      if (onLand(lon0 + jx, lat0 + jy)) {
+        lon = lon0 + jx;
+        lat = lat0 + jy;
+        break;
+      }
+    }
+    const kind = KIND_INDEX[city.kind];
+    const people = Math.max(city.population, city.ruined ? 400 : 30);
+    const footprintKm = Math.sqrt(people / density / Math.PI) * 1.7;
+    return {
+      city,
+      lon,
+      lat,
+      radius: KIND_RADIUS[kind] + (city.capital ? 0.9 : 0),
+      footprint: footprintKm / 111.3,
+      minPx: LAST_TIER,
+      importance: (city.population + 50) * (city.capital ? 3 : 1) * (city.ruined ? 0.02 : 1),
+    };
+  });
+  const order = placed.slice().sort((a, b) => b.importance - a.importance || a.city.id - b.city.id);
+  const taken = TIERS.map(() => new Set<number>());
+  order.forEach((p, rank) => {
+    for (let t = 0; t < TIERS.length; t++) {
+      const size = TIERS[t][0];
+      const tile = Math.floor((p.lon + 180) / size) + 4096 * Math.floor((p.lat + 90) / size);
+      if (taken[t].has(tile) && !(t === 0 && rank < 10)) continue;
+      p.minPx = TIERS[t][1];
+      for (let finer = t; finer < TIERS.length; finer++) {
+        const s = TIERS[finer][0];
+        taken[finer].add(Math.floor((p.lon + 180) / s) + 4096 * Math.floor((p.lat + 90) / s));
+      }
+      break;
+    }
+  });
+  return placed;
+}
+
+/** Twelve floats an instance, as the sprite shader reads them. */
+export function citySprites(placed: readonly PlacedCity[], out: Float32Array): number {
+  let o = 0;
+  for (const p of placed) {
+    const c = p.city;
+    out[o] = p.lon;
+    out[o + 1] = p.lat;
+    out[o + 2] = p.radius;
+    out[o + 3] = p.footprint;
+    out[o + 4] = KIND_INDEX[c.kind];
+    out[o + 5] = (c.capital ? 1 : 0) | (c.port ? 2 : 0) | (c.walled ? 4 : 0) | (c.ruined ? 8 : 0);
+    out[o + 6] = roll(c.id, 5);
+    out[o + 7] = p.minPx;
+    out[o + 8] = out[o + 9] = out[o + 10] = out[o + 11] = 0;
+    o += 12;
+  }
+  return placed.length;
+}
+
+export interface StateShape {
+  polity: PolityInfo;
+  lon: number;
+  lat: number;
+  /** Rough width and height of the territory in degrees. */
+  width: number;
+  height: number;
+  cells: number;
+}
+
+/** Where to write each state's name: the middle of its land, and how much room there is. */
+export function stateShapes(snapshot: WorldSnapshot, land: Int32Array): StateShape[] {
+  const owner = snapshot.cells.polity;
+  let top = 0;
+  for (const p of snapshot.polities) if (p.id > top) top = p.id;
+  const n = new Float64Array(top + 1);
+  const ref = new Float64Array(top + 1);
+  const sx = new Float64Array(top + 1);
+  const sxx = new Float64Array(top + 1);
+  const sy = new Float64Array(top + 1);
+  const syy = new Float64Array(top + 1);
+  for (let i = 0; i < land.length; i++) {
+    const c = land[i];
+    const id = owner[c];
+    if (id === 0 || id > top) continue;
+    const lon = -180 + ((c % WIDTH) + 0.5) * 0.25;
+    const lat = 90 - (((c / WIDTH) | 0) + 0.5) * 0.25;
+    if (n[id] === 0) ref[id] = lon;
+    // Measured from the first cell seen, so that a state across the date line has one middle.
+    const dx = wrapLon(lon - ref[id]);
+    n[id]++;
+    sx[id] += dx;
+    sxx[id] += dx * dx;
+    sy[id] += lat;
+    syy[id] += lat * lat;
+  }
+  const shapes: StateShape[] = [];
+  for (const polity of snapshot.polities) {
+    const count = n[polity.id];
+    if (!count) continue;
+    const mx = sx[polity.id] / count;
+    const my = sy[polity.id] / count;
+    const spreadX = Math.sqrt(Math.max(0, sxx[polity.id] / count - mx * mx));
+    const spreadY = Math.sqrt(Math.max(0, syy[polity.id] / count - my * my));
+    let lon = wrapLon(ref[polity.id] + mx);
+    let lat = my;
+    // A crescent's middle can lie outside it. Fall back to the capital then.
+    const x = Math.floor((lon + 180) / 0.25);
+    const y = Math.min(719, Math.max(0, Math.floor((90 - lat) / 0.25)));
+    if (owner[y * WIDTH + (((x % WIDTH) + WIDTH) % WIDTH)] !== polity.id) {
+      const capital = snapshot.cities.find((c) => c.id === polity.capital);
+      if (capital) {
+        lon = cellLon(capital.cell);
+        lat = cellLat(capital.cell) + 0.6;
+      }
+    }
+    shapes.push({ polity, lon, lat, width: Math.max(0.25, spreadX * 3.46), height: Math.max(0.25, spreadY * 3.46), cells: count });
+  }
+  return shapes;
+}
+
+/** The colour table the shader looks ids up in: 256 by 256, id 0 is clear. */
+export function fillPalette(out: Uint8Array, entries: readonly { id: number; hue: number }[], kind: 'political' | 'faith' | 'culture'): void {
+  out.fill(0);
+  for (const e of entries) {
+    if (e.id <= 0 || e.id > 65535) continue;
+    const [r, g, b]: Rgb = tint(e.hue, kind);
+    out[e.id * 4] = r;
+    out[e.id * 4 + 1] = g;
+    out[e.id * 4 + 2] = b;
+    out[e.id * 4 + 3] = 255;
+  }
+}
+
+/** The per-cell pictures that change with history, packed for the shader. */
+export class CellPacker {
+  /** Farmed, forest, built, light. */
+  readonly human = new Uint8Array(CELLS * 4);
+  /** War, plague, famine, wealth. */
+  readonly social = new Uint8Array(CELLS * 4);
+  readonly density = new Uint8Array(CELLS);
+  readonly polity = new Uint16Array(CELLS);
+  readonly category = new Uint16Array(CELLS);
+  private readonly logArea: Float32Array;
+  private readonly bits = new Uint32Array(1);
+  private readonly float = new Float32Array(this.bits.buffer);
+
+  constructor(private readonly layers: StaticLayers) {
+    this.logArea = new Float32Array(CELLS / WIDTH);
+    for (let y = 0; y < this.logArea.length; y++) this.logArea[y] = Math.log2(cellAreaKm2(y * WIDTH));
+  }
+
+  /** Copies each coast cell's values out to sea, so that smoothing never fades the shore. */
+  private spread(data: Uint8Array | Uint16Array, width: number): void {
+    const { cells, from } = this.layers.shore;
+    for (let i = 0; i < cells.length; i++) {
+      const to = cells[i] * width;
+      const src = from[i] * width;
+      for (let k = 0; k < width; k++) data[to + k] = data[src + k];
+    }
+  }
+
+  packHuman(snapshot: WorldSnapshot): void {
+    const { farmed, forest, urban, light } = snapshot.cells;
+    const out = this.human;
+    const land = this.layers.land;
+    for (let i = 0; i < land.length; i++) {
+      const c = land[i];
+      const o = c * 4;
+      out[o] = farmed[c];
+      out[o + 1] = forest[c];
+      out[o + 2] = urban[c];
+      out[o + 3] = light[c];
+    }
+    this.spread(out, 4);
+  }
+
+  packSocial(snapshot: WorldSnapshot): void {
+    const { strife, wealth, population } = snapshot.cells;
+    const out = this.social;
+    const density = this.density;
+    const land = this.layers.land;
+    const pop = new Uint32Array(population.buffer, population.byteOffset, population.length);
+    for (let i = 0; i < land.length; i++) {
+      const c = land[i];
+      const o = c * 4;
+      const s = strife[c];
+      out[o] = s & Strife.War ? 255 : 0;
+      out[o + 1] = s & Strife.Plague ? 255 : 0;
+      out[o + 2] = s & Strife.Famine ? 255 : 0;
+      out[o + 3] = wealth[c];
+      // The base two logarithm read straight from the float's bits: exact enough for a colour.
+      const bitsOf = pop[c];
+      const log = bitsOf === 0 ? -100 : (bitsOf - 0x3f800000) / 8388608 - this.logArea[(c / WIDTH) | 0];
+      const v = (log + 4) * 16;
+      density[c] = v <= 0 ? 0 : v >= 255 ? 255 : v;
+    }
+    this.spread(out, 4);
+    this.spread(density, 1);
+  }
+
+  packIds(source: Uint16Array, into: Uint16Array): void {
+    into.set(source);
+    this.spread(into, 1);
+  }
+
+  /** Kept for callers that want one number the slow way, such as tests. */
+  densityByte(people: number, cell: number): number {
+    this.float[0] = people;
+    const log = this.bits[0] === 0 ? -100 : (this.bits[0] - 0x3f800000) / 8388608 - this.logArea[(cell / WIDTH) | 0];
+    return Math.min(255, Math.max(0, (log + 4) * 16)) | 0;
+  }
+}
+
+/** How modern the built world looks, 0 for the first towns to 1 for today. */
+export function eraOf(year: number): number {
+  const stops: [number, number][] = [
+    [-3000, 0],
+    [0, 0.25],
+    [1500, 0.5],
+    [1850, 0.75],
+    [1960, 1],
+  ];
+  if (year <= stops[0][0]) return 0;
+  for (let i = 1; i < stops.length; i++) {
+    if (year < stops[i][0]) return stops[i - 1][1] + ((year - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0])) * (stops[i][1] - stops[i - 1][1]);
+  }
+  return 1;
+}
+
+/** Lines are sorted into strips of longitude this wide, so that a close view draws only its own. */
+const BAND_DEGREES = 5;
+const BANDS = 360 / BAND_DEGREES;
+
+export interface SortedSegments {
+  /** The same records, ordered by weight class and then by longitude band. */
+  data: Float32Array;
+  /** Falling weights that divide the classes; lighter lines than the last make one more class. */
+  thresholds: number[];
+  /** Where each band of each class starts, with one more entry for the end. */
+  starts: Uint32Array;
+  /** The widest stretch of longitude a single segment covers. */
+  reach: number;
+}
+
+/**
+ * Orders line segments (eight floats each: two ends, distance, weight, two spare) so that a view
+ * can skip the lines too light for its zoom and the ones off to the side without testing each.
+ */
+export function sortSegments(data: Float32Array, thresholds: number[]): SortedSegments {
+  const count = data.length / 8;
+  const classes = thresholds.length + 1;
+  const keys = new Uint16Array(count);
+  const starts = new Uint32Array(classes * BANDS + 1);
+  let reach = 0;
+  for (let i = 0; i < count; i++) {
+    const west = Math.min(data[i * 8], data[i * 8 + 2]);
+    const weight = data[i * 8 + 5];
+    let cls = 0;
+    while (cls < thresholds.length && weight < thresholds[cls]) cls++;
+    const band = Math.min(BANDS - 1, Math.max(0, Math.floor((west + 180) / BAND_DEGREES)));
+    keys[i] = cls * BANDS + band;
+    starts[keys[i] + 1]++;
+    reach = Math.max(reach, Math.abs(data[i * 8 + 2] - data[i * 8]));
+  }
+  for (let k = 0; k < classes * BANDS; k++) starts[k + 1] += starts[k];
+  const next = starts.slice(0, classes * BANDS);
+  const sorted = new Float32Array(data.length);
+  for (let i = 0; i < count; i++) sorted.set(data.subarray(i * 8, i * 8 + 8), next[keys[i]]++ * 8);
+  return { data: sorted, thresholds, starts, reach };
+}
+
+/**
+ * The runs of segments to draw for a stretch of longitude and a least weight, as pairs of first
+ * segment and count. Lines of the lightest class that qualifies may still fall below the weight.
+ */
+export function segmentRuns(sorted: SortedSegments, west: number, east: number, minWeight: number): number[] {
+  const runs: number[] = [];
+  const from = Math.floor((west - sorted.reach + 180) / BAND_DEGREES);
+  const to = Math.floor((east + 180) / BAND_DEGREES);
+  if (to < 0 || from >= BANDS) return runs;
+  const first = Math.max(0, from);
+  const last = Math.min(BANDS - 1, to);
+  for (let cls = 0; cls <= sorted.thresholds.length; cls++) {
+    if (cls > 0 && sorted.thresholds[cls - 1] <= minWeight) break;
+    const start = sorted.starts[cls * BANDS + first];
+    const end = sorted.starts[cls * BANDS + last + 1];
+    if (end > start) runs.push(start, end - start);
+  }
+  return runs;
+}
