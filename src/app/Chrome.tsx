@@ -1,0 +1,289 @@
+/** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
+import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, tint, type Layer } from '../atlas/layers.ts';
+import { formatYear } from '../shared/time.ts';
+import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
+import { count } from './format.ts';
+import { useStore } from './hooks.ts';
+import { FastIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
+import type { CardKind, Session } from './session.ts';
+import { ageOf } from './timeline.ts';
+
+const PACES: { pace: Pace; title: string; doing: string; icon: () => preact.JSX.Element }[] = [
+  { pace: 'paused', title: 'Pause', doing: 'Paused', icon: PauseIcon },
+  { pace: 'watch', title: 'Watch', doing: 'Watching', icon: PlayIcon },
+  { pace: 'fast', title: 'Fast', doing: 'Fast', icon: FastIcon },
+  { pace: 'max', title: 'Flat out', doing: 'Flat out', icon: FlatOutIcon },
+];
+
+export function Masthead({ session }: { session: Session }) {
+  useStore(session.clock);
+  useStore(session.world);
+  const year = session.year;
+  const [number, ...era] = formatYear(year).split(' ');
+  const stats = session.shown.stats;
+  const past = session.replay !== null;
+  const active = past ? 'paused' : session.status.pace;
+  return (
+    <div class={`masthead panel${past ? ' past' : ''}`} data-tour="date">
+      <div class="date">
+        <span class="date-number">{number}</span>
+        {era.length > 0 && <span class="date-era">{era.join(' ')}</span>}
+      </div>
+      <div class="age">
+        {ageOf(year)}
+        <span class="dot" />
+        {count(stats.population)} people
+        {stats.states > 0 ? ` in ${stats.states} ${stats.states === 1 ? 'state' : 'states'}` : ''}
+      </div>
+      {past ? (
+        <div class="pace">
+          <button class="primary small" onClick={() => session.leaveReplay(true)}>
+            Return to the present
+          </button>
+          <span class="pace-name">Looking back</span>
+        </div>
+      ) : (
+        <div class="pace" role="group" aria-label="Pace">
+          <div class="segmented">
+            {PACES.map(({ pace, title, icon: Icon }) => (
+              <button key={pace} class={active === pace ? 'on' : ''} title={title} aria-label={title} aria-pressed={active === pace} onClick={() => session.setPace(pace)}>
+                <Icon />
+              </button>
+            ))}
+          </div>
+          <span class="pace-name">{session.status.finished && active === 'paused' ? 'Today' : PACES.find((p) => p.pace === active)?.doing}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Toolbar({ session }: { session: Session }) {
+  useStore(session.ui);
+  const followed = session.register.followed().length;
+  return (
+    <div class="toolbar panel" data-tour="tools">
+      <button class={session.chronicleOpen ? 'on' : ''} onClick={() => session.toggleChronicle()} title="Chronicle (C)">
+        Chronicle
+      </button>
+      <button class={session.sheet === 'stats' ? 'on' : ''} onClick={() => session.openSheet('stats')} title="World statistics (S)">
+        Statistics
+      </button>
+      <button class={session.sheet === 'people' ? 'on' : ''} onClick={() => session.openSheet('people')} title="People you follow (P)">
+        People{followed > 0 && <span class="badge">{followed}</span>}
+      </button>
+      <button class={`square${session.sheet === 'help' ? ' on' : ''}`} onClick={() => session.openSheet('help')} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+        ?
+      </button>
+      <button class={`square${session.sheet === 'menu' ? ' on' : ''}`} onClick={() => session.openSheet('menu')} title="Save and leave" aria-label="Menu">
+        <MenuIcon />
+      </button>
+    </div>
+  );
+}
+
+export function LayerBar({ session }: { session: Session }) {
+  useStore(session.ui);
+  return (
+    <div class="layers panel" role="tablist" aria-label="Map layer" data-tour="layers">
+      {LAYERS.map((layer, i) => (
+        <button key={layer} role="tab" aria-selected={session.layer === layer} class={session.layer === layer ? 'on' : ''} title={`${LAYER_HINTS[layer]} (${i + 1})`} onClick={() => session.setLayer(layer)}>
+          {LAYER_TITLES[layer]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const gradient = (stops: readonly [number, number, number][]): string => `linear-gradient(90deg, ${stops.map((s) => css(s)).join(', ')})`;
+
+function Scale({ stops, marks }: { stops: readonly [number, number, number][]; marks: [number, string][] }) {
+  return (
+    <div class="scale">
+      <div class="scale-bar" style={{ background: gradient(stops) }} />
+      <div class="scale-marks">
+        {marks.map(([at, label]) => (
+          <span key={label} style={{ left: `${at * 100}%` }}>
+            {label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** People by state, faith and culture, counted once for each snapshot the legend is asked about. */
+const tallies = new WeakMap<WorldSnapshot, Partial<Record<CardKind, [number, number][]>>>();
+
+export function tally(session: Session, kind: CardKind): [number, number][] {
+  const snapshot = session.shown;
+  let known = tallies.get(snapshot);
+  if (!known) tallies.set(snapshot, (known = {}));
+  let ranked = known[kind];
+  if (!ranked) {
+    const cells = snapshot.cells;
+    const ids = kind === 'state' ? cells.polity : kind === 'faith' ? cells.faith : cells.culture;
+    const sums = new Map<number, number>();
+    for (const c of session.keyframes.land) {
+      const id = ids[c];
+      if (id !== 0) sums.set(id, (sums.get(id) ?? 0) + cells.population[c]);
+    }
+    ranked = known[kind] = [...sums].sort((a, b) => b[1] - a[1]);
+  }
+  return ranked;
+}
+
+const LINE_NAMES: Record<RouteKind, string> = { track: 'Track', road: 'Road', rail: 'Railway', sea: 'Sea lane', air: 'Flight' };
+
+function kindsOfRoute(snapshot: WorldSnapshot): RouteKind[] {
+  const seen = new Set<RouteKind>();
+  for (const route of snapshot.routes) {
+    seen.add(route.kind);
+    if (seen.size === 5) break;
+  }
+  return (['track', 'road', 'rail', 'sea', 'air'] as const).filter((k) => seen.has(k));
+}
+
+/** Ranked legends are counted afresh at most this often, however fast snapshots arrive. */
+const RANK_EVERY_MS = 1500;
+const ranks = new WeakMap<Session, { at: number; layer: Layer; rows: { id: number; name: string; color: string }[] }>();
+
+function ranking(session: Session, kind: CardKind): { id: number; name: string; color: string }[] {
+  const now = performance.now();
+  const known = ranks.get(session);
+  if (known && known.layer === session.layer && now - known.at < RANK_EVERY_MS && !session.replay) return known.rows;
+  const rows = tally(session, kind)
+    .slice(0, 5)
+    .map(([id]) => {
+      const item = kind === 'state' ? session.polity(id) : kind === 'faith' ? session.faith(id) : session.culture(id);
+      return item ? { id, name: item.name, color: css(tint(item.hue, kind === 'state' ? 'political' : kind)) } : null;
+    })
+    .filter((row) => row !== null);
+  ranks.set(session, { at: now, layer: session.layer, rows });
+  return rows;
+}
+
+export function Legend({ session }: { session: Session }) {
+  useStore(session.ui);
+  useStore(session.world);
+  const layer = session.layer;
+  const ranked = layer === 'political' ? 'state' : layer === 'faith' || layer === 'culture' ? layer : null;
+  let body: preact.ComponentChildren;
+  if (ranked) {
+    const rows = ranking(session, ranked);
+    body =
+      rows.length === 0 ? (
+        <span class="legend-note">{layer === 'political' ? 'No states yet' : layer === 'faith' ? 'No faiths yet' : 'Nobody here yet'}</span>
+      ) : (
+        <div class="legend-keys">
+          {rows.map((row) => (
+            <button key={row.id} class="key" onClick={() => session.openCard(ranked, row.id)} title="Show its card">
+              <i style={{ background: row.color }} />
+              {row.name}
+            </button>
+          ))}
+        </div>
+      );
+  } else if (layer === 'population') {
+    body = (
+      <Scale
+        stops={RAMPS.population}
+        marks={[
+          [densityToUnit(1), '1'],
+          [densityToUnit(10), '10'],
+          [densityToUnit(100), '100'],
+          [densityToUnit(1000), '1,000 to the km²'],
+        ]}
+      />
+    );
+  } else if (layer === 'wealth') {
+    body = (
+      <Scale
+        stops={RAMPS.wealth}
+        marks={[
+          [incomeToUnit(300), '$300'],
+          [incomeToUnit(3000), '$3,000'],
+          [incomeToUnit(30000), '$30,000 a head'],
+        ]}
+      />
+    );
+  } else if (layer === 'night') {
+    body = (
+      <Scale
+        stops={[
+          [17, 21, 29],
+          [150, 96, 40],
+          [255, 214, 143],
+        ]}
+        marks={[
+          [0.04, 'Dark'],
+          [0.74, 'Lit after dark'],
+        ]}
+      />
+    );
+  } else {
+    const lines = kindsOfRoute(session.shown);
+    body = (
+      <div class="legend-keys">
+        <span class="key">
+          <i style={{ background: '#cdbf78' }} />
+          Farmland
+        </span>
+        <span class="key">
+          <i style={{ background: '#5f8a4e' }} />
+          Forest
+        </span>
+        <span class="key">
+          <i style={{ background: '#b3a797' }} />
+          Built up
+        </span>
+        {lines.map((kind) => (
+          <span key={kind} class="key">
+            <i class={`line line-${kind}`} />
+            {LINE_NAMES[kind]}
+          </span>
+        ))}
+        <span class="key">
+          <i class="hatch hatch-war" />
+          War
+        </span>
+        <span class="key">
+          <i class="hatch hatch-plague" />
+          Plague
+        </span>
+        <span class="key">
+          <i class="hatch hatch-famine" />
+          Famine
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div class="legend panel" aria-label={`Legend: ${LAYER_TITLES[layer]}`}>
+      <span class="legend-title">{LAYER_HINTS[layer]}</span>
+      {body}
+    </div>
+  );
+}
+
+/** A turning point that has just happened, said once in a quiet line. */
+export function Herald({ session }: { session: Session }) {
+  useStore(session.ui);
+  const event = session.herald;
+  const dive = session.dive;
+  if (dive) {
+    return (
+      <div class="herald panel dive">
+        <span class="dive-ring" style={{ '--progress': dive.progress }} />
+        Keep zooming in to walk the streets{dive.name ? ` of ${dive.name}` : ''}
+      </div>
+    );
+  }
+  if (!event) return null;
+  return (
+    <button class="herald panel" onClick={() => session.visit(event)} title="Go there">
+      <span class="herald-year">{formatYear(event.year)}</span>
+      {event.text}
+    </button>
+  );
+}

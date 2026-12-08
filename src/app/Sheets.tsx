@@ -1,0 +1,193 @@
+/** The sheets that open over the middle of the map: statistics, people, shortcuts and the menu. */
+import type { ComponentChildren } from 'preact';
+import { formatYear } from '../shared/time.ts';
+import { ago, area, count, money, percent } from './format.ts';
+import { useStore } from './hooks.ts';
+import { CloseIcon } from './icons.tsx';
+import type { SeriesKey } from './series.ts';
+import type { Session, Shell } from './session.ts';
+import { positionOf, timelineEnd } from './timeline.ts';
+
+export function Sheet({ title, sub, onClose, wide, children }: { title: string; sub?: string; onClose: () => void; wide?: boolean; children: ComponentChildren }) {
+  return (
+    <div class="sheet-holder" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div class={`sheet panel${wide ? ' wide' : ''}`} role="dialog" aria-label={title}>
+        <header>
+          <div>
+            <h2>{title}</h2>
+            {sub && <p class="sub">{sub}</p>}
+          </div>
+          <button class="square quiet" onClick={onClose} aria-label="Close">
+            <CloseIcon />
+          </button>
+        </header>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const CHARTS: { key: SeriesKey; title: string; show: (value: number) => string; log?: boolean }[] = [
+  { key: 'population', title: 'People', show: count, log: true },
+  { key: 'states', title: 'States', show: (v) => String(Math.round(v)) },
+  { key: 'largestStateKm2', title: 'Largest state', show: area },
+  { key: 'urbanShare', title: 'Living in towns', show: percent },
+  { key: 'lifeExpectancy', title: 'Life expectancy', show: (v) => `${Math.round(v)} years` },
+  { key: 'literacy', title: 'Can read', show: percent },
+  { key: 'incomePerHead', title: 'Income a head', show: money, log: true },
+  { key: 'internetShare', title: 'Online', show: percent },
+  { key: 'warming', title: 'Warming', show: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} °C` },
+];
+
+const W = 250;
+const H = 78;
+const GUIDES = [-4000, 1, 1500, 1900];
+
+function Chart({ session, chart }: { session: Session; chart: (typeof CHARTS)[number] }) {
+  const { years, values } = session.series;
+  const data = values[chart.key];
+  const end = timelineEnd(session.status.year);
+  const scale = (v: number) => (chart.log ? Math.log10(Math.max(v, 1)) : v);
+  let low = Infinity;
+  let high = -Infinity;
+  for (const v of data) {
+    low = Math.min(low, scale(v));
+    high = Math.max(high, scale(v));
+  }
+  if (!chart.log) low = Math.min(low, 0);
+  if (!(high > low)) high = low + 1;
+  const x = (year: number) => positionOf(year, end) * W;
+  const y = (v: number) => H - 3 - ((scale(v) - low) / (high - low)) * (H - 8);
+  let line = '';
+  for (let i = 0; i < years.length; i++) line += `${i ? 'L' : 'M'}${x(years[i]).toFixed(1)} ${y(data[i]).toFixed(1)}`;
+  const at = years.length ? session.series.indexAt(session.year) : -1;
+  const now = at >= 0 ? data[at] : session.shown.stats[chart.key];
+  return (
+    <figure class="chart">
+      <figcaption>
+        <span>{chart.title}</span>
+        <strong>{chart.show(now)}</strong>
+      </figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${chart.title} over time`}>
+        {GUIDES.map((year) => (
+          <line key={year} x1={x(year)} x2={x(year)} y1="0" y2={H} class="guide" />
+        ))}
+        <line x1="0" x2={W} y1={H - 0.5} y2={H - 0.5} class="axis" />
+        {years.length > 1 && (
+          <>
+            <path d={`${line}L${x(years[years.length - 1]).toFixed(1)} ${H}L${x(years[0]).toFixed(1)} ${H}Z`} class="fill" />
+            <path d={line} class="line" />
+          </>
+        )}
+        {at >= 0 && <circle cx={x(years[at])} cy={y(data[at])} r="2.6" class="mark" />}
+      </svg>
+    </figure>
+  );
+}
+
+export function StatsSheet({ session }: { session: Session }) {
+  useStore(session.world);
+  useStore(session.clock);
+  return (
+    <Sheet title="The world in numbers" sub={`${formatYear(session.year)}. Each chart runs from 10,000 BCE to the present, with marks at 4000 BCE, 1 CE, 1500 and 1900.`} onClose={() => session.openSheet(null)} wide>
+      <div class="charts">
+        {CHARTS.map((chart) => (
+          <Chart key={chart.key} session={session} chart={chart} />
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+export function PeopleSheet({ session }: { session: Session }) {
+  useStore(session.ui);
+  const people = session.register.followed();
+  return (
+    <Sheet title="People" sub="History is made of single lives. Follow one, and come back to them whenever you like." onClose={() => session.openSheet(null)}>
+      <div class="actions">
+        <button class="primary" onClick={() => void session.followAnyone()}>
+          Follow anyone on Earth
+        </button>
+      </div>
+      {people.length === 0 ? (
+        <p class="note">You follow nobody yet. Pick anyone on Earth, choose "Follow someone here" on a place, or zoom all the way into a peopled place to walk its streets.</p>
+      ) : (
+        <ul class="followed">
+          {people.map((person) => (
+            <li key={person.id}>
+              <button class="person" onClick={() => session.enterStreet(person.cell, person.id)} title="Go to them">
+                <strong>{person.name}</strong>
+                <span>{person.note}</span>
+                <span class="minor">
+                  Born {formatYear(person.born)}
+                  {person.died >= 0 ? `, died ${formatYear(person.died)}` : ''}
+                </span>
+              </button>
+              <button class="quiet small" onClick={() => session.register.forget(person.id)}>
+                Forget
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Sheet>
+  );
+}
+
+export const SHORTCUTS: [string, string][] = [
+  ['Space', 'Pause or go on'],
+  [', and .', 'Slower and faster'],
+  ['1 to 7', 'Map layers'],
+  ['C', 'Chronicle'],
+  ['S', 'Statistics'],
+  ['P', 'People'],
+  ['F', 'Follow anyone on Earth'],
+  ['[ and ]', 'Step back and forward in time'],
+  ['End', 'Return to the present'],
+  ['Arrows', 'Move the map'],
+  ['+ and -', 'Zoom'],
+  ['0', 'The whole world'],
+  ['T', 'Guided tour'],
+  ['?', 'This list'],
+  ['Esc', 'Close what is open'],
+];
+
+export function HelpSheet({ session }: { session: Session }) {
+  return (
+    <Sheet title="Keys" sub="Drag the map to move it and turn the wheel to zoom. Click any place to ask what is there." onClose={() => session.openSheet(null)}>
+      <dl class="keys">
+        {SHORTCUTS.map(([key, what]) => (
+          <div key={key} class="row">
+            <dt>
+              <kbd>{key}</kbd>
+            </dt>
+            <dd>{what}</dd>
+          </div>
+        ))}
+      </dl>
+    </Sheet>
+  );
+}
+
+export function MenuSheet({ session, shell }: { session: Session; shell: Shell }) {
+  useStore(session.ui);
+  return (
+    <Sheet title={`The world of "${session.seed}"`} sub={session.saving ? 'Saving' : session.savedAt ? `Saved ${ago(session.savedAt)}. It is saved by itself as history goes on.` : 'Not saved yet. It is saved by itself as history goes on.'} onClose={() => session.openSheet(null)}>
+      <div class="menu">
+        <button onClick={() => void session.save(true)} disabled={session.saving}>
+          Save now
+        </button>
+        <button
+          onClick={() => {
+            session.openSheet(null);
+            session.tour = 0;
+            session.ui.emit();
+          }}
+        >
+          Take the guided tour
+        </button>
+        <button onClick={() => void shell.leave()}>Save and leave this world</button>
+      </div>
+    </Sheet>
+  );
+}
