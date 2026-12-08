@@ -62,7 +62,8 @@ export class Stage {
       ? 'Potter'
       : 'Forager';
     const notable = this.walkers.find((w) => w.p.notable);
-    if (this.choice === 0 && notable) {
+    // An ordinary life first; the person history remembers is the next one offered.
+    if (this.choice === 1 && notable) {
       this.choice++;
       return notable.p;
     }

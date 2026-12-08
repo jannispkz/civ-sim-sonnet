@@ -590,8 +590,9 @@ export class AtlasMap {
       this.tex.paths.bind(0);
       m.i('uPaths', 0).f('uGlow', night ? 1 : 0);
       m.fv('uClock', 1, this.clocks);
-      m.fv('uSize', 1, [size(1.5, 4), size(1.5, 4), size(1.4, 6), size(1.9, 7.5), size(2.2, 8.5)]);
+      m.fv('uSize', 1, [size(1.5, 4), size(1.5, 4), size(1.4, 6), size(1.6, 7.5), size(2.2, 8.5)]);
       m.fv('uShow', 1, [fade(15, 26), fade(9, 16), fade(6, 10), 1, 1]);
+      m.fv('uKeep', 1, [1, 1, 1, 0.22 + 0.78 * fade(5, 14), 0.5 + 0.5 * fade(5, 12)]);
       m.fv('uTint', 3, night ? [1, 0.8, 0.5, 1, 0.8, 0.5, 1, 0.85, 0.6, 1, 0.9, 0.7, 1, 0.95, 0.85] : [0.83, 0.62, 0.36, 0.9, 0.7, 0.42, 0.95, 0.9, 0.8, 0.98, 0.97, 0.92, 1, 1, 1]);
       gl.bindVertexArray(this.markerVao);
       this.markerBuffer.draw(0, this.stats.markers);

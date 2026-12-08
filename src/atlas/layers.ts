@@ -62,12 +62,9 @@ export const RAMPS = {
 /** People per square kilometre as a byte: 0 is one person in 16 km2, 255 is 4096 to the km2. */
 export const densityToUnit = (perKm2: number): number => Math.min(1, Math.max(0, (Math.log2(Math.max(perKm2, 1e-6)) + 4) / 16));
 
-/**
- * Income per head as the contract's wealth byte. The contract fixes 255 as 100,000 dollars; this
- * side assumes 0 is 100 dollars.
- */
-export const incomeToUnit = (income: number): number => Math.min(1, Math.max(0, Math.log10(Math.max(income, 1) / 100) / 3));
-export const unitToIncome = (unit: number): number => 100 * 10 ** (unit * 3);
+/** Income per head as the engine's wealth byte over 255: 0 is 200 dollars, 1 is 100,000, on a log scale. */
+export const incomeToUnit = (income: number): number => Math.min(1, Math.max(0, Math.log(Math.max(income, 200) / 200) / Math.log(500)));
+export const unitToIncome = (unit: number): number => 200 * 500 ** unit;
 
 export function rampColor(stops: readonly Rgb[], t: number): Rgb {
   const x = Math.min(0.9999, Math.max(0, t)) * (stops.length - 1);

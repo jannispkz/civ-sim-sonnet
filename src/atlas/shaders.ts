@@ -359,6 +359,8 @@ uniform sampler2D uPaths;
 uniform float uClock[5];
 uniform float uSize[5];
 uniform float uShow[5];
+/** The share of each kind drawn: from far off only some, or they read as noise. */
+uniform float uKeep[5];
 out vec2 vLocal;
 flat out int vKind;
 out float vAlpha;
@@ -378,7 +380,7 @@ void main() {
   vec2 p = here + (dir * corner.x + vec2(-dir.y, dir.x) * corner.y) * size;
   vLocal = corner;
   vKind = kind;
-  vAlpha = uShow[kind] * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.96, 1.0, t));
+  vAlpha = uShow[kind] * step(aTrip.y, uKeep[kind]) * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.96, 1.0, t));
   gl_Position = vAlpha <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(p / (0.5 * uView), 0.0, 1.0);
 }`;
 

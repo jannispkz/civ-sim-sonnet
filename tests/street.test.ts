@@ -186,7 +186,10 @@ describe('the place and its day', () => {
     s.select(n.p);
     expect(n.p.name).toBe(p.notables[0].name);
     expect(n.p.born).toBe(p.notables[0].born);
-    expect(n.work.activity).toBe(p.notables[0].deed);
+    expect(n.p.notable?.deed).toBe(p.notables[0].deed);
+    // The deed is part of the life story; the day has its own work.
+    expect(n.work.title).toBe(p.notables[0].role);
+    expect(n.work.activity).not.toBe(p.notables[0].deed);
     expect(s.families.kin(n.p, p.culture, p.year).every((k) => !k.person.notable)).toBe(true);
     const moved = { ...p.notables[0], cell: p.cell + 1 };
     book.observe({ ...p, year: p.year + 1, cell: moved.cell, notables: [moved] });

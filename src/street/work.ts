@@ -1,5 +1,5 @@
 import { roll } from '../shared/rng.ts';
-import type { PlaceContext } from '../shared/world.ts';
+import type { NotableRole, PlaceContext } from '../shared/world.ts';
 import { ageAt, type Life } from './lives.ts';
 
 export type Site =
@@ -169,6 +169,36 @@ const jobs = {
   elder: job('Elder', 'home', 'Helping at home', 'The household shares its lighter work.', 'I have done this since I was small.', 'basket'),
   healer: job('Healer', 'home', 'Dressing a sore foot', 'A neighbour has come for care.', 'Clean cloth first, then the binding.', 'bag'),
 };
+/**
+ * What someone history remembers does on an ordinary day. Their deed belongs to their life story,
+ * not to this morning.
+ */
+function renown(role: NotableRole, place: PlaceContext): Work {
+  const has = (t: PlaceContext['techniques'][number]) => place.techniques.includes(t);
+  const written = has('writing');
+  switch (role) {
+    case 'ruler':
+      if (has('computing')) return job(role, 'hall', 'Working through the day’s briefings', 'Choices nobody else may make wait on the desk.', 'Whatever I answer, somebody will be angry.', 'book');
+      if (has('printing')) return job(role, 'hall', 'Meeting the ministers', 'The business of the country is laid out each morning.', 'Two of them want the same money.', 'book');
+      if (written) return job(role, 'hall', 'Hearing petitions', 'People bring the quarrels they could not settle at home.', 'Both of them sound certain.', 'staff');
+      return job(role, 'hall', 'Sharing out the stores', 'Followers stay with a leader who shares fairly.', 'Remember who brought what.', 'staff');
+    case 'general':
+      if (has('computing')) return job(role, 'hall', 'Studying the maps', 'An army that is not ready invites trouble.', 'Fuel first, then everything else.', 'book');
+      return job(role, 'square', 'Drilling the fighters', 'An army that is not ready invites trouble.', 'Their line still bends on the left.', 'staff');
+    case 'prophet':
+      return job(role, 'shrine', 'Teaching those who gather', 'People have walked a long way to listen.', 'Say it simply, then say it again.', 'staff');
+    case 'scholar':
+      if (written) return job(role, 'hall', 'Writing by the window', 'An idea kept only in one head dies with it.', 'That line is not right yet.', 'book');
+      return job(role, 'hall', 'Reciting the old accounts', 'The young ones must carry every word.', 'The third verse always slips them.', 'staff');
+    case 'inventor':
+      return job(role, 'workshop', has('electricity') ? 'Testing a prototype' : 'Trying a new way of working', 'The last attempt came close.', 'If it holds this time, everyone will want one.', 'hammer');
+    case 'founder':
+      return job(role, 'square', 'Pacing out the new streets', 'A town grows where someone insists on it.', 'Water has to reach this side too.', 'staff');
+    case 'explorer':
+      if (written) return job(role, 'hall', 'Drawing up a chart', 'The next voyage rests on what the last one saw.', 'Nobody has seen past that cape.', 'book');
+      return job(role, 'square', 'Questioning travellers', 'Every traveller knows a path nobody else does.', 'Two days past the river, they said.', 'staff');
+  }
+}
 export function careerChange(p: Life) {
   const year = Math.floor(p.born) + 32 + p.key % 22;
   return roll(p.key, year, 204) < .48 ? year : Infinity;
@@ -176,14 +206,7 @@ export function careerChange(p: Life) {
 export function occupation(p: Life, place: PlaceContext): Work {
   const has = (t: PlaceContext['techniques'][number]) => place.techniques.includes(t);
   const age = ageAt(p, place.year);
-  if (p.notable) {
-    return {
-      ...jobs.scribe,
-      title: p.notable.role,
-      activity: p.notable.deed || 'Meeting the household',
-      site: p.notable.role === 'prophet' ? 'shrine' : 'hall',
-    };
-  }
+  if (p.notable) return renown(p.notable.role, place);
   const school = has('writing') && roll(p.key, Math.floor(p.born), 201) < place.health.literacy;
   if (age < 5) return jobs.infant;
   if (age < (school ? 16 : 12)) return school ? jobs.pupil : jobs.child;

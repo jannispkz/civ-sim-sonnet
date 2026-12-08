@@ -56,9 +56,60 @@ export function greatCircle(lon1: number, lat1: number, lon2: number, lat2: numb
   return out;
 }
 
+/** Drops points that stray less than `tolerance` degrees from the line between their neighbours. */
+function thin(line: number[], tolerance: number): number[] {
+  const n = line.length / 2;
+  if (n <= 2) return line;
+  const keep = new Uint8Array(n);
+  keep[0] = keep[n - 1] = 1;
+  const spans = [0, n - 1];
+  while (spans.length > 0) {
+    const b = spans.pop()!;
+    const a = spans.pop()!;
+    const x = line[a * 2];
+    const y = line[a * 2 + 1];
+    const dx = line[b * 2] - x;
+    const dy = line[b * 2 + 1] - y;
+    const length = Math.hypot(dx, dy);
+    let far = -1;
+    let most = tolerance;
+    for (let i = a + 1; i < b; i++) {
+      const px = line[i * 2] - x;
+      const py = line[i * 2 + 1] - y;
+      const off = length < 1e-6 ? Math.hypot(px, py) : Math.abs(dy * px - dx * py) / length;
+      if (off > most) {
+        most = off;
+        far = i;
+      }
+    }
+    if (far < 0) continue;
+    keep[far] = 1;
+    spans.push(a, far, far, b);
+  }
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) if (keep[i]) out.push(line[i * 2], line[i * 2 + 1]);
+  return out;
+}
+
+/** Rounds the corners of a line, keeping both ends where they are. */
+function soften(line: number[], passes: number): number[] {
+  let p = line;
+  for (let pass = 0; pass < passes && p.length >= 6; pass++) {
+    const out = [p[0], p[1]];
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      out.push(0.75 * p[i] + 0.25 * p[i + 2], 0.75 * p[i + 1] + 0.25 * p[i + 3], 0.25 * p[i] + 0.75 * p[i + 2], 0.25 * p[i + 1] + 0.75 * p[i + 3]);
+    }
+    out.push(p[p.length - 2], p[p.length - 1]);
+    p = out;
+  }
+  return p;
+}
+
 /** The drawn line of a route: flights follow the globe, everything else its own points. */
 export function routeLine(route: Route): number[] {
   const p = unwrap(route.points);
+  // A sea course is found square by square; ships do not turn in right angles.
+  if (route.kind === 'sea') return soften(thin(p, 0.4), 2);
   if (route.kind !== 'air' || p.length < 4) return p;
   const out: number[] = [];
   for (let i = 0; i + 3 < p.length; i += 2) {

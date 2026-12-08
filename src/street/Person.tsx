@@ -38,7 +38,8 @@ export function Person({ stage, p, choose, close }: { stage: Stage; p: Life; cho
       events.push({ date: change, text: 'Changed work from ' + before.title.toLowerCase() + ' to ' + after.title.toLowerCase() + '.' });
     }
   }
-  if (p.notable?.deed) events.push({ date: Math.max(p.born, Math.min(year, p.death ?? year)), text: p.notable.deed });
+  const deed = p.notable?.deed;
+  if (deed) events.push({ date: Math.max(p.born, Math.min(year, p.death ?? year)), text: deed[0].toUpperCase() + deed.slice(1) + '.' });
   if (family.some((k) => k.relation === 'Partner')) {
     events.push({ date: p.marriage, text: 'Married ' + family.find((k) => k.relation === 'Partner')!.person.name + '.' });
     if (p.birthCell !== p.adultCell) events.push({ date: p.marriage, text: 'Moved to another district to share a home.' });
