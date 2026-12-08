@@ -1,0 +1,202 @@
+/**
+ * The history engine: one world, stepped forward in time. It knows nothing about pages, workers
+ * or cameras; `host.ts` runs it in a worker, and tests and scripts run it directly.
+ *
+ * Reading (snapshots, places, the hash) never changes it, and every chance in it is keyed to
+ * what it decides, so one seed is one history.
+ */
+import type { Earth } from '../shared/earth.ts';
+import { Flag } from '../shared/earth.ts';
+import { TODAY } from '../shared/time.ts';
+import type { ChronicleEvent, PlaceContext, WorldSnapshot, WorldStats } from '../shared/world.ts';
+import { colour } from './chronicle.ts';
+import { faiths, firstPeoples, peoples } from './culture.ts';
+import { harvests, plagues } from './disease.ts';
+import { grow, migrate, recomputeCapacity, refreshUse, spreadFarming } from './field.ts';
+import { discover, keepPace, spread } from './knowledge.ts';
+import { network } from './network.ts';
+import { mourn } from './people.ts';
+import { politics } from './polity.ts';
+import { load, save } from './save.ts';
+import { settle } from './settlements.ts';
+import { refresh, society } from './society.ts';
+import { place, snapshot, somewhere, worldStats } from './view.ts';
+import { voyages } from './voyages.ts';
+import { World } from './world.ts';
+
+const SALT_START = 1;
+
+export interface Engine {
+  readonly seed: string;
+  readonly world: World;
+  /** Milliseconds spent in each part of the step so far, for tuning. */
+  readonly timings: Record<string, number>;
+  readonly year: number;
+  /** History has reached today. */
+  readonly finished: boolean;
+  readonly events: ChronicleEvent[];
+  /** One step: five years early on, two from 4000 BCE, one from 1 CE, a quarter from 1800. */
+  step(): void;
+  /** Steps until the year is reached; it may pass today. */
+  advanceTo(year: number): void;
+  snapshot(): WorldSnapshot;
+  stats(): WorldStats;
+  place(cell: number): PlaceContext;
+  somewhere(salt: number): number;
+  /** A fingerprint of the whole state: two runs of one seed agree on it at every year. */
+  hash(): number;
+  save(): Uint8Array;
+}
+
+export function stepLength(year: number): number {
+  if (year < -4000) return 5;
+  if (year < 1) return 2;
+  if (year < 1800) return 1;
+  return 0.25;
+}
+
+/** Local colour allowed into the chronicle, in events a year. */
+function colourRate(year: number): number {
+  if (year < -4000) return 0.02;
+  if (year < 1) return 0.1;
+  if (year < 1500) return 0.3;
+  if (year < 1800) return 0.7;
+  if (year < 1914) return 1.3;
+  return 2.2;
+}
+
+export function createEngine(earth: Earth, seed: string, saved?: Uint8Array): Engine {
+  const w = new World(earth, seed);
+  if (saved) load(w, saved);
+  else begin(w);
+
+  const timings: Record<string, number> = {};
+  const step = (): void => {
+    const s = w.s;
+    let dt = stepLength(s.year);
+    // The last step before today is cut short so that history stops exactly there.
+    if (s.year < TODAY && s.year + dt > TODAY) dt = TODAY - s.year;
+    const slow = dt >= 2 ? 1 : dt >= 1 ? 2 : 8;
+    s.tokens = Math.min(4, s.tokens + dt * colourRate(s.year));
+    let t = performance.now();
+    const lap = (name: string) => {
+      const now = performance.now();
+      timings[name] = (timings[name] ?? 0) + now - t;
+      t = now;
+    };
+    keepPace(w);
+    // With short steps the slow passes need not all run every step: each takes its
+    // turn, covering the years since its last one, which also keeps the steps even in length.
+    const every = dt >= 5 ? 1 : dt >= 1 ? 2 : 4;
+    const turn = s.step % every;
+    const span = dt * every;
+    refresh(w);
+    if (turn === 0) society(w, span);
+    lap('society');
+    grow(w, dt);
+    lap('grow');
+    if (turn === (every > 1 ? 1 : 0)) migrate(w, span, Math.floor(s.step / every));
+    lap('migrate');
+    if (s.step % slow === 0) spreadFarming(w, dt * slow);
+    lap('front');
+    discover(w, dt);
+    if (turn === every - 1) spread(w, span);
+    lap('discover');
+    if (turn === (every > 2 ? 2 : 0)) network(w, span);
+    lap('network');
+    settle(w, dt);
+    lap('settle');
+    politics(w, dt);
+    lap('politics');
+    const slower = dt >= 5 ? 1 : dt >= 2 ? 2 : dt >= 1 ? 4 : 8;
+    if (s.step % slower === 0) {
+      peoples(w, dt * slower);
+      lap('peoples');
+      faiths(w, dt * slower);
+      lap('faiths');
+    }
+    plagues(w, dt);
+    lap('plagues');
+    harvests(w, dt);
+    voyages(w, dt);
+    lap('voyages');
+    mourn(w);
+    colour(w);
+    lap('other');
+    s.year += dt;
+    s.step++;
+  };
+
+  return {
+    seed,
+    world: w,
+    timings,
+    get year() {
+      return w.s.year;
+    },
+    get finished() {
+      return w.s.year >= TODAY;
+    },
+    get events() {
+      return w.s.events;
+    },
+    step,
+    advanceTo(year: number) {
+      while (w.s.year < year) step();
+    },
+    snapshot: () => snapshot(w),
+    stats: () => worldStats(w),
+    place: (cell: number) => place(w, cell),
+    somewhere: (salt: number) => somewhere(w, salt),
+    hash: () => hashWorld(w),
+    save: () => save(w),
+  };
+}
+
+/** 10,000 BCE: foragers on every peopled landmass, a little below what the land can feed. */
+function begin(w: World): void {
+  const geo = w.geo;
+  firstPeoples(w);
+  for (let l = 0; l < geo.n; l++) {
+    if (!(w.earth.flags[geo.cellOf[l]] & Flag.Peopled)) continue;
+    w.pop[l] = geo.forage[l] * (0.6 + 0.35 * w.fixed(SALT_START, l));
+  }
+  for (let p = 0; p < geo.P; p++) {
+    refreshUse(w, p);
+    recomputeCapacity(w, p);
+    w.urb[p] = 0.1;
+  }
+  grow(w, 0);
+  network(w, 0);
+  settle(w, 0);
+}
+
+function hashWorld(w: World): number {
+  let h = 2166136261;
+  const eat = (x: number) => {
+    h = Math.imul(h ^ (x & 0xff), 16777619);
+    h = Math.imul(h ^ ((x >>> 8) & 0xff), 16777619);
+    h = Math.imul(h ^ ((x >>> 16) & 0xff), 16777619);
+    h = Math.imul(h ^ (x >>> 24), 16777619);
+  };
+  for (const [, array] of w.arrays()) {
+    // Whole words where the array allows it (all of them are allocated on word boundaries), then the tail.
+    const words = new Uint32Array(array.buffer, array.byteOffset, array.byteLength >> 2);
+    for (let i = 0; i < words.length; i++) h = Math.imul(h ^ words[i], 16777619);
+    const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
+    for (let i = words.length * 4; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619);
+  }
+  const s = w.s;
+  eat(s.step);
+  eat(s.events.length);
+  eat(s.polities.length);
+  eat(s.cities.length);
+  eat(s.notables.length);
+  eat(Math.round(s.worldPop));
+  for (const id of s.alive) {
+    const pol = s.polities[id - 1];
+    eat(pol.capital);
+    eat(Math.round(pol.stability * 1e6));
+  }
+  return h >>> 0;
+}

@@ -1,0 +1,826 @@
+/**
+ * States. They form around towns, grow as far as their messengers and armies can travel, fight
+ * their neighbours, and break when they are stretched too far, ruled too long by one tired
+ * house, or beaten. Nothing here knows any real country: geography, numbers and the traits of
+ * each ruler decide.
+ */
+import { Biome } from '../shared/earth.ts';
+import { personName, placeName } from '../shared/names.ts';
+import type { Government } from '../shared/world.ts';
+import { EdgeKind } from './geo.ts';
+import { Heap } from './heap.ts';
+import { clamp, pow, ramp } from './math.ts';
+import { addNotable } from './people.ts';
+import { round, sack } from './settlements.ts';
+import { T } from './techs.ts';
+import type { Polity, War, World } from './world.ts';
+
+const SALT_FOUND = 61;
+const SALT_ACT = 62;
+const SALT_CLAIM = 63;
+const SALT_ATTACK = 64;
+const SALT_DECLARE = 65;
+const SALT_RULER = 66;
+const SALT_NAME = 67;
+const SALT_SHOCK = 68;
+const SALT_COLLAPSE = 69;
+const SALT_UNITE = 76;
+const SALT_SECEDE = 70;
+const SALT_FREE = 71;
+const SALT_REVOLT = 72;
+const SALT_JOIN = 73;
+const SALT_SACK = 74;
+const SALT_REFORM = 75;
+
+const worst = new Float32Array(65536);
+let great: number[] = [];
+const heap = new Heap(4096);
+
+const ELECTED: Government[] = ['republic', 'democracy', 'federation'];
+
+export function politics(w: World, dt: number): void {
+  tally(w);
+  succession(w);
+  found(w, dt);
+  act(w, dt);
+  wars(w, dt);
+  order(w, dt);
+}
+
+export function createPolity(w: World, capital: number, government: Government, culture: number, faith: number, overlord = 0): Polity | undefined {
+  const s = w.s;
+  const id = s.polities.length + 1;
+  if (id > 65000) return undefined;
+  const rng = w.rng(SALT_NAME, id);
+  const people = s.cultures[Math.max(1, culture) - 1];
+  const city = w.cityOf(capital);
+  let name = government === 'city-state' && city ? city.name : placeName(rng, people).split(' ')[0];
+  for (let tries = 0; tries < 5 && s.alive.some((other) => s.polities[other - 1].name === name); tries++) name = placeName(rng, people).split(' ')[0];
+  const pol: Polity = {
+    id,
+    name,
+    hue: Math.floor(w.fixed(SALT_NAME, id) * 360),
+    government,
+    capital,
+    ruler: '',
+    rulerId: 0,
+    rulerDies: 0,
+    martial: 0.5,
+    admin: 0.5,
+    zeal: 0.5,
+    curiosity: 0.5,
+    founded: s.year,
+    ended: 0,
+    overlord,
+    culture: culture || 1,
+    faith,
+    stability: 0.6,
+    exhaustion: 0,
+    wars: [],
+    reigns: 0,
+    rebel: -1,
+    span: 110 + 240 * w.fixed(SALT_NAME, id, 1),
+    renewed: s.year,
+    peakArea: 0,
+    hailed: 0,
+    acclaimed: -1e9,
+    forced: false,
+    abolished: false,
+    nuclear: false,
+    pop: 0,
+    area: 0,
+    provinces: 0,
+    power: 0,
+    townsfolk: 0,
+    income: 500,
+    reach: 20,
+    far: 0,
+    foreign: 0,
+  };
+  s.polities.push(pol);
+  s.alive.push(id);
+  crown(w, pol);
+  return pol;
+}
+
+/** A new ruler: a name in the people's speech and four traits that bend what the state does. */
+function crown(w: World, pol: Polity): void {
+  const s = w.s;
+  const rng = w.rng(SALT_RULER, pol.id * 512 + pol.reigns);
+  pol.reigns++;
+  const culture = s.cultures[pol.culture - 1];
+  const elected = ELECTED.includes(pol.government);
+  const female = rng.chance(elected && s.year > 1900 ? 0.25 : 0.1);
+  pol.ruler = personName(rng, culture, female);
+  pol.martial = rng.next();
+  pol.admin = rng.next();
+  pol.zeal = rng.next();
+  pol.curiosity = rng.next();
+  pol.rulerDies = s.year + (elected || pol.government === 'colony' ? 4 + rng.next() * 8 : 3 + rng.next() * 30);
+  pol.rulerId = 0;
+  // Only rulers of states that matter are remembered by name.
+  if (pol.pop >= 0.004 * s.worldPop || pol.provinces >= 14) {
+    const city = w.cityOf(pol.capital);
+    const record = addNotable(w, { name: pol.ruler, female, role: 'ruler', age: rng.range(22, 50), cell: city ? w.cityCell(city) : w.cellOfProvince(pol.capital), polity: pol.id, deed: `${elected ? 'led' : 'ruled'} ${pol.name}` });
+    record.dies = Math.max(record.dies, pol.rulerDies);
+    pol.rulerId = record.id;
+  }
+}
+
+function succession(w: World): void {
+  const s = w.s;
+  for (const id of s.alive) {
+    const pol = s.polities[id - 1];
+    if (pol.ended || s.year < pol.rulerDies) continue;
+    if (pol.rulerId) s.notables[pol.rulerId - 1].dies = Math.min(s.notables[pol.rulerId - 1].dies, s.year + (ELECTED.includes(pol.government) ? 20 : 0));
+    const old = pol.ruler;
+    crown(w, pol);
+    if (ELECTED.includes(pol.government) || pol.government === 'colony') continue;
+    // Thrones do not always pass quietly, least of all among the tribes.
+    const shock = (pol.government === 'tribe' ? 0.25 : 0.12) * w.roll(SALT_RULER, id);
+    pol.stability = Math.max(0.02, pol.stability - shock);
+    if (pol.hailed && shock > 0.08) w.log('person', 1, `${old} of ${pol.name} dies; ${pol.ruler} takes the throne against rivals.`, w.cellOfProvince(pol.capital));
+  }
+}
+
+function uses(w: World, pol: Polity, tech: number): boolean {
+  return w.uses(pol.capital, tech);
+}
+
+/** Sums over each state's provinces, its strength, and how far it can govern. */
+function tally(w: World): void {
+  const geo = w.geo;
+  const s = w.s;
+  for (const id of s.alive) {
+    const pol = s.polities[id - 1];
+    pol.pop = pol.area = pol.provinces = pol.townsfolk = pol.income = pol.far = pol.foreign = 0;
+    pol.rebel = -1;
+    worst[id] = 0;
+  }
+  for (let p = 0; p < geo.P; p++) {
+    const id = w.owner[p];
+    if (!id) continue;
+    const pol = s.polities[id - 1];
+    const pop = w.pPop[p];
+    pol.pop += pop;
+    pol.area += geo.pArea[p];
+    pol.provinces++;
+    pol.townsfolk += w.cityShare[p] * pop;
+    pol.income += w.income[p] * pop;
+    const d = w.days[p];
+    if (d > pol.reach) pol.far += pop;
+    const foreign = w.culture[p] !== pol.culture;
+    if (foreign) pol.foreign += pop;
+    if (p !== pol.capital) {
+      const score = (d > 1e8 ? 3 : d / Math.max(1, pol.reach)) + (foreign ? 0.8 : 0) + 0.8 * w.roll(SALT_SECEDE, p);
+      if (score > worst[id]) {
+        worst[id] = score;
+        pol.rebel = p;
+      }
+    }
+  }
+  let kept = 0;
+  for (let i = 0; i < s.alive.length; i++) {
+    const pol = s.polities[s.alive[i] - 1];
+    if (pol.provinces === 0 || pol.ended) {
+      finish(w, pol);
+      continue;
+    }
+    s.alive[kept++] = pol.id;
+    pol.income = pol.pop > 0 ? pol.income / pol.pop : 500;
+    if (pol.area > pol.peakArea) pol.peakArea = pol.area;
+    const cap = pol.capital;
+    let arms = 1;
+    if (w.uses(cap, T.bronze)) arms *= 1.25;
+    if (w.uses(cap, T.riding)) arms *= pol.government === 'tribe' ? 2.1 : 1.35;
+    if (w.uses(cap, T.iron)) arms *= 1.35;
+    if (w.uses(cap, T.gunpowder)) arms *= 1.7;
+    arms *= 1 + 2.5 * w.ind[cap];
+    if (w.uses(cap, T.railways)) arms *= 1.2;
+    if (w.uses(cap, T.automobile)) arms *= 1.3;
+    if (w.uses(cap, T.flight)) arms *= 1.25;
+    pol.power = pow(Math.max(1, pol.pop), 0.85) * arms * (0.5 + pol.stability) * (0.75 + 0.5 * pol.martial) * Math.sqrt(pol.income / 600);
+    if (w.uses(cap, T.nuclear) && pol.pop > 0.01 * s.worldPop) pol.nuclear = true;
+    // How many days away a province can be and still be governed.
+    let reach = 16;
+    if (w.uses(cap, T.writing)) reach += 14;
+    if (w.uses(cap, T.wheel)) reach += 5;
+    if (w.uses(cap, T.roads)) reach += 14;
+    if (w.uses(cap, T.coinage)) reach += 10;
+    if (w.uses(cap, T.riding)) reach += pol.government === 'tribe' ? 30 : 8;
+    if (w.uses(cap, T.paper)) reach += 8;
+    if (w.uses(cap, T.printing)) reach += 10;
+    if (w.uses(cap, T.gunpowder)) reach += 8;
+    if (w.uses(cap, T.telegraph)) reach += 120;
+    if (w.uses(cap, T.radio)) reach += 200;
+    pol.reach = reach * (0.75 + 0.5 * pol.admin);
+  }
+  s.alive.length = kept;
+  for (const id of s.alive) {
+    const pol = s.polities[id - 1];
+    const lord = w.polity(pol.overlord);
+    if (lord && !lord.ended) pol.power += 0.2 * lord.power;
+    else if (pol.overlord) pol.overlord = 0;
+  }
+  great = s.alive
+    .slice()
+    .sort((a, b) => s.polities[b - 1].power - s.polities[a - 1].power || a - b)
+    .slice(0, 8);
+}
+
+function finish(w: World, pol: Polity): void {
+  const s = w.s;
+  if (!pol.ended) pol.ended = s.year;
+  for (const other of pol.wars) {
+    const enemy = s.polities[other - 1];
+    enemy.wars = enemy.wars.filter((x) => x !== pol.id);
+  }
+  pol.wars = [];
+  s.wars = s.wars.filter((war) => war.a !== pol.id && war.b !== pol.id);
+  if (pol.rulerId) s.notables[pol.rulerId - 1].dies = Math.min(s.notables[pol.rulerId - 1].dies, s.year + 10);
+}
+
+/** New states: around a town, among mounted herders, and late on wherever people are still stateless. */
+function found(w: World, dt: number): void {
+  const geo = w.geo;
+  const s = w.s;
+  const late = s.techFirst[T.printing] !== null;
+  for (let p = 0; p < geo.P; p++) {
+    if (w.owner[p] || w.pPop[p] < 2000 || w.movedAt[p] === s.step) continue;
+    const city = w.cityOf(p);
+    const town = city !== undefined && city.pop >= 3000 && w.uses(p, T.farming);
+    const biome = geo.pBiome[p];
+    const riders = w.uses(p, T.riding) && w.pPop[p] >= 3000 && (biome === Biome.Steppe || biome === Biome.Desert || biome === Biome.Grassland);
+    let hazard = town ? dt / 150 : riders ? dt / 250 : late && w.pPop[p] >= 5000 ? dt / 200 : 0;
+    if (hazard === 0) continue;
+    // Next door to a state, a town is more likely to be drawn into it than to found its own.
+    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
+      if (w.owner[geo.edgeTo[e]] && geo.edgeKind[e] <= EdgeKind.River) {
+        hazard *= 0.15;
+        break;
+      }
+    }
+    if (w.roll(SALT_FOUND, p) >= hazard) continue;
+    const government: Government = !town && riders ? 'tribe' : w.uses(p, T.writing) && w.uses(p, T.masonry) && city && city.pop >= 5000 ? 'city-state' : late ? 'kingdom' : 'chiefdom';
+    const pol = createPolity(w, p, government, w.culture[p], w.faith[p]);
+    if (!pol) return;
+    w.owner[p] = pol.id;
+    w.movedAt[p] = s.step;
+    w.days[p] = 0;
+    pol.provinces = 1;
+    pol.pop = w.pPop[p];
+    pol.area = geo.pArea[p];
+    if (s.firsts.state === undefined) {
+      s.firsts.state = s.year;
+      w.log('state', 3, `${pol.ruler} makes ${w.placeName(p)}${w.whereabouts(p)} the seat of the first state: ${pol.name}, where some command and the rest pay.`, w.cellOfProvince(p));
+    } else w.log('state', 1, government === 'tribe' ? `The riders${w.whereabouts(p)} gather under ${pol.ruler} as the ${pol.name} horde.` : `${pol.ruler} founds the ${government} of ${pol.name} at ${w.placeName(p)}.`, w.cellOfProvince(p));
+  }
+}
+
+function atWar(a: Polity, b: Polity): boolean {
+  return a.wars.includes(b.id);
+}
+
+function related(a: Polity, b: Polity): boolean {
+  return a.overlord === b.id || b.overlord === a.id || (a.overlord !== 0 && a.overlord === b.overlord);
+}
+
+function truceKey(a: number, b: number): string {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+/** How much of a state's strength arrives this many days from its capital. */
+function arrives(days: number, reach: number): number {
+  if (days > 1e8) return 0.05;
+  const x = days / Math.max(1, reach);
+  return 1 / (1 + x * x);
+}
+
+/** Every province looks at one neighbour, chosen by lot, and its state claims, attacks or picks a quarrel. */
+function act(w: World, dt: number): void {
+  const geo = w.geo;
+  const s = w.s;
+  for (let p = 0; p < geo.P; p++) {
+    const id = w.owner[p];
+    if (!id || w.movedAt[p] === s.step) continue;
+    const pol = s.polities[id - 1];
+    if (pol.ended) continue;
+    const deg = geo.edgeStart[p + 1] - geo.edgeStart[p];
+    if (deg === 0) continue;
+    const e = geo.edgeStart[p] + Math.floor(w.roll(SALT_ACT, p) * deg);
+    if (w.edgeDays[e] > 1e8) continue;
+    const q = geo.edgeTo[e];
+    const other = w.owner[q];
+    if (other === id || w.movedAt[q] === s.step) continue;
+    const journey = (w.days[p] > 1e8 ? pol.reach : w.days[p]) + w.edgeDays[e];
+    const overseas = isOverseas(w, pol, q, e);
+
+    if (!other) {
+      const territorial = uses(w, pol, T.gunpowder) || uses(w, pol, T.printing) || pol.government === 'colony';
+      const need = territorial ? 0 : pol.government === 'tribe' ? 200 : 1200;
+      if (w.pPop[q] < need || journey > pol.reach * (overseas ? 2.5 : 1)) continue;
+      // A state that draws its borders on maps takes up nobody's land as fast as it can reach it.
+      const chance = dt * (territorial ? 0.3 : 0.06) * (0.5 + pol.martial + 0.5 * pol.admin) * (w.pPop[q] < 1 ? 0.3 : 1);
+      if (w.roll(SALT_CLAIM, p, q) >= chance) continue;
+      const holder = overseas ? colonyOf(w, pol, q) : pol;
+      if (!holder) continue;
+      take(w, q, holder, holder === pol ? journey : holder.capital === q ? 0 : w.edgeDays[e]);
+      continue;
+    }
+
+    const them = s.polities[other - 1];
+    if (them.ended || related(pol, them)) continue;
+    const mine = pol.power * arrives(w.days[p], pol.reach);
+    const city = w.cityOf(q);
+    const defence = 1.25 + 0.6 * geo.pRugged[q] + (city && city.walled ? 0.4 : 0) + (them.capital === q ? 0.5 : 0);
+    const theirs = them.power * arrives(w.days[q], them.reach) * defence;
+    if (atWar(pol, them)) {
+      const odds = mine / (mine + theirs + 1e-9);
+      if (w.roll(SALT_ATTACK, p, q) >= dt * 1.5 * odds * odds) continue;
+      const holder = overseas ? colonyOf(w, pol, q) : pol;
+      if (holder) conquer(w, q, holder, pol, them, holder === pol ? journey : w.edgeDays[e]);
+      continue;
+    }
+    if (unite(w, pol, them, dt, p, q)) continue;
+    // Pick a quarrel only when stronger here, rested, and not bound by a truce.
+    if (pol.wars.length >= 2 || pol.exhaustion > 0.5 || pol.government === 'colony') continue;
+    const edge = mine / (theirs + 1e-9);
+    if (edge < 0.8) continue;
+    let hazard = dt * 0.012 * (0.3 + 1.4 * pol.martial) * Math.min(1.2, (edge - 0.8) / 1.2 + 0.1);
+    hazard /= 1 + pol.provinces / 30;
+    if (w.culture[q] === pol.culture) hazard *= 2;
+    if (pol.faith !== them.faith && pol.zeal > 0.6) hazard *= 1.5;
+    if (them.stability < 0.35) hazard *= 2;
+    if (pol.nuclear && them.nuclear) hazard *= 0.02;
+    if (uses(w, pol, T.television)) hazard *= 0.25;
+    if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
+    const until = s.truces[truceKey(id, other)];
+    if (until !== undefined && until > s.year) continue;
+    declare(w, pol, them, q);
+  }
+}
+
+/**
+ * In the age of print small states do not last beside large ones. Those of the same speech are
+ * drawn in by marriage, treaty and the wish for one country; the smallest of any speech are
+ * bought, pressed or simply annexed. Once rails bind a people together, the strongest state of
+ * that people gathers in its lesser kin as well.
+ */
+function unite(w: World, pol: Polity, them: Polity, dt: number, p: number, q: number): boolean {
+  if (!uses(w, pol, T.printing) || pol.government === 'colony' || them.government === 'colony' || them.overlord === pol.id) return false;
+  if (pol.stability < 0.4 || pol.wars.length > 0) return false;
+  const kin = them.culture === pol.culture;
+  const dwarfed = them.provinces * 3 <= pol.provinces;
+  let hazard = 0;
+  if (dwarfed) hazard = kin ? dt / 20 : them.provinces <= 3 ? dt / 20 : dt / 80;
+  else if (kin && uses(w, pol, T.railways) && them.power < 0.7 * pol.power) hazard = dt / 60;
+  if (hazard === 0 || w.roll(SALT_UNITE, p, q) >= hazard) return false;
+  const s = w.s;
+  const share = them.pop / Math.max(1, s.worldPop);
+  absorb(w, them, pol);
+  w.log('state', share >= 0.02 ? 2 : 1, kin ? `${them.name} joins ${pol.name}: one country now for the ${s.cultures[pol.culture - 1].name}.` : `${pol.name} annexes its small neighbour ${them.name} without a war.`, w.cellOfProvince(them.capital));
+  return true;
+}
+
+/** Land beyond the sea is held through a colony, once ships can cross oceans. */
+function isOverseas(w: World, pol: Polity, q: number, e: number): boolean {
+  const geo = w.geo;
+  if (pol.government === 'colony' || geo.edgeKind[e] < EdgeKind.Sail || !uses(w, pol, T['ocean-navigation'])) return false;
+  return geo.pLandmass[q] !== geo.pLandmass[pol.capital] && w.km(pol.capital, q) > 1200;
+}
+
+function colonyOf(w: World, pol: Polity, q: number): Polity | undefined {
+  const geo = w.geo;
+  const s = w.s;
+  for (let e = geo.edgeStart[q]; e < geo.edgeStart[q + 1]; e++) {
+    const near = w.polity(w.owner[geo.edgeTo[e]]);
+    if (near && near.overlord === pol.id && near.government === 'colony' && geo.edgeKind[e] <= EdgeKind.Coast) return near;
+  }
+  const colony = createPolity(w, q, 'colony', pol.culture, pol.faith, pol.id);
+  if (!colony) return undefined;
+  colony.name = `${pol.name} ${w.realName(q).replace(/^the /, '') || w.placeName(q)}`.slice(0, 40);
+  const first = s.firsts.colony === undefined;
+  if (first) s.firsts.colony = s.year;
+  w.log('voyage', first ? 3 : 1, `${pol.name} plants a colony${w.whereabouts(q) || ` at ${w.placeName(q)}`}, an ocean away from home.`, w.cellOfProvince(q));
+  return colony;
+}
+
+/** Moves a province to a state and keeps both states' running sums right for the rest of the step. */
+function take(w: World, q: number, to: Polity, days: number): void {
+  const geo = w.geo;
+  const from = w.polity(w.owner[q]);
+  if (from) {
+    from.provinces--;
+    from.pop -= w.pPop[q];
+    from.area -= geo.pArea[q];
+  }
+  to.provinces++;
+  to.pop += w.pPop[q];
+  to.area += geo.pArea[q];
+  w.owner[q] = to.id;
+  w.movedAt[q] = w.s.step;
+  w.days[q] = days;
+}
+
+/** Kills a share of a province's people, cell by cell. */
+export function strike(w: World, p: number, share: number): number {
+  const geo = w.geo;
+  const keep = 1 - clamp(share, 0, 0.95);
+  for (let i = geo.provStart[p]; i < geo.provStart[p + 1]; i++) w.pop[geo.provCells[i]] *= keep;
+  const dead = w.pPop[p] * (1 - keep);
+  w.pPop[p] -= dead;
+  return dead;
+}
+
+function findWar(w: World, a: number, b: number): War | undefined {
+  return w.s.wars.find((war) => (war.a === a && war.b === b) || (war.a === b && war.b === a));
+}
+
+function conquer(w: World, q: number, holder: Polity, winner: Polity, loser: Polity, days: number): void {
+  const s = w.s;
+  const industrial = uses(w, winner, T.factories);
+  const war = findWar(w, winner.id, loser.id);
+  const dead = strike(w, q, (industrial ? 0.07 : uses(w, winner, T.gunpowder) ? 0.045 : 0.03) * (war && war.conflict ? 1.5 : 1));
+  w.warUntil[q] = s.year + 3;
+  w.unrest[q] = 1;
+  const city = w.cityOf(q);
+  if (city && w.roll(SALT_SACK, q) < 0.35) {
+    const size = city.pop;
+    sack(w, city, 0.35 + 0.35 * w.roll(SALT_SACK, q, 1));
+    if (size >= 20000) w.log('war', size >= 300000 ? 2 : 1, `${city.name} is sacked by the armies of ${winner.name}.`, w.cityCell(city));
+  }
+  const wasCapital = loser.capital === q;
+  take(w, q, holder, days);
+  if (war) {
+    war.deaths += dead;
+    const hit = 0.05 + 0.6 / (loser.provinces + 3) + (wasCapital ? 0.3 : 0);
+    if (war.a === winner.id) {
+      war.gainA++;
+      war.wearB += hit;
+    } else {
+      war.gainB++;
+      war.wearA += hit;
+    }
+  }
+  if (!wasCapital) return;
+  if (loser.provinces <= 0) {
+    w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} conquers the last of ${loser.name}.`, w.cellOfProvince(q));
+    loser.ended = s.year;
+    return;
+  }
+  moveCapital(w, loser);
+  loser.stability = Math.max(0.02, loser.stability - 0.25);
+  if (loser.peakArea > 3e5) w.log('war', loser.hailed ? 2 : 1, `${w.placeName(q)}, capital of ${loser.name}, falls to ${winner.name}; the court flees to ${w.placeName(loser.capital)}.`, w.cellOfProvince(q));
+}
+
+function moveCapital(w: World, pol: Polity): void {
+  const geo = w.geo;
+  let best = -1;
+  let bestSize = -1;
+  for (let p = 0; p < geo.P; p++) {
+    if (w.owner[p] !== pol.id) continue;
+    const size = w.cityShare[p] * w.pPop[p] + 0.01 * w.pPop[p];
+    if (size > bestSize) {
+      bestSize = size;
+      best = p;
+    }
+  }
+  if (best >= 0) pol.capital = best;
+}
+
+function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean): void {
+  if (atWar(a, b) || a === b) return;
+  const s = w.s;
+  a.wars.push(b.id);
+  b.wars.push(a.id);
+  s.wars.push({ id: s.nextWar++, a: a.id, b: b.id, start: s.year, conflict, wearA: 0, wearB: 0, gainA: 0, gainB: 0, big, deaths: 0 });
+}
+
+function declare(w: World, pol: Polity, them: Polity, q: number): void {
+  const s = w.s;
+  const big = pol.pop >= 0.03 * s.worldPop && them.pop >= 0.03 * s.worldPop;
+  const cell = w.cellOfProvince(q);
+  const world = uses(w, pol, T.factories) && great.includes(pol.id) && great.includes(them.id) && !s.wars.some((war) => war.conflict > 0);
+  if (!world) {
+    startWar(w, pol, them, 0, big);
+    w.log('war', big ? 2 : 1, `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`, cell);
+    return;
+  }
+  // Two of the great industrial powers at war drag the others in.
+  const conflict = s.nextConflict++;
+  s.greatWars++;
+  startWar(w, pol, them, conflict, true);
+  let drawn = 2;
+  for (const id of great) {
+    if (id === pol.id || id === them.id) continue;
+    const power = s.polities[id - 1];
+    const r = w.fixed(SALT_JOIN, id, conflict);
+    if (r < 0.4) startWar(w, power, pol, conflict, true);
+    else if (r < 0.75) startWar(w, power, them, conflict, true);
+    else continue;
+    drawn++;
+  }
+  const title = s.greatWars === 1 ? 'The Great War' : s.greatWars === 2 ? 'The Second Great War' : `Great War number ${s.greatWars}`;
+  w.log('war', 3, `${title} begins: ${pol.name} attacks ${them.name}, and ${drawn} of the great powers send whole nations to the front.`, cell);
+}
+
+function endWar(w: World, war: War): void {
+  const s = w.s;
+  const a = s.polities[war.a - 1];
+  const b = s.polities[war.b - 1];
+  a.wars = a.wars.filter((x) => x !== b.id);
+  b.wars = b.wars.filter((x) => x !== a.id);
+  s.wars = s.wars.filter((x) => x !== war);
+  s.truces[truceKey(a.id, b.id)] = s.year + 15 + 20 * w.roll(SALT_DECLARE, war.id);
+}
+
+function wars(w: World, dt: number): void {
+  const s = w.s;
+  for (const war of s.wars.slice()) {
+    if (!s.wars.includes(war)) continue;
+    const a = s.polities[war.a - 1];
+    const b = s.polities[war.b - 1];
+    if (a.ended || b.ended || a.provinces <= 0 || b.provinces <= 0) {
+      endWar(w, war);
+      continue;
+    }
+    const tired = dt * 0.04 * (1 + (s.year - war.start) / 20);
+    war.wearA += tired;
+    war.wearB += tired;
+    a.exhaustion = Math.max(a.exhaustion, Math.min(1, war.wearA * 0.8));
+    b.exhaustion = Math.max(b.exhaustion, Math.min(1, war.wearB * 0.8));
+    if (war.wearA < 1 && war.wearB < 1) continue;
+    const loser = war.wearA > war.wearB ? a : b;
+    const winner = loser === a ? b : a;
+    const gains = loser === a ? war.gainB : war.gainA;
+    const years = Math.max(1, Math.round(s.year - war.start));
+    loser.stability = Math.max(0.02, loser.stability - 0.12 - (war.conflict ? 0.2 : 0));
+    winner.stability = Math.min(1, winner.stability + 0.04);
+    if (war.conflict) {
+      // The great war ends for everyone at once.
+      let dead = 0;
+      for (const other of s.wars.slice()) {
+        if (other.conflict !== war.conflict) continue;
+        dead += other.deaths;
+        if (other !== war) endWar(w, other);
+      }
+      endWar(w, war);
+      w.log('peace', 3, `The great war ends after ${years} years with ${loser.name} beaten. About ${round(dead)} are dead, and borders across the world have moved.`, w.cellOfProvince(loser.capital));
+      continue;
+    }
+    endWar(w, war);
+    if (gains >= 1 && loser.government !== 'colony' && loser.provinces <= Math.max(3, 0.4 * winner.provinces)) {
+      // A beaten state much smaller than its conqueror is taken whole.
+      absorb(w, loser, winner);
+      w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} swallows what is left of ${loser.name}.`, w.cellOfProvince(loser.capital));
+    } else if (war.big) w.log('peace', gains >= 8 && loser.pop >= 0.03 * s.worldPop ? 2 : 1, gains > 0 ? `After ${years} years of war ${loser.name} sues for peace; ${winner.name} keeps ${gains} provinces.` : `${winner.name} and ${loser.name} make peace after ${years} years with nothing changed but the graves.`, w.cellOfProvince(loser.capital));
+  }
+}
+
+function absorb(w: World, loser: Polity, winner: Polity): void {
+  const geo = w.geo;
+  for (let p = 0; p < geo.P; p++) if (w.owner[p] === loser.id) take(w, p, winner, w.days[p]);
+  loser.ended = w.s.year;
+}
+
+/** Stability, changes of government, breakaways and collapse. */
+function order(w: World, dt: number): void {
+  const s = w.s;
+  const year = s.year;
+  const count = s.alive.length;
+  for (let i = 0; i < count; i++) {
+    const pol = s.polities[s.alive[i] - 1];
+    if (pol.ended || pol.provinces <= 0) continue;
+    const cap = pol.capital;
+    const pop = Math.max(1, pol.pop);
+    const elected = ELECTED.includes(pol.government);
+    // Peoples ruled by strangers mind it more once they can read about themselves.
+    const nation = w.uses(cap, T.radio) ? 0.6 : w.uses(cap, T.printing) ? 0.35 : 0.15;
+    const age = year - pol.renewed;
+    let goal = 0.72 + 0.15 * (pol.admin - 0.5);
+    goal -= 0.5 * (pol.far / pop);
+    goal -= 0.3 * pol.exhaustion;
+    goal -= nation * (pol.foreign / pop);
+    goal -= (elected ? 0.08 : 0.28) * ramp(age, pol.span, pol.span * 1.6);
+    if (w.plagueUntil[cap] > year || w.famineUntil[cap] > year) goal -= 0.1;
+    if (w.faith[cap] === pol.faith) goal += 0.05;
+    goal += 0.1 * ramp(pol.income, 5000, 25000);
+    pol.stability += (goal - pol.stability) * Math.min(1, dt * 0.06) + (w.roll(SALT_SHOCK, pol.id) - 0.5) * 0.06 * Math.sqrt(dt);
+    pol.stability = clamp(pol.stability, 0.02, 1);
+    pol.exhaustion = Math.max(0, pol.exhaustion - dt * 0.04);
+
+    rename(w, pol);
+
+    if (pol.government === 'colony') {
+      const lord = w.polity(pol.overlord);
+      if (!lord || lord.ended) {
+        free(w, pol, undefined);
+        continue;
+      }
+      if (year - pol.founded < 60 || pol.pop < 50000) continue;
+      const hazard = dt * (0.002 + 0.02 * w.literacy[cap] + 0.03 * lord.exhaustion + 0.03 * (1 - lord.stability) + (w.uses(cap, T.radio) ? 0.03 : 0) + 0.01 * ramp(pol.pop / Math.max(1, lord.pop), 0.1, 1));
+      if (w.roll(SALT_FREE, pol.id) < hazard) free(w, pol, lord);
+      continue;
+    }
+
+    if (pol.stability < 0.22 && pol.provinces >= 6 && w.roll(SALT_COLLAPSE, pol.id) < dt * 0.08) {
+      fragment(w, pol);
+      continue;
+    }
+    if (pol.provinces >= 8 && pol.rebel >= 0 && w.owner[pol.rebel] === pol.id) {
+      const hazard = dt * 0.018 * (1 - pol.stability) * (2 * (pol.far / pop) + 2 * nation * (pol.foreign / pop) + 0.1);
+      if (w.roll(SALT_SECEDE, pol.id, 1) < hazard) secede(w, pol, pol.rebel);
+    }
+    if (w.uses(cap, T.printing) && !elected && pol.stability < 0.4 && w.roll(SALT_REVOLT, pol.id) < dt * 0.02 * (0.3 + w.literacy[cap])) revolution(w, pol);
+    else if (!elected && pol.income > 8000 && w.literacy[cap] > 0.8 && w.roll(SALT_REFORM, pol.id) < dt / 60) {
+      pol.government = pol.area > 3e6 ? 'federation' : 'democracy';
+      pol.renewed = year;
+      w.log('revolution', pol.pop > 0.01 * s.worldPop ? 2 : 1, `${pol.name} gives every citizen the vote and becomes a ${pol.government}.`, w.cellOfProvince(cap));
+    }
+  }
+}
+
+/** Titles follow size: chiefdoms become kingdoms, kingdoms that swell become empires. */
+function rename(w: World, pol: Polity): void {
+  const s = w.s;
+  const cap = pol.capital;
+  const cell = w.cellOfProvince(cap);
+  const g = pol.government;
+  if ((g === 'chiefdom' || g === 'city-state' || g === 'tribe') && pol.provinces >= 5 && (w.uses(cap, T.writing) || w.uses(cap, T.bronze))) {
+    if (g === 'tribe' && pol.area < 4e5) return;
+    pol.government = g === 'tribe' ? 'empire' : 'kingdom';
+    if (pol.provinces >= 8) w.log('state', 1, `${pol.name} has outgrown its beginnings: ${pol.ruler} is now called ${g === 'tribe' ? 'great khan' : 'king'}.`, cell);
+  }
+  const crowned = g === 'kingdom' || g === 'theocracy' || g === 'empire' || g === 'tribe' || g === 'chiefdom';
+  if (crowned && pol.area >= 1e6 && pol.hailed === 0) {
+    pol.hailed = 1;
+    pol.government = 'empire';
+    const again = s.year - pol.acclaimed < 300;
+    if (!again) pol.acclaimed = s.year;
+    if (!again) w.log('empire', pol.pop >= 0.02 * s.worldPop ? 2 : 1, `${pol.name} under ${pol.ruler} now rules ${round(pol.pop)} people across ${round(pol.area)} square kilometres: an empire.`, cell);
+  }
+  const share = pol.pop / Math.max(1, s.worldPop);
+  if (pol.hailed === 1 && (share >= 0.1 || pol.area >= 8e6)) {
+    pol.hailed = 2;
+    w.log('empire', 3, `The ${pol.name} Empire is one of the great powers of the age: ${round(pol.area)} square kilometres and ${share > 0.02 ? `one in ${Math.round(1 / share)} of all people` : `${round(pol.pop)} people`}.`, cell);
+  }
+  if (pol.government === 'empire' && pol.area < 4e5 && !ELECTED.includes(g)) pol.government = 'kingdom';
+}
+
+function modernGovernment(w: World, p: number, area: number, salt: number): Government {
+  const literate = w.literacy[p];
+  const r = w.roll(SALT_REVOLT, salt, 7);
+  if (!w.uses(p, T.printing)) return 'kingdom';
+  if (w.income[p] > 4000 && literate > 0.6 && r < 0.6) return area > 3e6 ? 'federation' : 'democracy';
+  if (w.uses(p, T.factories) && r > 0.8) return 'one-party state';
+  if (literate > 0.3 && r < 0.45) return 'republic';
+  return 'dictatorship';
+}
+
+function revolution(w: World, pol: Polity): void {
+  const s = w.s;
+  const before = pol.government;
+  pol.government = modernGovernment(w, pol.capital, pol.area, pol.id);
+  if (pol.government === 'kingdom' || pol.government === before) pol.government = 'republic';
+  pol.renewed = s.year;
+  pol.span = 90 + 200 * w.roll(SALT_REVOLT, pol.id, 3);
+  pol.stability = 0.5;
+  crown(w, pol);
+  w.log('revolution', pol.pop > 0.01 * s.worldPop ? 2 : 1, `Revolution in ${pol.name}: the ${before} is overthrown and ${pol.ruler} proclaims a ${pol.government}.`, w.cellOfProvince(pol.capital));
+}
+
+function free(w: World, colony: Polity, lord: Polity | undefined): void {
+  const s = w.s;
+  colony.overlord = 0;
+  colony.government = modernGovernment(w, colony.capital, colony.area, colony.id);
+  if (colony.government === 'kingdom') colony.government = 'republic';
+  colony.renewed = s.year;
+  colony.stability = 0.55;
+  colony.culture = w.culture[colony.capital] || colony.culture;
+  // A free country wants a name of its own.
+  const rng = w.rng(SALT_FREE, colony.id);
+  colony.name = placeName(rng, s.cultures[colony.culture - 1]).split(' ')[0];
+  crown(w, colony);
+  const first = s.firsts.independence === undefined;
+  if (first) s.firsts.independence = s.year;
+  w.log('revolution', first ? 3 : 2, lord ? `The colonists and subjects of ${lord.name}${w.whereabouts(colony.capital)} declare themselves free: ${colony.name} is a ${colony.government} under ${colony.ruler}.` : `With its motherland gone, the colony${w.whereabouts(colony.capital)} becomes the ${colony.government} of ${colony.name}.`, w.cellOfProvince(colony.capital));
+}
+
+/** A far or foreign corner of a state breaks away, taking its own people with it. */
+function secede(w: World, pol: Polity, seed: number): void {
+  const geo = w.geo;
+  const s = w.s;
+  const people = w.culture[seed];
+  const limit = Math.max(1, Math.floor(pol.provinces * 0.35));
+  const set = [seed];
+  const seen = new Set<number>(set);
+  for (let i = 0; i < set.length && set.length < limit; i++) {
+    const p = set[i];
+    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1] && set.length < limit; e++) {
+      const q = geo.edgeTo[e];
+      if (seen.has(q) || w.owner[q] !== pol.id || q === pol.capital || geo.edgeKind[e] > EdgeKind.Coast) continue;
+      if (w.culture[q] !== people && w.days[q] < pol.reach * 0.8) continue;
+      seen.add(q);
+      set.push(q);
+    }
+  }
+  // A country of the age of print needs more than one valley to stand on.
+  if (w.uses(seed, T.printing) && set.length < Math.min(4, limit)) return;
+  let capital = seed;
+  for (const p of set) if (w.cityShare[p] * w.pPop[p] > w.cityShare[capital] * w.pPop[capital]) capital = p;
+  const government: Government = w.uses(capital, T.printing) ? modernGovernment(w, capital, 0, seed) : pol.government === 'empire' || pol.government === 'kingdom' ? 'kingdom' : 'chiefdom';
+  const born = createPolity(w, capital, government, people || pol.culture, w.faith[capital] || pol.faith);
+  if (!born) return;
+  for (const p of set) take(w, p, born, 0);
+  pol.stability = Math.max(0.02, pol.stability - 0.05);
+  s.truces[truceKey(pol.id, born.id)] = s.year + 10;
+  const folk = s.cultures[born.culture - 1].name;
+  w.log('state', born.pop >= 0.01 * s.worldPop ? 2 : 1, `The ${folk} of ${w.placeName(capital)} throw off the rule of ${pol.name}; ${born.ruler} founds ${born.name}.`, w.cellOfProvince(capital));
+}
+
+/** A state falls apart into successors around its largest towns. */
+function fragment(w: World, pol: Polity): void {
+  const geo = w.geo;
+  const s = w.s;
+  const mine: number[] = [];
+  for (let p = 0; p < geo.P; p++) if (w.owner[p] === pol.id) mine.push(p);
+  const size = (p: number) => w.cityShare[p] * w.pPop[p] + 0.01 * w.pPop[p];
+  const ranked = mine.filter((p) => p !== pol.capital).sort((a, b) => size(b) - size(a) || a - b);
+  const want = clamp(Math.round(mine.length / 10), 2, 8);
+  const seeds = [pol.capital];
+  for (const p of ranked) {
+    if (seeds.length >= want) break;
+    if (seeds.every((other) => w.km(other, p) >= 250)) seeds.push(p);
+  }
+  if (seeds.length < 2) {
+    pol.stability = 0.4;
+    return;
+  }
+  // Each province goes with the seed it can be reached from soonest.
+  const label = new Map<number, number>();
+  const dist = new Map<number, number>();
+  heap.clear();
+  seeds.forEach((p, i) => {
+    label.set(p, i);
+    dist.set(p, 0);
+    heap.push(0, p);
+  });
+  while (heap.size) {
+    const p = heap.pop();
+    const at = heap.key;
+    if (at > dist.get(p)!) continue;
+    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
+      const q = geo.edgeTo[e];
+      if (w.owner[q] !== pol.id || w.edgeDays[e] > 1e8) continue;
+      const next = at + w.edgeDays[e];
+      if (next < (dist.get(q) ?? Infinity)) {
+        dist.set(q, next);
+        label.set(q, label.get(p)!);
+        heap.push(next, q);
+      }
+    }
+  }
+  const was = pol.government;
+  const before = pol.pop;
+  const peak = pol.peakArea;
+  const great = pol.hailed === 2;
+  const heirs: Polity[] = [];
+  for (let i = 1; i < seeds.length; i++) {
+    const capital = seeds[i];
+    const government: Government = w.uses(capital, T.printing) ? modernGovernment(w, capital, 0, capital) : w.uses(capital, T.writing) ? 'kingdom' : 'chiefdom';
+    const heir = createPolity(w, capital, government, w.culture[capital] || pol.culture, pol.faith);
+    if (heir) heirs.push(heir);
+  }
+  for (const p of mine) {
+    const i = label.get(p);
+    if (i === 0) continue;
+    const heir = i === undefined ? undefined : heirs[i - 1];
+    if (heir) take(w, p, heir, dist.get(p) ?? 0);
+    else {
+      // Cut off from every successor: nobody's land for now.
+      pol.provinces--;
+      pol.pop -= w.pPop[p];
+      pol.area -= geo.pArea[p];
+      w.owner[p] = 0;
+      w.movedAt[p] = s.step;
+    }
+  }
+  for (const other of pol.wars.slice()) {
+    const war = findWar(w, pol.id, other);
+    if (war) endWar(w, war);
+  }
+  pol.stability = 0.5;
+  pol.exhaustion = 0;
+  pol.renewed = s.year;
+  pol.span = 110 + 240 * w.roll(SALT_COLLAPSE, pol.id, 2);
+  pol.hailed = 0;
+  pol.peakArea = pol.area;
+  if (pol.government === 'empire') pol.government = 'kingdom';
+  for (const heir of heirs) s.truces[truceKey(pol.id, heir.id)] = s.year + 10;
+  const named = heirs
+    .slice(0, 2)
+    .map((h) => h.name)
+    .join(' and ');
+  const title = was === 'empire' ? `The ${pol.name} Empire` : pol.name;
+  w.log('collapse', great ? 3 : peak >= 1e6 && before >= 0.03 * s.worldPop ? 2 : 1, `${title} breaks apart. ${heirs.length} successor states rise from it, among them ${named}; ${pol.ruler} keeps only the lands around ${w.placeName(pol.capital)}.`, w.cellOfProvince(pol.capital));
+}

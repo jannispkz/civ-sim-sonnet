@@ -1,0 +1,222 @@
+/**
+ * Epidemics and harvests. Crowd diseases jump from livestock to townspeople, then travel the
+ * same links that carry trade; they kill most where nobody has met them before. Weather comes
+ * in spells a few years long over regions about a thousand kilometres across, and now and then
+ * a distant eruption cools the whole world.
+ */
+import { MAX_DISEASES } from './world.ts';
+import type { Disease, Wave, World } from './world.ts';
+import { clamp, ramp } from './math.ts';
+import { strike } from './polity.ts';
+import { round } from './settlements.ts';
+import { PLAGUE_BEASTS, T } from './techs.ts';
+
+const SALT_EMERGE = 81;
+const SALT_NAME = 82;
+const SALT_WAVE = 83;
+const SALT_PICK = 84;
+const SALT_CATCH = 85;
+const SALT_WEATHER = 86;
+const SALT_LOCAL = 87;
+const SALT_COLD = 88;
+
+const KINDS = ['Pox', 'Fever', 'Plague', 'Sweat', 'Flux', 'Cough', 'Rash', 'Sickness', 'Wasting', 'Ague', 'Pestilence', 'Chill'];
+
+/** Outbreak rounds a year: a sickness crosses about this many provinces in that time. */
+const ROUNDS_PER_YEAR = 6;
+
+export function plagues(w: World, dt: number): void {
+  emerge(w, dt);
+  outbreaks(w, dt);
+  const rounds = clamp(Math.round(dt * ROUNDS_PER_YEAR), 1, 12);
+  const s = w.s;
+  for (const wave of s.waves) for (let r = 0; r < rounds && wave.frontier.length; r++) spreadWave(w, wave, r);
+  if (s.waves.some((wave) => wave.frontier.length === 0)) {
+    for (const wave of s.waves) if (wave.frontier.length === 0) closeWave(w, wave);
+    s.waves = s.waves.filter((wave) => wave.frontier.length > 0);
+  }
+}
+
+function townsfolk(w: World, p: number): number {
+  return w.cityShare[p] * w.pPop[p];
+}
+
+/** Picks a province by weight with one keyed number; the same weights always give the same pick. */
+function pick(w: World, weight: (p: number) => number, r: number): number {
+  const P = w.geo.P;
+  let total = 0;
+  for (let p = 0; p < P; p++) total += weight(p);
+  if (total <= 0) return -1;
+  let at = r * total;
+  for (let p = 0; p < P; p++) {
+    const x = weight(p);
+    if (x <= 0) continue;
+    at -= x;
+    if (at < 0) return p;
+  }
+  return -1;
+}
+
+/** A new disease: somewhere people live packed together with their animals. */
+function emerge(w: World, dt: number): void {
+  const s = w.s;
+  if (s.diseases.length >= MAX_DISEASES || s.techFirst[T.herding] === null) return;
+  if (w.roll(SALT_EMERGE, 0) >= dt / 280) return;
+  const crowded = (p: number) => (w.beasts[p] & PLAGUE_BEASTS && townsfolk(w, p) >= 8000 ? townsfolk(w, p) : 0);
+  let total = 0;
+  for (let p = 0; p < w.geo.P; p++) total += crowded(p);
+  // Few towns, few chances.
+  if (w.roll(SALT_EMERGE, 1) >= total / 1.5e6) return;
+  const origin = pick(w, crowded, w.roll(SALT_PICK, 0));
+  if (origin < 0) return;
+  const id = s.diseases.length;
+  const rng = w.rng(SALT_NAME, id);
+  const city = w.cityOf(origin);
+  const disease: Disease = {
+    id,
+    name: `the ${city ? city.name : s.cultures[w.culture[origin] - 1].name} ${KINDS[rng.int(KINDS.length)]}`,
+    born: s.year,
+    virgin: 0.05 + 0.15 * rng.next(),
+    seasoned: 0.012 + 0.03 * rng.next(),
+    lastWave: s.year,
+  };
+  s.diseases.push(disease);
+  w.log('plague', 2, `A new sickness passes from the herds to people in the crowded lanes of ${w.placeName(origin)}. They call it ${disease.name}.`, w.cellOfProvince(origin));
+  startWave(w, disease, origin, 1);
+}
+
+/** Known diseases flare up again, a generation or more apart. */
+function outbreaks(w: World, dt: number): void {
+  const s = w.s;
+  for (const disease of s.diseases) {
+    const since = s.year - disease.lastWave;
+    if (since < 25 || w.roll(SALT_WAVE, disease.id) >= dt / 150) continue;
+    const bit = 1 << disease.id;
+    const origin = pick(w, (p) => (w.everHit[p] & bit && townsfolk(w, p) >= 3000 ? townsfolk(w, p) : 0), w.roll(SALT_PICK, disease.id + 1));
+    if (origin < 0) continue;
+    const r = w.roll(SALT_WAVE, disease.id, 1);
+    startWave(w, disease, origin, 0.15 + 3.5 * r * r * r * r * r * r);
+  }
+}
+
+function startWave(w: World, disease: Disease, origin: number, power: number): void {
+  const s = w.s;
+  const wave: Wave = { id: s.nextWave++, disease: disease.id, started: s.year, origin, frontier: [], deaths: 0, reached: 0, crossed: false, power, fresh: 0 };
+  disease.lastWave = s.year;
+  s.waves.push(wave);
+  infect(w, wave, origin);
+}
+
+function infect(w: World, wave: Wave, p: number): void {
+  const s = w.s;
+  const geo = w.geo;
+  const disease = s.diseases[wave.disease];
+  const bit = 1 << disease.id;
+  const slot = p * MAX_DISEASES + disease.id;
+  w.waveSeen[p] = wave.id & 0xffff;
+  const met = (w.everHit[p] & bit) !== 0;
+  let toll: number;
+  if (met) toll = disease.seasoned * wave.power * ramp(s.year - w.lastHit[slot], 8, 90);
+  else toll = disease.virgin * clamp(0.6 + 0.4 * wave.power, 0.6, 1.4);
+  if (w.uses(p, T['germ-theory'])) toll *= 0.45;
+  if (w.uses(p, T.antibiotics)) toll *= 0.3;
+  // Scattered bands pass a sickness on badly.
+  toll *= ramp(w.pPop[p] / geo.pArea[p], 0, 0.6) * 0.7 + 0.3;
+  const dead = strike(w, p, toll);
+  wave.deaths += dead;
+  wave.reached++;
+  if (!met) {
+    wave.fresh += dead;
+    if (geo.pGroup[p] !== geo.pGroup[wave.origin] && s.firsts.crossing !== undefined) wave.crossed = true;
+  }
+  w.everHit[p] |= bit;
+  w.lastHit[slot] = Math.round(s.year);
+  if (toll > 0.01) w.plagueUntil[p] = s.year + 2;
+  // Two rounds of passing it on.
+  wave.frontier.push(p * 2);
+}
+
+function spreadWave(w: World, wave: Wave, r: number): void {
+  const geo = w.geo;
+  const front = wave.frontier;
+  wave.frontier = [];
+  const mark = wave.id & 0xffff;
+  for (const entry of front) {
+    const p = entry >> 1;
+    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
+      const c = w.contact[e];
+      if (c <= 0) continue;
+      const q = geo.edgeTo[e];
+      if (w.waveSeen[q] === mark || w.pPop[q] < 1) continue;
+      if (w.roll(SALT_CATCH, q, wave.id * 16 + r) >= Math.min(0.9, 2.5 * c)) continue;
+      infect(w, wave, q);
+    }
+    if ((entry & 1) === 0) wave.frontier.push(entry | 1);
+  }
+  // A wave that has smouldered for a generation is over.
+  if (w.s.year - wave.started > 25) wave.frontier = [];
+}
+
+function closeWave(w: World, wave: Wave): void {
+  const s = w.s;
+  const disease = s.diseases[wave.disease];
+  const share = wave.deaths / Math.max(1, s.worldPop + wave.deaths);
+  const cell = w.cellOfProvince(wave.origin);
+  const from = w.placeName(wave.origin);
+  if (wave.crossed && wave.fresh > 0.3 * wave.deaths && wave.fresh > 20000) {
+    const first = s.firsts.virginSoil === undefined;
+    if (first) s.firsts.virginSoil = s.year;
+    w.log('plague', first || share >= 0.04 ? 3 : 2, `${cap(disease.name)} crosses the sea to peoples who have never met it. About ${round(wave.deaths)} die${first ? '; whole nations are emptied before they have seen a stranger' : ''}.`, cell);
+    return;
+  }
+  if (share >= 0.04) w.log('plague', 3, `${cap(disease.name)} spreads from ${from} along every road and sea lane. About ${round(wave.deaths)} die, one in ${Math.max(2, Math.round(1 / share))} of all people alive.`, cell);
+  else if (share >= 0.012) w.log('plague', 2, `${cap(disease.name)} returns, spreading from ${from} through ${wave.reached} provinces; about ${round(wave.deaths)} die.`, cell);
+  else if (share >= 0.002) w.log('plague', 1, `An outbreak of ${disease.name} at ${from} kills about ${round(wave.deaths)}.`, cell);
+}
+
+function cap(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Years over which one spell of weather lasts. */
+const SPELL = 3;
+/** Degrees of latitude and longitude that share their weather. */
+const BLOCK = 12;
+const BLOCKS_X = 360 / BLOCK;
+
+const hungry = new Float64Array(BLOCKS_X * (180 / BLOCK));
+const worstIn = new Int32Array(BLOCKS_X * (180 / BLOCK));
+
+export function harvests(w: World, dt: number): void {
+  const s = w.s;
+  const geo = w.geo;
+  const spell = Math.floor(s.year / SPELL);
+  if (spell === Math.floor((s.year - dt) / SPELL) && s.step > 0) return;
+
+  if (w.fixed(SALT_COLD, spell) < SPELL / 320) {
+    const years = 2 + Math.floor(5 * w.fixed(SALT_COLD, spell, 1));
+    s.coolUntil = s.year + years;
+    if (s.techFirst[T.farming] !== null) w.log('disaster', 2, `Ash from a great eruption veils the sun. Summers fail across the world for ${years} years.`, -1);
+  }
+
+  hungry.fill(0);
+  worstIn.fill(-1);
+  for (let p = 0; p < geo.P; p++) {
+    const block = Math.floor((geo.pLat[p] + 90) / BLOCK) * BLOCKS_X + (Math.floor((geo.pLon[p] + 180) / BLOCK) % BLOCKS_X);
+    const r = w.fixed(SALT_WEATHER, block, spell);
+    const local = w.fixed(SALT_LOCAL, p, spell);
+    let harvest = r < 0.035 ? 0.62 + 0.14 * local : 1 + 0.08 * (2 * r - 1) + 0.05 * (2 * local - 1);
+    // Canals even out the rain.
+    if (w.uses(p, T.irrigation) && geo.pRiver[p] >= 1) harvest = 1 + (harvest - 1) * 0.6;
+    w.harvest[p] = harvest;
+    if (harvest >= 0.8 || !w.uses(p, T.farming) || w.pPop[p] < 2 * geo.pArea[p] || w.integ[p] > 0.6) continue;
+    w.famineUntil[p] = s.year + SPELL;
+    hungry[block] += w.pPop[p];
+    if (worstIn[block] < 0 || w.pPop[p] > w.pPop[worstIn[block]]) worstIn[block] = p;
+  }
+  for (let block = 0; block < hungry.length; block++) {
+    const p = worstIn[block];
+    if (p < 0 || hungry[block] < 0.004 * s.worldPop) continue;
+    w.log('famine', hungry[block] >= 0.04 * s.worldPop ? 2 : 1, `The rains fail for ${SPELL} years around ${w.cityOf(p) ? w.placeName(p) + w.whereabouts(p) : w.placeName(p)}. ${round(hungry[block])} people go hungry, and many of them die.`, w.cellOfProvince(p));
+  }
+}
