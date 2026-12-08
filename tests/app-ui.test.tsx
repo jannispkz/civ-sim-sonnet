@@ -10,7 +10,7 @@ const { render } = await import('preact');
 const { App } = await import('../src/app/App.tsx');
 const { Shell } = await import('../src/app/session.ts');
 const { memoryVault } = await import('../src/app/storage.ts');
-const { createStandinHistory } = await import('../src/app/standin/history.ts');
+const { connect } = await import('../src/history/client.ts');
 const { createRegister } = await import('../src/street/index.ts');
 const { readEarth } = await import('../src/earth/node.ts');
 const { formatYear } = await import('../src/shared/time.ts');
@@ -18,7 +18,9 @@ const { secondsAt, yearAtSeconds } = await import('../src/app/timeline.ts');
 
 const earth = readEarth();
 const vault = memoryVault();
-const shell = new Shell(earth, vault, { createHistoryClient: async (options) => createStandinHistory(earth, options), createRegister });
+// The real engine, run in a Bun worker behind the same client the page uses.
+const history = (options: Parameters<typeof connect>[1]) => connect(new Worker(new URL('../scripts/history-worker-bun.ts', import.meta.url)) as unknown as Parameters<typeof connect>[0], options);
+const shell = new Shell(earth, vault, { createHistoryClient: history, createRegister });
 const root = document.createElement('div');
 const errors: unknown[] = [];
 const report = console.error;
@@ -48,6 +50,8 @@ const until = async (what: () => unknown, ms = 20_000) => {
   }
 };
 const session = () => shell.session!;
+/** The number the masthead shows for a year, without its era. */
+const numberOf = (year: number) => formatYear(year).replace(/ (BCE|CE)$/, '');
 
 beforeAll(async () => {
   console.error = (...args: unknown[]) => errors.push(args);
@@ -108,16 +112,18 @@ describe('the atlas interface', () => {
 
   test('shows the date, the layers and their legends as history runs', async () => {
     // In steps, as watching would: the statistics and the keyframes fill along the way.
-    for (let year = session().status.year; year < -3900; year = session().status.year) {
-      await session().history.advanceTo(Math.min(-3900, yearAtSeconds(secondsAt(year) + 5)));
+    for (let year = session().status.year; year < -3000; year = session().status.year) {
+      await session().history.advanceTo(Math.min(-3000, yearAtSeconds(secondsAt(year) + 5)));
       await page.frames(1);
     }
     await page.frames(3);
     const world = session().live;
-    expect(world.year).toBe(-3900);
-    expect(find('.date-number')?.textContent).toBe('3,901');
+    // The engine moves in steps, so it lands on the first step at or after the year asked for.
+    expect(world.year).toBeGreaterThanOrEqual(-3000);
+    expect(world.year).toBeLessThan(-2990);
+    expect(find('.date-number')?.textContent).toBe(numberOf(world.year));
     expect(find('.date-era')?.textContent).toBe('BCE');
-    expect(find('.age')?.textContent).toContain('The first farmers');
+    expect(find('.age')?.textContent).toContain('The first cities');
     expect(find('.age')?.textContent).toContain('states');
     expect(session().series.years.length).toBeGreaterThan(10);
     await until(() => session().keyframes.frames.length >= 5);
@@ -233,7 +239,9 @@ describe('the atlas interface', () => {
     session().scrub(-9000);
     await until(() => session().shown.year < -8000);
     await page.frames(3);
+    // The date is the one asked for; the map shows the last picture of the world taken before it.
     expect(find('.date-number')?.textContent).toBe('9,001');
+    expect(session().shown.year).toBeLessThanOrEqual(-9000);
     expect(session().shown.polities.length).toBe(0);
     // The chronicle and a chosen place show only what had happened by then.
     expect(session().eventsUntil(session().events(1))).toBeLessThan(session().events(1).length);
@@ -246,7 +254,7 @@ describe('the atlas interface', () => {
     expect(session().replay).toBeNull();
     expect(session().shown).toBe(present);
     expect(session().status.pace).toBe('paused');
-    expect(find('.date-number')?.textContent).toBe('3,901');
+    expect(find('.date-number')?.textContent).toBe(numberOf(present.year));
   });
 
   const leaveStreet = async () => {
@@ -339,7 +347,7 @@ describe('the atlas interface', () => {
     expect(session().register.followed().length).toBe(2);
     expect(session().events(1).length).toBeGreaterThan(50);
     expect(find('.tour')).toBeNull();
-    expect(find('.date-number')?.textContent).toBe('3,901');
+    expect(find('.date-number')?.textContent).toBe(numberOf(year));
     // The past of a continued world can still be looked at.
     await key('[');
     await until(() => session().shown.year < year);

@@ -59,6 +59,8 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
         };
       },
       setPace(pace: Pace) {
+        // Shown at once; the worker's next word confirms it. Past today the world does not run.
+        if (status && (pace === 'paused' || !status.finished)) status = { ...status, pace };
         send({ type: 'pace', pace });
       },
       advanceTo: (year) => ask<null>((id) => ({ type: 'advance', id, year })).then(() => undefined),

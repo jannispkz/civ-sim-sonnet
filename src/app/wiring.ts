@@ -1,14 +1,8 @@
-/**
- * The one place that knows where the history engine and the street level come from. To swap the
- * stand-ins for the real modules, change only this file:
- *
- *   export { createHistoryClient } from '../history/client.ts';
- *   export { StreetScreen, createRegister } from '../street/index.ts';
- */
+/** The one place that knows where the history engine and the street level come from. */
 import { fetchEarth } from '../earth/fetch.ts';
 import type { Earth } from '../shared/earth.ts';
 
-export { createRemoteHistory as createHistoryClient } from './standin/remote.ts';
+export { createHistoryClient } from '../history/client.ts';
 export { StreetScreen, createRegister, dateRegister } from '../street/index.ts';
 
 let planet: Promise<Earth> | undefined;
