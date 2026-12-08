@@ -1,0 +1,110 @@
+/**
+ * The page's handle on a history running in a worker (see `HistoryClient` in the contract).
+ * The page never touches the engine: it reads the latest snapshot and asks questions.
+ */
+import type { ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Pace, PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import type { Reply, Request, WorkerLike } from './protocol.ts';
+
+interface Waiting {
+  resolve(value: never): void;
+  reject(error: Error): void;
+}
+
+/** Starts a history on a worker that is already running the engine, and resolves with the first snapshot in hand. */
+export function connect(worker: WorkerLike, options: HistoryOptions): Promise<HistoryClient> {
+  return new Promise<HistoryClient>((ready, refuse) => {
+    let status: HistoryStatus | undefined;
+    let snapshot: WorldSnapshot | undefined;
+    const events: ChronicleEvent[] = [];
+    const listeners = new Set<(update: HistoryUpdate) => void>();
+    const waiting = new Map<number, Waiting>();
+    let nextId = 1;
+    let disposed = false;
+    let started = false;
+
+    const send = (request: Request, transfer: Transferable[] = []): void => {
+      if (!disposed) worker.postMessage(request, transfer);
+    };
+
+    const ask = <T>(request: (id: number) => Request): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        if (disposed) {
+          reject(new Error('this history has been disposed of'));
+          return;
+        }
+        const id = nextId++;
+        waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+        send(request(id));
+      });
+
+    const fail = (error: Error): void => {
+      for (const one of waiting.values()) one.reject(error);
+      waiting.clear();
+      if (!started) refuse(error);
+    };
+
+    const client: HistoryClient = {
+      seed: options.seed,
+      get status(): HistoryStatus {
+        return status!;
+      },
+      get snapshot(): WorldSnapshot {
+        return snapshot!;
+      },
+      events,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      setPace(pace: Pace) {
+        send({ type: 'pace', pace });
+      },
+      advanceTo: (year) => ask<null>((id) => ({ type: 'advance', id, year })).then(() => undefined),
+      place: (cell) => ask<PlaceContext>((id) => ({ type: 'place', id, cell })),
+      somewhere: (salt) => ask<number>((id) => ({ type: 'somewhere', id, salt })),
+      save: () => ask<Uint8Array>((id) => ({ type: 'save', id })),
+      dispose() {
+        if (disposed) return;
+        fail(new Error('this history has been disposed of'));
+        disposed = true;
+        listeners.clear();
+        worker.terminate();
+      },
+    };
+
+    worker.addEventListener('message', (event) => {
+      if (disposed) return;
+      const reply: Reply = event.data;
+      if (reply.type === 'update') {
+        status = reply.status;
+        if (reply.snapshot) snapshot = reply.snapshot;
+        if (reply.events) for (const e of reply.events) events.push(e);
+        if (!started) {
+          // The first update always carries a snapshot, so the client is complete from the start.
+          started = true;
+          ready(client);
+        }
+        const update: HistoryUpdate = { status: reply.status, snapshot: reply.snapshot, events: reply.events };
+        for (const listener of [...listeners]) listener(update);
+      } else if (reply.type === 'answer') {
+        const one = waiting.get(reply.id);
+        waiting.delete(reply.id);
+        one?.resolve(reply.value as never);
+      } else if (reply.id === undefined) {
+        fail(new Error(reply.message));
+      } else {
+        const one = waiting.get(reply.id);
+        waiting.delete(reply.id);
+        one?.reject(new Error(reply.message));
+      }
+    });
+    worker.addEventListener('error', (event) => fail(new Error(event.message || 'the history worker stopped')));
+
+    // The save is copied, not handed over: the caller may well want to keep it.
+    send({ type: 'start', seed: options.seed, saved: options.saved });
+  });
+}
+
+export const createHistoryClient: CreateHistoryClient = (options) => connect(new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike, options);

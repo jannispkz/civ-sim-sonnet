@@ -1,0 +1,173 @@
+/**
+ * The worker's side of a running history: owns the engine, keeps the pace, sends snapshots a
+ * few times a second and answers questions. It knows nothing of workers itself (it is handed a
+ * way to load the Earth and a way to post), so the same code runs in the browser and in tests.
+ */
+import type { Earth } from '../shared/earth.ts';
+import { TODAY, watchYearsPerSecond } from '../shared/time.ts';
+import type { HistoryStatus, Pace, WorldSnapshot } from '../shared/world.ts';
+import { createEngine, stepLength, type Engine } from './engine.ts';
+import type { Reply, Request } from './protocol.ts';
+
+/** Milliseconds between snapshots while the world is moving. */
+const SNAPSHOT_EVERY = 300;
+/** Longest stretch of stepping before looking at the mailbox again. */
+const SLICE = 40;
+/** 'fast' against 'watch'. */
+const FAST = 3;
+
+export interface Host {
+  handle(request: Request): void;
+}
+
+export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply: Reply, transfer: Transferable[]) => void): Host {
+  let engine: Engine | undefined;
+  let pace: Pace = 'paused';
+  /** Years the clock owes the world at the current pace. */
+  let owed = 0;
+  let last = 0;
+  let sentAt = 0;
+  let sentYear = NaN;
+  let sentEvents = 0;
+  let sentPace: Pace | undefined;
+  let ticking = false;
+  /** Requests to run to a year, oldest first. */
+  const targets: { id: number; year: number }[] = [];
+  /** Requests that arrived before the engine was built. */
+  const early: Request[] = [];
+
+  const status = (): HistoryStatus => ({ year: engine!.year, pace, finished: engine!.finished });
+
+  const send = (withSnapshot: boolean): void => {
+    const e = engine!;
+    const reply: Reply = { type: 'update', status: status() };
+    const transfer: Transferable[] = [];
+    if (withSnapshot) {
+      const snapshot: WorldSnapshot = e.snapshot();
+      reply.snapshot = snapshot;
+      // The layers are made fresh for each snapshot, so they can be handed over, not copied.
+      for (const layer of Object.values(snapshot.cells)) transfer.push(layer.buffer as ArrayBuffer);
+      sentYear = e.year;
+    }
+    if (e.events.length > sentEvents) {
+      reply.events = e.events.slice(sentEvents);
+      sentEvents = e.events.length;
+    }
+    sentAt = performance.now();
+    sentPace = pace;
+    post(reply, transfer);
+  };
+
+  /** Sends what has changed, with a snapshot if the year moved and one is due (or `now`). */
+  const report = (now: boolean): void => {
+    const e = engine!;
+    const moved = e.year !== sentYear;
+    if (moved && (now || performance.now() - sentAt >= SNAPSHOT_EVERY)) send(true);
+    else if (pace !== sentPace || (now && e.events.length > sentEvents)) send(false);
+  };
+
+  const tick = (): void => {
+    ticking = false;
+    const e = engine;
+    if (!e) return;
+    const began = performance.now();
+    const target = targets[0];
+    if (target) {
+      // Asked for a year: flat out until it is reached, whatever the pace, and past today if need be.
+      while (e.year < target.year && performance.now() - began < SLICE) e.step();
+      if (e.year >= target.year) {
+        targets.shift();
+        report(true);
+        post({ type: 'answer', id: target.id, value: null }, []);
+      } else report(false);
+      last = performance.now();
+      owed = 0;
+    } else if (pace !== 'paused') {
+      if (pace === 'max') {
+        while (e.year < TODAY && performance.now() - began < SLICE) e.step();
+      } else {
+        const rate = watchYearsPerSecond(e.year) * (pace === 'fast' ? FAST : 1);
+        // After a long pause of the thread (a hidden tab) do not try to catch up all at once.
+        owed = Math.min(owed + ((began - last) / 1000) * rate, rate);
+        while (e.year < TODAY && owed >= stepLength(e.year) && performance.now() - began < SLICE) {
+          owed -= stepLength(e.year);
+          e.step();
+        }
+      }
+      last = began;
+      if (e.year >= TODAY) {
+        // History stops at today. Only a request for a later year takes it further.
+        pace = 'paused';
+        report(true);
+      } else report(false);
+    }
+    schedule();
+  };
+
+  const schedule = (): void => {
+    if (ticking || !engine) return;
+    if (targets.length === 0 && pace === 'paused') return;
+    ticking = true;
+    // Flat out, come straight back after the mailbox has been read; otherwise a frame's rest.
+    setTimeout(tick, targets.length > 0 || pace === 'max' ? 0 : 16);
+  };
+
+  const act = (request: Request): void => {
+    const e = engine!;
+    switch (request.type) {
+      case 'pace':
+        // Past today the world only moves when asked for a year.
+        pace = e.year >= TODAY && request.pace !== 'paused' ? 'paused' : request.pace;
+        last = performance.now();
+        owed = 0;
+        report(false);
+        schedule();
+        break;
+      case 'advance':
+        targets.push({ id: request.id, year: request.year });
+        schedule();
+        break;
+      case 'place':
+        post({ type: 'answer', id: request.id, value: e.place(request.cell) }, []);
+        break;
+      case 'somewhere':
+        post({ type: 'answer', id: request.id, value: e.somewhere(request.salt) }, []);
+        break;
+      case 'save': {
+        const bytes = e.save();
+        post({ type: 'answer', id: request.id, value: bytes }, [bytes.buffer as ArrayBuffer]);
+        break;
+      }
+      case 'start':
+        break;
+    }
+  };
+
+  const guarded = (request: Request): void => {
+    try {
+      act(request);
+    } catch (error) {
+      post({ type: 'failed', id: 'id' in request ? request.id : undefined, message: error instanceof Error ? error.message : String(error) }, []);
+    }
+  };
+
+  return {
+    handle(request: Request): void {
+      if (request.type === 'start') {
+        if (engine) return;
+        void (async () => {
+          try {
+            engine = createEngine(await loadEarth(), request.seed, request.saved);
+            send(true);
+            for (const waiting of early.splice(0)) guarded(waiting);
+          } catch (error) {
+            post({ type: 'failed', message: error instanceof Error ? error.message : String(error) }, []);
+          }
+        })();
+        return;
+      }
+      if (!engine) early.push(request);
+      else guarded(request);
+    },
+  };
+}

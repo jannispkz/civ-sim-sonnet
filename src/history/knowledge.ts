@@ -1,0 +1,437 @@
+/**
+ * What people know. Farming is invented where wild crops grow, animals are tamed where they
+ * run wild, and each technique is worked out somewhere that has what it builds on and enough
+ * minds in touch with each other. Then everything travels along contact, link by link.
+ */
+import { BEASTS, CROPS } from '../shared/earth.ts';
+import { personName } from '../shared/names.ts';
+import { canUse, recomputeCapacity, refreshUse, seedField } from './field.ts';
+import { clamp, exp, ln, pow } from './math.ts';
+import { addNotable } from './people.ts';
+import { CROP_WAIT, NEED_HI, NEED_LO, T, TECHS, TECH_COUNT } from './techs.ts';
+import type { World } from './world.ts';
+
+const SALT_FARM = 21;
+const SALT_TAME = 22;
+const SALT_INVENT = 23;
+const SALT_WHERE = 24;
+const SALT_SPREAD = 25;
+const SALT_CROP = 26;
+const SALT_BEAST = 27;
+const SALT_TAUGHT = 28;
+const SALT_LOCAL_CROP = 29;
+
+/** World population the keeper steers births towards: year, millions. */
+const POPULATION: [number, number][] = [
+  [-10000, 4.5],
+  [-8000, 6],
+  [-6000, 9],
+  [-5000, 13],
+  [-4000, 20],
+  [-3000, 35],
+  [-2000, 62],
+  [-1000, 110],
+  [-500, 160],
+  [1, 230],
+  [500, 245],
+  [1000, 300],
+  [1300, 390],
+  [1500, 470],
+  [1600, 550],
+  [1700, 640],
+  [1800, 990],
+  [1850, 1260],
+  [1900, 1650],
+  [1950, 2530],
+  [1975, 4070],
+  [2000, 6140],
+  [2027, 8230],
+  [2100, 10400],
+];
+
+export function referencePopulation(year: number): number {
+  if (year <= POPULATION[0][0]) return POPULATION[0][1] * 1e6;
+  for (let i = 1; i < POPULATION.length; i++) {
+    const [y1, p1] = POPULATION[i];
+    if (year <= y1) {
+      const [y0, p0] = POPULATION[i - 1];
+      return exp(ln(p0) + ((ln(p1) - ln(p0)) * (year - y0)) / (y1 - y0)) * 1e6;
+    }
+  }
+  return POPULATION[POPULATION.length - 1][1] * 1e6;
+}
+
+/**
+ * The pace keeper: one global pair of multipliers between a half and two, on invention and on
+ * births, that pull the calendar towards the real one. It never looks at a place. The half for
+ * invention is set in `invent`, from how late the ideas now in the air are running.
+ */
+export function keepPace(w: World): void {
+  const s = w.s;
+  if (s.worldPop > 0) s.keeper.births = clamp(pow(referencePopulation(s.year) / s.worldPop, 1.5), 0.5, 2);
+}
+
+/** Minds at work in a province: townsfolk above all, more so where people read. */
+function minds(w: World, p: number): number {
+  const pol = w.polity(w.owner[p]);
+  const patron = pol ? 0.7 + 0.8 * pol.curiosity : 1;
+  return (w.urb[p] * w.pPop[p] + 0.03 * w.pPop[p]) * (1 + 4 * w.literacy[p]) * patron;
+}
+
+export function discover(w: World, dt: number): void {
+  inventFarming(w, dt);
+  tame(w, dt);
+  invent(w, dt);
+}
+
+function inventFarming(w: World, dt: number): void {
+  const geo = w.geo;
+  const s = w.s;
+  // Count the wild stands of each crop on each landmass, so that a crop is as likely to be
+  // tamed in a small homeland as in a wide one.
+  if (!cropCounts.has(geo)) {
+    const counts = new Float32Array(8 * 1024);
+    for (let p = 0; p < geo.P; p++) for (let k = 0; k < 8; k++) if (geo.pWildCrops[p] & (1 << k)) counts[k * 1024 + geo.pLandmass[p]]++;
+    cropCounts.set(geo, counts);
+  }
+  const counts = cropCounts.get(geo)!;
+  gatherAdd.fill(0);
+  for (let p = 0; p < geo.P; p++) {
+    const wild = geo.pWildCrops[p];
+    if (!wild || w.pPop[p] < 40) continue;
+    if (w.has(p, T.farming)) {
+      // People who already farm tame the local plants much sooner than foragers would.
+      const untamed = wild & ~w.crops[p];
+      if (!untamed) continue;
+      for (let k = 0; k < 8; k++) {
+        if (!(untamed & (1 << k)) || w.roll(SALT_LOCAL_CROP, p, k) >= (dt * 6) / counts[k * 1024 + geo.pLandmass[p]] / CROP_WAIT[k]) continue;
+        w.crops[p] |= 1 << k;
+        w.dirty[p] = 1;
+        const key = `crop${k}`;
+        if (s.firsts[key] === undefined) {
+          s.firsts[key] = s.year;
+          w.log('farming', 1, `Farmers${w.whereabouts(p) || ` around ${w.placeName(p)}`} add a plant of their own country to their fields: ${CROPS[k]}.`, w.cellOfProvince(p));
+        }
+      }
+      continue;
+    }
+    // Taming is slow selection, not one idea: the longer a plant has been gathered on a landmass,
+    // the nearer it is to a crop. The chance therefore rises with the years of gathering, which
+    // makes every homeland start within some centuries of its time and none wait for ever.
+    let ease = 0;
+    for (let k = 0; k < 8; k++) {
+      if (!(wild & (1 << k))) continue;
+      const at = k * 1024 + geo.pLandmass[p];
+      const ripe = w.gathered[at] / CROP_WAIT[k];
+      ease += (3 * ripe * ripe) / CROP_WAIT[k] / counts[at];
+      gatherAdd[at] += dt / counts[at];
+    }
+    // Settled foragers on rich land are the ones who start planting.
+    const settled = clamp(w.pPop[p] / geo.pArea[p] / 0.12, 0.3, 1.5);
+    const hazard = dt * s.keeper.invention * ease * settled;
+    if (w.roll(SALT_FARM, p) >= hazard) continue;
+    // An origin is independent if nobody within reach already farms.
+    let heard = false;
+    for (const o of s.origins) if (w.km(o, p) < 1500) heard = true;
+    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) if (w.farmSince[geo.edgeTo[e]] < 1e8) heard = true;
+    w.learn(p, T.farming);
+    w.crops[p] |= wild;
+    refreshUse(w, p);
+    recomputeCapacity(w, p);
+    seedField(w, p);
+    const first = s.techFirst[T.farming] === null;
+    if (first) s.techFirst[T.farming] = s.year;
+    if (heard) continue;
+    s.origins.push(p);
+    const crop = CROPS.filter((_, k) => wild & (1 << k)).join(' and ');
+    const people = w.s.cultures[w.culture[p] - 1]?.name ?? 'Foragers';
+    w.log('farming', first ? 3 : 2, first ? `The ${people} sow the first fields${w.whereabouts(p)}: wild ${crop} is planted, not just gathered.` : `Farming begins on its own${w.whereabouts(p)}: the ${people} plant ${crop}.`, w.cellOfProvince(p));
+  }
+  // Added after the pass, so that no province's chance depends on the order of the provinces.
+  for (let i = 0; i < gatherAdd.length; i++) w.gathered[i] += gatherAdd[i];
+}
+
+const cropCounts = new WeakMap<object, Float32Array>();
+const gatherAdd = new Float32Array(8 * 1024);
+
+/** Herders tame the animals that run wild in their province. */
+function tame(w: World, dt: number): void {
+  const geo = w.geo;
+  for (let p = 0; p < geo.P; p++) {
+    const wild = geo.pWildBeasts[p] & ~w.beasts[p];
+    if (!wild || !w.has(p, T.herding) || w.pPop[p] < 100) continue;
+    for (let k = 0; k < 8; k++) {
+      if (!(wild & (1 << k)) || w.roll(SALT_TAME, p, k) >= dt / 400) continue;
+      w.beasts[p] |= 1 << k;
+      w.dirty[p] = 1;
+      const key = `beast${k}`;
+      if (w.s.firsts[key] === undefined) {
+        w.s.firsts[key] = w.s.year;
+        w.log('invention', 1, `Herders${w.whereabouts(p)} tame the ${BEASTS[k]}.`, w.cellOfProvince(p));
+      }
+    }
+  }
+}
+
+const able = new Float64Array(TECH_COUNT * 16);
+const lacking = new Float64Array(TECH_COUNT * 16);
+const capable = new Float64Array(TECH_COUNT);
+
+/** Shape of the waiting time: the higher, the more the waits bunch around their mean. */
+const SHAPE = 7;
+/** Mean of a Weibull waiting time of that shape, as a share of its scale. */
+const SHAPE_MEAN = 0.9354;
+
+function invent(w: World, dt: number): void {
+  const geo = w.geo;
+  const s = w.s;
+  const groups = geo.groups;
+  able.fill(0);
+  lacking.fill(0);
+  capable.fill(0);
+  // Techniques in play: everything they need has been found somewhere.
+  const live: number[] = [];
+  for (const tech of TECHS) {
+    if (tech.index === T.farming) continue;
+    if (tech.needs.every((i) => s.techFirst[i] !== null)) live.push(tech.index);
+  }
+  for (let p = 0; p < geo.P; p++) weigh(w, p, live, groups);
+  const slips: number[] = [];
+  for (const t of live) {
+    const tech = TECHS[t];
+    const scale = tech.wait / SHAPE_MEAN;
+    // An idea that later ones have already overtaken is overdue: people who print books and
+    // keep banks are not long in learning to cross an ocean. Later means further down the list.
+    let overtaken = 0;
+    for (let i = t + 1; i < TECH_COUNT && overtaken < 3; i++) if (s.techFirst[i] !== null) overtaken++;
+    const hurry = 1 + overtaken;
+    let ripest = -1;
+    for (let g = 0; g < groups; g++) {
+      const here = able[t * 16 + g];
+      const slot = t * groups + g;
+      if (lacking[t * 16 + g] <= 0 || s.techReady[slot] === null) continue;
+      // An idea ripens with time, faster where more of the minds that could have it are at
+      // work on one connected landmass. Waits bunch around the mean instead of scattering as
+      // a plain coin toss would.
+      const rate = hurry * s.keeper.invention * clamp(Math.sqrt(lacking[t * 16 + g] / capable[t]), 0.2, 1);
+      const ripe = (s.techRipe[slot] += dt * rate);
+      // The idea is in the air everywhere that has what it builds on, but it takes a town of
+      // the right size, with the right ores at hand, to make it real.
+      if (here <= 0) continue;
+      if (ripe > ripest) ripest = ripe;
+      const hazard = dt * rate * (SHAPE / scale) * pow(ripe / scale, SHAPE - 1);
+      if (w.roll(SALT_INVENT, t, g) >= hazard) continue;
+      // Where: among those who could, in proportion to the minds at work.
+      let pick = w.roll(SALT_WHERE, t, g) * here;
+      let where = -1;
+      for (let p = 0; p < geo.P && where < 0; p++) {
+        if (geo.pGroup[p] !== g || w.pPop[p] < 60 || w.has(p, t)) continue;
+        if ((w.techLo[p] & NEED_LO[t]) >>> 0 !== NEED_LO[t] || (w.techHi[p] & NEED_HI[t]) >>> 0 !== NEED_HI[t] || !canInvent(w, p, t)) continue;
+        pick -= minds(w, p);
+        if (pick <= 0) where = p;
+      }
+      if (where < 0) continue;
+      w.learn(where, t);
+      // The first herd is of whatever runs wild here; the lowest bit is as good a choice as any.
+      if (t === T.herding) w.beasts[where] |= geo.pWildBeasts[where] & -geo.pWildBeasts[where];
+      refreshUse(w, where);
+      announce(w, where, t);
+    }
+    // How late this one would be if it ripened at the usual pace from here on.
+    if (s.techFirst[t] === null && ripest >= 0) slips.push(s.year + Math.max(0, tech.wait - ripest) / hurry - tech.ref);
+  }
+  // The keeper goes by the middle one of all the ideas now in the air, so that one which is
+  // stuck for want of a town or an ore does not hurry all the others.
+  const span = Math.max(8, 0.06 * (2100 - s.year));
+  slips.sort((a, b) => a - b);
+  const mid = slips.length >> 1;
+  const slip = slips.length === 0 ? 0 : slips.length % 2 ? slips[mid] : (slips[mid - 1] + slips[mid]) / 2;
+  s.keeper.invention = clamp(pow(2, slip / span), 0.5, 2);
+}
+
+/**
+ * Counts one province's minds towards each idea in play: those who could have it, those who
+ * lack it, and those placed to make it real. (A function of its own for the reason given at
+ * `province` in society.ts.)
+ */
+function weigh(w: World, p: number, live: number[], groups: number): void {
+  if (w.pPop[p] < 60) return;
+  const s = w.s;
+  const m = minds(w, p);
+  const lo = w.techLo[p];
+  const hi = w.techHi[p];
+  const g = w.geo.pGroup[p];
+  for (let i = 0; i < live.length; i++) {
+    const t = live[i];
+    // Whoever has it had what it builds on.
+    if (t < 32 ? (lo >>> t) & 1 : (hi >>> (t - 32)) & 1) {
+      capable[t] += m;
+      continue;
+    }
+    if ((lo & NEED_LO[t]) >>> 0 !== NEED_LO[t] || (hi & NEED_HI[t]) >>> 0 !== NEED_HI[t]) continue;
+    capable[t] += m;
+    const slot = t * groups + g;
+    if (s.techReady[slot] === null) s.techReady[slot] = s.year;
+    lacking[t * 16 + g] += m;
+    if (canInvent(w, p, t)) able[t * 16 + g] += m;
+  }
+}
+
+function canInvent(w: World, p: number, t: number): boolean {
+  if (t === T.herding) return w.geo.pWildBeasts[p] !== 0;
+  if (!canUse(w, p, t)) return false;
+  const town = TECHS[t].town;
+  if (town === 0) return true;
+  const city = w.cityOf(p);
+  return city !== undefined && city.pop >= town;
+}
+
+function announce(w: World, p: number, t: number): void {
+  const s = w.s;
+  const tech = TECHS[t];
+  const first = s.techFirst[t] === null;
+  const place = w.placeName(p);
+  const cell = w.cellOfProvince(p);
+  const culture = s.cultures[w.culture[p] - 1];
+  if (first) {
+    s.techFirst[t] = s.year;
+    let who = culture ? `The ${culture.name} of ${place}` : `People of ${place}`;
+    // From the age of writing on, the inventor has a name.
+    if (culture && s.techFirst[T.writing] !== null && t !== T.writing) {
+      const rng = w.rng(SALT_INVENT, t);
+      const female = rng.chance(0.2);
+      const name = personName(rng, culture, female);
+      addNotable(w, { name, female, role: t >= T.science ? 'inventor' : rng.chance(0.5) ? 'inventor' : 'scholar', age: rng.range(28, 55), cell: w.cityOf(p) ? w.cityCell(w.cityOf(p)!) : cell, polity: w.owner[p], deed: `was the first to ${tech.did}` });
+      who = `${name} of ${place}`;
+      w.log(industrial(t) ? 'industry' : 'invention', tech.importance, `${who} is the first to ${tech.did}.`, cell);
+    } else w.log('invention', tech.importance, `${who} ${tech.did}.`, cell);
+  } else if (tech.importance >= 2) {
+    w.log('invention', 1, `Far from where it was first done, people of ${place} ${tech.did} on their own.`, cell);
+  }
+}
+
+function industrial(t: number): boolean {
+  return t === T.steam || t === T.factories || t === T.railways || t === T.electricity || t === T.oil;
+}
+
+/**
+ * Knowledge, crops and animals pass between provinces in contact. As with `society`, only every
+ * `every`th province listens in one step, and `dt` is the time since it last did.
+ */
+export function spread(w: World, dt: number, turn: number, every: number): void {
+  const geo = w.geo;
+  const pace = dt / 12;
+  for (let p = turn; p < geo.P; p += every) spreadTo(w, p, dt, pace);
+}
+
+let heardLo = 0;
+let heardHi = 0;
+
+/**
+ * What a province picks up from one far source (its capital, its market) at a given chance a
+ * step for each thing: ideas whose groundwork is known here, then seed and breeding stock.
+ * Leaves the new knowledge in `heardLo` and `heardHi` and says whether anything was learnt.
+ */
+function hear(w: World, p: number, lo: number, hi: number, from: number, chance: number, salt: number): boolean {
+  let learnt = false;
+  const missLo = (w.techLo[from] & ~lo) >>> 0;
+  const missHi = (w.techHi[from] & ~hi) >>> 0;
+  if (missLo | missHi) {
+    for (let t = 0; t < TECH_COUNT; t++) {
+      // Farming is a way of life, not news: it moves with farmers (see field.ts).
+      if (t === T.farming || !(t < 32 ? (missLo >>> t) & 1 : (missHi >>> (t - 32)) & 1)) continue;
+      if ((lo & NEED_LO[t]) >>> 0 !== NEED_LO[t] || (hi & NEED_HI[t]) >>> 0 !== NEED_HI[t]) continue;
+      if (w.roll(SALT_TAUGHT, p, salt + t) >= chance * TECHS[t].spread) continue;
+      if (t < 32) lo |= 1 << t;
+      else hi |= 1 << (t - 32);
+      learnt = true;
+    }
+  }
+  if ((lo >>> T.farming) & 1 && w.crops[from] & ~w.crops[p] && w.roll(SALT_TAUGHT, p, salt + 100) < chance) {
+    w.crops[p] |= w.crops[from];
+    learnt = true;
+  }
+  if ((lo >>> T.herding) & 1 && w.beasts[from] & ~w.beasts[p] && w.roll(SALT_TAUGHT, p, salt + 101) < chance) {
+    w.beasts[p] |= w.beasts[from];
+    learnt = true;
+  }
+  heardLo = lo;
+  heardHi = hi;
+  return learnt;
+}
+
+/** One province of the pass above; its own function so that the engine keeps it compiled (see `province` in society.ts). */
+function spreadTo(w: World, p: number, dt: number, pace: number): void {
+  const geo = w.geo;
+  if (w.pPop[p] < 20) return;
+  let lo = w.techLo[p];
+  let hi = w.techHi[p];
+  const farms = (lo >>> T.farming) & 1;
+  const herds = (lo >>> T.herding) & 1;
+  // News travels faster once it is printed, wired and broadcast.
+  const news = w.uses(p, T.internet) ? 10 : w.uses(p, T.radio) ? 5 : w.uses(p, T.telegraph) ? 3 : w.uses(p, T.printing) ? 1.5 : 1;
+  let changed = false;
+  for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
+    const c = w.contact[e];
+    if (c <= 0) continue;
+    const q = geo.edgeTo[e];
+    const missLo = (w.techLo[q] & ~lo) >>> 0;
+    const missHi = (w.techHi[q] & ~hi) >>> 0;
+    if (missLo | missHi) {
+      for (let t = 0; t < TECH_COUNT; t++) {
+        if (!(t < 32 ? (missLo >>> t) & 1 : (missHi >>> (t - 32)) & 1)) continue;
+        if ((lo & NEED_LO[t]) >>> 0 !== NEED_LO[t] || (hi & NEED_HI[t]) >>> 0 !== NEED_HI[t]) continue;
+        // Farming is a way of life, not a trick: it mostly moves with farmers (see field.ts).
+        const ease = t === T.farming ? 0.1 : TECHS[t].spread * news;
+        if (w.roll(SALT_SPREAD + t * 131, p, q) >= pace * c * ease) continue;
+        if (t < 32) lo |= 1 << t;
+        else hi |= 1 << (t - 32);
+        changed = true;
+        if (t === T.farming) w.crops[p] |= w.crops[q];
+      }
+    }
+    if (farms) {
+      const crops = w.crops[q] & ~w.crops[p];
+      if (crops) {
+        for (let k = 0; k < 8; k++) {
+          if (!(crops & (1 << k))) continue;
+          // A crop that will not grow here can still be carried through, but rarely.
+          const fits = geo.pCropOk[p] & (1 << k) ? 0.3 : 0.03;
+          if (w.roll(SALT_CROP + k, p, q) >= dt * c * fits * 0.1) continue;
+          w.crops[p] |= 1 << k;
+          changed = true;
+        }
+      }
+    }
+    if (herds) {
+      const beasts = w.beasts[q] & ~w.beasts[p];
+      if (beasts) {
+        for (let k = 0; k < 8; k++) {
+          if (!(beasts & (1 << k)) || w.roll(SALT_BEAST + k, p, q) >= dt * c * 0.04) continue;
+          w.beasts[p] |= 1 << k;
+          changed = true;
+        }
+      }
+    }
+  }
+  // A state carries what its capital knows to the provinces it can reach: officials, garrisons,
+  // schools. And every province hears from the market it trades at, however far by sea, as
+  // loudly as that market's trade reaches it.
+  const pol = w.polity(w.owner[p]);
+  if (pol && pol.capital !== p && w.days[p] <= pol.reach && hear(w, p, lo, hi, pol.capital, pace * 0.2 * news, 0)) {
+    lo = heardLo;
+    hi = heardHi;
+    changed = true;
+  }
+  const hub = w.hub[p];
+  if (hub !== p && hear(w, p, lo, hi, hub, pace * 0.5 * news * Math.min(1, w.access[p] / Math.max(1, w.access[hub])), 200)) {
+    lo = heardLo;
+    hi = heardHi;
+    changed = true;
+  }
+  if (changed) {
+    w.techLo[p] = lo >>> 0;
+    w.techHi[p] = hi >>> 0;
+    w.dirty[p] = 1;
+  }
+}
