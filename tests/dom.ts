@@ -1,0 +1,61 @@
+/**
+ * A stand-in browser page for tests: a DOM without layout, canvases that really draw, and a
+ * frame clock the test turns by hand.
+ */
+import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { createCanvas, type Canvas } from '@napi-rs/canvas';
+
+export const SCREEN = { width: 1440, height: 860 };
+
+export function openPage(width = SCREEN.width, height = SCREEN.height) {
+  GlobalRegistrator.register({ width, height, url: 'http://localhost/' });
+
+  const backing = new WeakMap<object, { canvas: Canvas; context: unknown }>();
+  const surfaceOf = (element: HTMLCanvasElement) => {
+    let entry = backing.get(element);
+    const w = element.width || 1;
+    const h = element.height || 1;
+    if (!entry || entry.canvas.width !== w || entry.canvas.height !== h) {
+      const canvas = createCanvas(w, h);
+      const context = canvas.getContext('2d');
+      const draw = context.drawImage.bind(context) as (...args: unknown[]) => void;
+      context.drawImage = ((image: object, ...rest: unknown[]) => draw(backing.get(image)?.canvas ?? image, ...rest)) as typeof context.drawImage;
+      entry = { canvas, context };
+      backing.set(element, entry);
+    }
+    return entry;
+  };
+  const proto = window.HTMLCanvasElement.prototype as unknown as Record<string, unknown>;
+  proto.getContext = function (this: HTMLCanvasElement) {
+    return surfaceOf(this).context;
+  };
+  proto.setPointerCapture = () => {};
+  window.HTMLElement.prototype.getBoundingClientRect = function () {
+    const box = this.classList.contains('map') ? { width, height } : { width: 216, height: 144 };
+    return { x: 0, y: 0, left: 0, top: 0, right: box.width, bottom: box.height, ...box, toJSON: () => box } as DOMRect;
+  };
+
+  let frames: FrameRequestCallback[] = [];
+  let now = performance.now();
+  window.requestAnimationFrame = globalThis.requestAnimationFrame = (callback: FrameRequestCallback) => frames.push(callback);
+  window.cancelAnimationFrame = globalThis.cancelAnimationFrame = () => {
+    frames = [];
+  };
+
+  return {
+    /** Run animation frames, a sixtieth of a second apart, and let the interface redraw. */
+    async frames(count: number): Promise<void> {
+      for (let i = 0; i < count; i++) {
+        now += 1000 / 60;
+        const due = frames;
+        frames = [];
+        for (const callback of due) callback(now);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    },
+    picture(element: HTMLCanvasElement): Buffer {
+      return surfaceOf(element).canvas.toBuffer('image/png');
+    },
+    close: () => GlobalRegistrator.unregister(),
+  };
+}
