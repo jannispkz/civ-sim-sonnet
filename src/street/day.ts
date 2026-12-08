@@ -140,7 +140,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : wetWork
     ? 'The weather has interrupted work outdoors.'
     : work.why;
-  const thought = sick ? 'A drink of water would help.' : familyTime ? 'It has been a while since we sat together.' : work.thought;
+  const thought = sick ? 'A drink of water would help.' : familyTime ? 'It has been a while since we sat together.' : wetWork ? 'At least it is dry in here.' : work.thought;
   add(start, activity, reason, thought, familyTime ? 'social' : sick ? 'rest' : 'work', destination);
   if (!sheltered && !familyTime && !wetWork && start + 95 < lunch && roll(salt, 34) < .70) {
     const round = start + 22 + Math.floor(roll(salt, 35) * (lunch - start - 85));

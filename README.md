@@ -2,10 +2,14 @@
 
 # civ-sim: Hearth
 
-A civilisation you can watch one person at a time. A few hundred foragers wake up on a
-generated continent; every one of them has a body, genes, a temperament, a family, skills,
-memories and a day of their own. Nobody steers them. Click anyone and follow them, or let
-the years run and see what their descendants build.
+The real Earth, from 10,000 BCE to today, with a history that never happened. A few million
+foragers, no farms, no towns, no states. Watch farming, cities, borders, roads, sea lanes,
+railways, flights and night lights appear, then zoom into any place, click anyone and follow
+them through their day.
+
+The land, climate, rivers and the places where wild crops, animals and ores are found follow
+the real world. Peoples, states, cities, faiths, wars and inventors are simulated, so every
+seed gives a different world, and the same seed always gives the same one.
 
 ## Run it
 
@@ -14,42 +18,63 @@ bun install
 bun run dev        # http://localhost:5317
 ```
 
-`bun run build` writes a static copy to `dist/`. The world saves itself in the browser.
+`bun run build` writes a static copy to `dist/`. Worlds save themselves in the browser.
 
 ## What you can do
 
 | Action | How |
 | --- | --- |
-| Follow someone through their day | Click a person, or press `R` for a stranger |
-| Move and zoom | Drag, scroll, `W` `A` `S` `D` |
-| Change the speed of time | `Space` to pause, `1` to `8` |
-| Read the history | Chronicle, Peoples, Knowledge and World on the left |
-| Start over | New world (seed, size, pace of invention) |
+| Pause, watch, fast, flat out | The buttons by the date, or `Space`, `,` and `.` |
+| Move and zoom the map | Drag, scroll, arrows, `+`, `-`, `0` for the whole world |
+| Change what the map shows | `1` to `7`: natural, political, population, faith, culture, wealth, night |
+| Go down to a street | Keep zooming into a peopled place, or "Follow someone here" |
+| Follow anyone on Earth | `F` |
+| Read the history | `C` chronicle, `S` statistics, `P` people you follow |
+| Look back in time | Drag the timeline, or `[` and `]`; `End` returns to the present |
 
-At the slower speeds the world runs minute by minute. From one day a second upward it
-fast forwards: work, birth, death and discovery carry on, but nobody walks around.
+At watching speed history takes about forty minutes; flat out it takes a few.
 
-## What is modelled
+## How it holds billions
 
-- Hunger, thirst, sleep, warmth, company, sickness, injury and age, per person.
-- Births, deaths and inheritance, with human mortality and fertility curves.
-- Foraging, hunting, fishing, farming, herding, crafts, building, trade and raids, using
-  real goods taken from real tiles of land.
-- Knowledge held in individual heads. Someone has to think of a technique and then teach
-  it. If the last person who knows it dies before writing exists, it is lost.
-- Settlements that form, grow, split, move and merge, with leaders, faiths and cultures.
-- Seasons, weather, drought, wild animals, forests that are cut down and grow back.
+- **The field** counts people, land use, culture, faith, knowledge and states across a grid of
+  quarter degree cells. It is the only authority on totals, and it runs in a web worker.
+- **The register** keeps every person you have looked at closely, their family, and the few
+  people history itself remembers.
+- **The street** gives the people around you a day minute by minute: sleep, meals, the walk or
+  the train to work, the market, the evening at home.
 
-It is a model, not the real past. Invention is far faster than in history, the world is
-capped at about five thousand people, and fast forward simplifies each day.
+Looking never changes history: where you point the camera cannot decide who lives or dies.
+
+## What it is not
+
+It is a model, not the past and not a forecast. Soil, wild plants, animals and ore fields are
+hand drawn approximations. Ordinary people's choices do not steer events; numbers and notable
+individuals do. `bun run scorecard` shows how close a set of histories comes to real figures.
 
 ## For working on it
 
 ```sh
-bun test                                   # simulation and interface tests
-bun run headless -- --years 200            # run history in the terminal
-bun run snapshot -- --out snapshots        # draw the map to PNG files
+bun test                      # engine, map, street and interface
+bun run scorecard             # whole histories checked against the real past
+bun scripts/browser.ts <scenario.ts> <folder>   # screenshots in a muted headless Chrome
+bun scripts/earth/bake.ts <raw files folder>    # rebuild the Earth data
 ```
 
-`src/sim` is the deterministic simulation with no browser code, `src/render` draws it on a
-canvas, and `src/ui` is the Preact interface.
+| Folder | Holds |
+| --- | --- |
+| `src/earth` | Loading the baked Earth |
+| `src/history` | The history engine and its worker |
+| `src/atlas` | The WebGL2 world map |
+| `src/app` | The interface around the map, saving and the timeline |
+| `src/street` | Streets, households and followed lives |
+| `src/shared` | The grid, dates, names and the contract between the parts |
+
+The plan this was built from is in [docs/PLAN.md](docs/PLAN.md).
+
+## Data
+
+Built from [Natural Earth](https://www.naturalearthdata.com/) (public domain), NOAA NCEI
+[ETOPO1](https://www.ncei.noaa.gov/products/etopo-global-relief-model) (public domain) and the
+Koeppen-Geiger maps of Beck et al., 2023
+([data](https://doi.org/10.6084/m9.figshare.21789074), CC BY 4.0). Details and changes are in
+[public/data/ATTRIBUTION.md](public/data/ATTRIBUTION.md).

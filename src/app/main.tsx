@@ -14,7 +14,7 @@ const shell = new Shell(earth, openVault(), undefined, workerCodec());
 root.textContent = '';
 render(<App shell={shell} />, root);
 
-// For screenshots and measurements: earth.html?seed=hearth&year=1500 opens a world and runs it
+// For screenshots and measurements: /?seed=hearth&year=1500 opens a world and runs it
 // to that year in steps, so that the timeline and its keyframes fill as they would by watching.
 const query = new URLSearchParams(location.search);
 const seed = query.get('seed');

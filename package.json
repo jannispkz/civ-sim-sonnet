@@ -9,8 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "headless": "bun scripts/headless.ts",
-    "snapshot": "bun scripts/snapshot.ts"
+    "scorecard": "bun scripts/history-scorecard.ts"
   },
   "dependencies": {
     "preact": "^11.3.0"
