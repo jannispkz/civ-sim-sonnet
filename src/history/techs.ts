@@ -118,5 +118,8 @@ for (const tech of TECHS) {
 
 /** Yield of each crop against wheat, in `CROPS` order. */
 export const CROP_YIELD = [1, 2, 0.7, 1.15, 1.2, 0.65, 0.55, 0.4];
-/** How hard each wild plant is to tame; maize and the tropical roots took far longer than wheat. */
-export const CROP_EASE = [1, 0.3, 0.3, 0.2, 0.2, 0.12, 0.2, 0.1];
+/**
+ * Years of gathering a wild plant, by settled foragers, before it is likely to be sown. Wheat
+ * needs little change to become a crop; maize and the tropical roots need a great deal.
+ */
+export const CROP_WAIT = [780, 1950, 1950, 2700, 3100, 4700, 3500, 3100];

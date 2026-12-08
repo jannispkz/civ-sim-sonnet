@@ -19,7 +19,7 @@ import { mourn } from './people.ts';
 import { politics } from './polity.ts';
 import { load, save } from './save.ts';
 import { settle } from './settlements.ts';
-import { refresh, society } from './society.ts';
+import { census, refresh, society } from './society.ts';
 import { place, snapshot, somewhere, worldStats } from './view.ts';
 import { voyages } from './voyages.ts';
 import { World } from './world.ts';
@@ -85,13 +85,15 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array): En
       t = now;
     };
     keepPace(w);
-    // With short steps the slow passes need not all run every step: each takes its
-    // turn, covering the years since its last one, which also keeps the steps even in length.
+    // With short steps the slow passes need not do everything every step. The passes over
+    // provinces see to a share of them each step, the others take turns, and each covers the
+    // years since it last ran. That also keeps the steps even in length.
     const every = dt >= 5 ? 1 : dt >= 1 ? 2 : 4;
     const turn = s.step % every;
     const span = dt * every;
     refresh(w);
-    if (turn === 0) society(w, span);
+    society(w, span, turn, every);
+    census(w, dt);
     lap('society');
     grow(w, dt);
     lap('grow');
@@ -100,7 +102,7 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array): En
     if (s.step % slow === 0) spreadFarming(w, dt * slow);
     lap('front');
     discover(w, dt);
-    if (turn === every - 1) spread(w, span);
+    spread(w, span, turn, every);
     lap('discover');
     if (turn === (every > 2 ? 2 : 0)) network(w, span);
     lap('network');

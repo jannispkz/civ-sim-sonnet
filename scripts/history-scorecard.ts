@@ -33,7 +33,7 @@ const ROWS: Row[] = [
 ];
 
 /** Not judged, but worth seeing beside the judged rows. */
-const EXTRA = ['Chronicle events', 'Turning points (importance 3)', 'Run time (s)', 'Slowest step after 1900 (ms)'];
+const EXTRA = ['Chronicle events', 'Turning points (importance 3)', 'Run time (s)', 'Slowest step after 1900 (ms)', 'Largest state in 1500 (M km2)', 'Largest state in 1900 (M km2)', 'Largest state in 2026 (M km2)'];
 
 interface Result {
   seed: string;
@@ -74,7 +74,7 @@ function run(seed: string): Result {
     now.warming,
   ];
   const events = engine.events;
-  const extra = [events.length, events.filter((e) => e.importance === 3).length, (performance.now() - started) / 1000, slowest];
+  const extra = [events.length, events.filter((e) => e.importance === 3).length, (performance.now() - started) / 1000, slowest, at[1500].largestStateKm2 / 1e6, at[1900].largestStateKm2 / 1e6, now.largestStateKm2 / 1e6];
   return { seed, values, extra, hash: (engine.hash() >>> 0).toString(16).padStart(8, '0') };
 }
 

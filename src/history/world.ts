@@ -277,6 +277,8 @@ export class World {
   /** Where a province that knows farming but has no field yet would clear its first one; -1 otherwise. */
   bestCell: Int32Array;
   farmSince: Float32Array;
+  /** Years each wild plant has been gathered on each landmass, at `crop * 1024 + landmass`. */
+  gathered: Float32Array;
   cityAt: Int32Array;
   /** Share of the province living in its settlements as they stand (less than `urb` after a sack). */
   cityShare: Float32Array;
@@ -350,6 +352,7 @@ export class World {
     this.frontDone = new Uint8Array(P);
     this.bestCell = new Int32Array(P).fill(-1);
     this.farmSince = new Float32Array(P).fill(1e9);
+    this.gathered = new Float32Array(8 * 1024);
     this.cityAt = new Int32Array(P * SITES).fill(-1);
     this.cityShare = new Float32Array(P);
     this.waveSeen = new Uint16Array(P);

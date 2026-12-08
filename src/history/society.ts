@@ -76,14 +76,25 @@ export function refresh(w: World): void {
   }
 }
 
-export function society(w: World, dt: number): void {
+/**
+ * `dt` is the time since these provinces were last seen to. With short steps only every
+ * `every`th province is seen to in a step, the ones whose number leaves `turn`.
+ */
+export function society(w: World, dt: number, turn: number, every: number): void {
   const geo = w.geo;
   const s = w.s;
   const births = s.keeper.births;
   const cool = s.year < s.coolUntil ? 0.86 : 1;
   const capacityPace = pow(births, 0.75) * cool * (1 - 0.04 * ramp(s.warming, 1, 4));
+  for (let p = turn; p < geo.P; p += every) province(w, p, dt, s.year, births, capacityPace);
+}
+
+/** Adds up the world: what the average person earns, knows and can expect, and what is burnt. */
+export function census(w: World, dt: number): void {
+  const P = w.geo.P;
+  const s = w.s;
   sums.fill(0);
-  for (let p = 0; p < geo.P; p++) province(w, p, dt, s.year, births, capacityPace);
+  for (let p = 0; p < P; p++) count(w, p);
   const sumPop = sums[0];
   if (sumPop > 0) {
     s.stats.lifeExpectancy = sums[1] / sumPop;
@@ -98,7 +109,21 @@ export function society(w: World, dt: number): void {
   s.warming = s.carbon * 0.002;
 }
 
-/** World totals gathered over one pass: people, then five sums weighted by people, then fuel burnt. */
+function count(w: World, p: number): void {
+  const pop = w.pPop[p];
+  if (pop < 1) return;
+  const lo = w.useLo[p];
+  const hi = w.useHi[p];
+  sums[0] += pop;
+  sums[1] += pop * w.e0[p];
+  sums[2] += pop * w.literacy[p];
+  sums[3] += pop * w.income[p];
+  sums[4] += pop * w.net[p];
+  sums[5] += pop * w.tfr[p];
+  if (u(lo, hi, K_STEAM)) sums[6] += pop * w.income[p] * (0.25 + 0.75 * w.ind[p]) * (u(lo, hi, K_RENEWABLES) ? 0.55 : 1);
+}
+
+/** World totals of one census: people, then five sums weighted by people, then fuel burnt. */
 const sums = new Float64Array(7);
 
 function near(dt: number, rate: number): number {
@@ -217,13 +242,6 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     if (w.intens[p] < ceiling) w.intens[p] += (dt / 4000) * pressure * learned;
   }
 
-  sums[0] += pop;
-  sums[1] += pop * e0;
-  sums[2] += pop * w.literacy[p];
-  sums[3] += pop * w.income[p];
-  sums[4] += pop * w.net[p];
-  sums[5] += pop * w.tfr[p];
-  if (u(lo, hi, K_STEAM)) sums[6] += pop * w.income[p] * (0.25 + 0.75 * ind) * (u(lo, hi, K_RENEWABLES) ? 0.55 : 1);
 }
 
 /** Gigatonnes of carbon per dollar of industrial output. */

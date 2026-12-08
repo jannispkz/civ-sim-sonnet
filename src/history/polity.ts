@@ -205,7 +205,7 @@ function tally(w: World): void {
     let reach = 16;
     if (w.uses(cap, T.writing)) reach += 14;
     if (w.uses(cap, T.wheel)) reach += 5;
-    if (w.uses(cap, T.roads)) reach += 14;
+    if (w.uses(cap, T.roads)) reach += 12;
     if (w.uses(cap, T.coinage)) reach += 10;
     if (w.uses(cap, T.riding)) reach += pol.government === 'tribe' ? 30 : 8;
     if (w.uses(cap, T.paper)) reach += 8;
@@ -370,6 +370,8 @@ function unite(w: World, pol: Polity, them: Polity, dt: number, p: number, q: nu
   if (!uses(w, pol, T.printing) || pol.government === 'colony' || them.government === 'colony' || them.overlord === pol.id) return false;
   if (pol.stability < 0.4 || pol.wars.length > 0) return false;
   const kin = them.culture === pol.culture;
+  // A state that already rules mostly strangers wins no more of them over without a fight.
+  if (!kin && pol.foreign * 2 > pol.pop) return false;
   const dwarfed = them.provinces * 3 <= pol.provinces;
   let hazard = 0;
   if (dwarfed) hazard = kin ? dt / 20 : them.provinces <= 3 ? dt / 20 : dt / 80;
@@ -628,7 +630,8 @@ function order(w: World, dt: number): void {
       continue;
     }
     if (pol.provinces >= 8 && pol.rebel >= 0 && w.owner[pol.rebel] === pol.id) {
-      const hazard = dt * 0.018 * (1 - pol.stability) * (2 * (pol.far / pop) + 2 * nation * (pol.foreign / pop) + 0.1);
+      // The more peoples a state holds, the more places a rising can start.
+      const hazard = dt * 0.018 * (1 - pol.stability) * (2 * (pol.far / pop) + 2 * nation * (pol.foreign / pop) + 0.1) * Math.min(4, 1 + pol.provinces / 500);
       if (w.roll(SALT_SECEDE, pol.id, 1) < hazard) secede(w, pol, pol.rebel);
     }
     if (w.uses(cap, T.printing) && !elected && pol.stability < 0.4 && w.roll(SALT_REVOLT, pol.id) < dt * 0.02 * (0.3 + w.literacy[cap])) revolution(w, pol);

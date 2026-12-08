@@ -10,11 +10,13 @@ import { CROP_YIELD, DRAFT_BEASTS, HERD_BEASTS, T, TECHS } from './techs.ts';
 import type { World } from './world.ts';
 
 /** People a square kilometre of perfect land feeds with the first crops and a digging stick. */
-const BASE_DENSITY = 1.9;
+const BASE_DENSITY = 1.55;
 /** What canals add to a field beside a minor, a major and a great river. */
 const WATERED = [1, 1.5, 2.2, 3];
 /** How fast people die back when there are more than the land feeds, a year per unit of excess. */
 const DIE_BACK = 0.05;
+/** Extra yearly growth of people with empty land all around them. */
+const ROOM = 0.015;
 const CAMEL = 1 << 4;
 
 const SALT_FRONT = 11;
@@ -42,9 +44,9 @@ export function farmMultiplier(w: World, p: number): number {
   if (w.uses(p, T['ocean-navigation'])) m *= 1.2;
   if (w.uses(p, T.banking)) m *= 1.2;
   if (w.uses(p, T.science)) m *= 1.5;
-  if (w.uses(p, T.steam)) m *= 1.3;
+  if (w.uses(p, T.steam)) m *= 1.15;
   if (w.uses(p, T.factories)) m *= 1.1;
-  if (w.uses(p, T.railways)) m *= 1.5;
+  if (w.uses(p, T.railways)) m *= 1.3;
   if (w.uses(p, T.telegraph)) m *= 1.03;
   if (w.uses(p, T.electricity)) m *= 1.1;
   if (w.uses(p, T.oil)) m *= 1.05;
@@ -140,7 +142,9 @@ export function grow(w: World, dt: number): void {
       // Where food is traded, a full cell is fed by emptier ones elsewhere.
       const ce = c + integ * (worldCrowd - c);
       let g: number;
-      if (n > 0) g = ce < 1 ? n * (1 - ce * ce * ce) : -DIE_BACK * (ce - 1);
+      // With land to spare, families are large and their children live: an open frontier fills
+      // several times faster than settled country grows.
+      if (n > 0) g = ce < 1 ? n * (1 - ce * ce * ce) + ROOM * (1 - ce) * (1 - ce) : -DIE_BACK * (ce - 1);
       else g = ce > 1 ? n - DIE_BACK * (ce - 1) : n;
       if (g < -0.2) g = -0.2;
       const step = g * dt;
@@ -190,14 +194,17 @@ export function migrate(w: World, dt: number, turn: number): void {
   for (let l = 0; l < geo.n; l++) if (pop[l] < 0) pop[l] = 0;
 }
 
-/** Farming and herding spread cell by cell from those who already do it, about a kilometre a year. */
+/** Farming and herding spread cell by cell from those who already do it, a few hundred metres a year at first. */
 export function spreadFarming(w: World, dt: number): void {
   const { geo, farm } = w;
-  const startChance = 1 - pow(0.5, dt / 80);
-  const ripen = Math.max(1, Math.round((255 * dt) / 50));
+  if (pace.length !== geo.P) pace = new Uint8Array(geo.P);
+  // Chance that a cell beside a field is first cleared, for each pace of clearing.
+  for (let k = 1; k < startChance.length; k++) startChance[k] = 1 - pow(0.5, (dt * k) / 80);
   const year = w.s.year;
+  for (let p = 0; p < geo.P; p++) pace[p] = clearing(w, p);
   for (let p = 0; p < geo.P; p++) {
     if (w.frontDone[p]) continue;
+    const ripen = Math.max(1, Math.round((255 * dt * Math.min(4, pace[p])) / 50));
     const produces = w.uses(p, T.farming) || w.uses(p, T.herding);
     if (!produces) {
       // Only worth looking if somebody next door farms.
@@ -212,8 +219,8 @@ export function spreadFarming(w: World, dt: number): void {
         // Farmers also leapfrog: a few families move a valley on, upriver or along the coast,
         // once their own village is a couple of generations old.
         if (from >= 0 || w.pPop[p] < 20 || w.edgeDays[e] > 1e8 || year - since < HOP_AFTER) continue;
-        const pace = kind === 1 ? 1 / 300 : 1 / 600;
-        if (w.roll(SALT_FRONT + 3, p, q) < dt * pace * (fitsProvince(w, p, q) ? 1 : 0.1)) from = q;
+        const hop = (kind === 1 ? 1 / 300 : 1 / 600) * pace[q];
+        if (w.roll(SALT_FRONT + 3, p, q) < dt * hop * (fitsProvince(w, p, q) ? 1 : 0.1)) from = q;
       }
       if (from >= 0) {
         adopt(w, p, from);
@@ -221,7 +228,7 @@ export function spreadFarming(w: World, dt: number): void {
         continue;
       }
       if (!near) continue;
-    } else if (w.bestCell[p] >= 0 && w.roll(SALT_FRONT + 4, p) < dt / 120) seedField(w, p);
+    } else if (w.bestCell[p] >= 0 && w.roll(SALT_FRONT + 4, p) < (dt * pace[p]) / 120) seedField(w, p);
     let changed = false;
     for (let i = geo.provStart[p]; i < geo.provStart[p + 1]; i++) {
       const l = geo.provCells[i];
@@ -246,7 +253,8 @@ export function spreadFarming(w: World, dt: number): void {
           break;
         }
       }
-      if (teacher < 0 || w.roll(SALT_FRONT, l) >= startChance) continue;
+      // The land is cleared at the pace of whoever is clearing it: the farmers next door.
+      if (teacher < 0 || w.roll(SALT_FRONT, l) >= startChance[pace[geo.prov[teacher]]]) continue;
       if (!mine) {
         if (!arrive(w, p, geo.prov[teacher], l)) continue;
         changed = true;
@@ -259,6 +267,17 @@ export function spreadFarming(w: World, dt: number): void {
     if (changed) recomputeCapacity(w, p);
   }
 }
+
+/**
+ * How fast the farmers of a province clear new land, against farmers with stone axes: iron
+ * doubles it, and a settler frontier with steam and rails behind it moves many times faster.
+ */
+function clearing(w: World, p: number): number {
+  return 1 + (w.uses(p, T.iron) ? 1 : 0) + (w.uses(p, T.printing) ? 2 : 0) + (w.uses(p, T.steam) ? 4 : 0) + (w.uses(p, T.railways) ? 8 : 0);
+}
+
+const startChance = new Float64Array(17);
+let pace = new Uint8Array(0);
 
 /** Farmers cross into a province that did not farm, bringing crops, animals and sometimes themselves. */
 function arrive(w: World, p: number, from: number, cell: number): boolean {
