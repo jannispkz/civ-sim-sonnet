@@ -1,0 +1,170 @@
+/** The whole page: the map behind, and in front of it the start screen or the world being watched. */
+import { LAYERS } from '../atlas/layers.ts';
+import { Chronicle } from './Chronicle.tsx';
+import { Herald, LayerBar, Legend, Masthead, Toolbar } from './Chrome.tsx';
+import { useMountEffect, useStore } from './hooks.ts';
+import { MapView } from './MapView.tsx';
+import { SidePanel } from './Panels.tsx';
+import { StartScreen, Today, Tour } from './Screens.tsx';
+import type { Session, Shell } from './session.ts';
+import { HelpSheet, MenuSheet, PeopleSheet, StatsSheet } from './Sheets.tsx';
+import { Timeline } from './Timeline.tsx';
+import { StreetScreen } from './wiring.ts';
+
+/** What a key does. Returns false for keys that mean nothing here, which are left to the browser. */
+export function pressKey(shell: Shell, key: string): boolean {
+  const session = shell.session;
+  if (!session || session.street) return false;
+  const camera = shell.map?.camera;
+  const layer = Number(key);
+  if (layer >= 1 && layer <= LAYERS.length) {
+    session.setLayer(LAYERS[layer - 1]);
+    return true;
+  }
+  switch (key.length === 1 ? key.toLowerCase() : key) {
+    case ' ':
+      session.togglePause();
+      return true;
+    case ',':
+      session.shiftPace(-1);
+      return true;
+    case '.':
+      session.shiftPace(1);
+      return true;
+    case 'c':
+      session.toggleChronicle();
+      return true;
+    case 's':
+      session.openSheet('stats');
+      return true;
+    case 'p':
+      session.openSheet('people');
+      return true;
+    case 'f':
+      void session.followAnyone();
+      return true;
+    case 't':
+      session.sheet = null;
+      session.tour = session.tour === null ? 0 : null;
+      session.ui.emit();
+      return true;
+    case '?':
+    case 'h':
+      session.openSheet('help');
+      return true;
+    case '[':
+      session.stepReplay(-1);
+      return true;
+    case ']':
+      session.stepReplay(1);
+      return true;
+    case 'End':
+      session.leaveReplay(true);
+      return true;
+    case 'Escape':
+      return session.dismiss();
+    case 'ArrowLeft':
+      camera?.panBy(-140, 0);
+      return true;
+    case 'ArrowRight':
+      camera?.panBy(140, 0);
+      return true;
+    case 'ArrowUp':
+      camera?.panBy(0, -110);
+      return true;
+    case 'ArrowDown':
+      camera?.panBy(0, 110);
+      return true;
+    case '+':
+    case '=':
+      camera?.zoomAt(...camera.focus, 1.7);
+      return true;
+    case '-':
+    case '_':
+      camera?.zoomAt(...camera.focus, 1 / 1.7);
+      return true;
+    case '0':
+      camera?.flyTo(camera.lon, 18, camera.minScale);
+      return true;
+  }
+  return false;
+}
+
+function World({ session, shell }: { session: Session; shell: Shell }) {
+  useStore(session.ui);
+  const street = session.street;
+  if (street) {
+    return (
+      <div class="street-holder">
+        <StreetScreen
+          earth={shell.earth}
+          history={session.history}
+          register={session.register}
+          cell={street.cell}
+          follow={street.follow}
+          onMove={(cell) => {
+            street.cell = cell;
+          }}
+          onExit={() => session.exitStreet()}
+        />
+      </div>
+    );
+  }
+  return (
+    <>
+      <div class="top">
+        <Masthead session={session} />
+        <div class="top-middle">
+          <LayerBar session={session} />
+          <Herald session={session} />
+        </div>
+        <Toolbar session={session} />
+      </div>
+      {session.chronicleOpen && <Chronicle session={session} />}
+      <SidePanel session={session} />
+      <div class="foot">
+        <Legend session={session} />
+        <Timeline session={session} />
+      </div>
+      {session.sheet === 'stats' && <StatsSheet session={session} />}
+      {session.sheet === 'people' && <PeopleSheet session={session} />}
+      {session.sheet === 'help' && <HelpSheet session={session} />}
+      {session.sheet === 'menu' && <MenuSheet session={session} shell={shell} />}
+      <Today session={session} shell={shell} />
+      <Tour session={session} />
+    </>
+  );
+}
+
+export function App({ shell }: { shell: Shell }) {
+  useStore(shell.store);
+  useMountEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      // A focused button already answers to Space and Enter.
+      if (tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')) return;
+      if (pressKey(shell, event.key)) event.preventDefault();
+    };
+    // Leaving the page, or hiding it, is the last sure moment to save.
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') void shell.session?.save();
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('visibilitychange', onHide);
+    void shell.refresh();
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  });
+  const session = shell.session;
+  return (
+    <div class="app">
+      <MapView shell={shell} />
+      {session ? <World key={session.id} session={session} shell={shell} /> : <StartScreen shell={shell} />}
+    </div>
+  );
+}

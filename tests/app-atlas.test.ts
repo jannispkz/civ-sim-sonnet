@@ -1,0 +1,245 @@
+import { describe, expect, test } from 'bun:test';
+import { createCanvas } from '@napi-rs/canvas';
+import { Camera, MAX_SCALE } from '../src/atlas/camera.ts';
+import { Labels } from '../src/atlas/labels.ts';
+import { RAMPS, densityToUnit, incomeToUnit, rampColor, tint, unitToIncome } from '../src/atlas/layers.ts';
+import { buildRoutes, placeCities, routeSignature, segmentRuns, sortSegments } from '../src/atlas/scene.ts';
+import { readEarth } from '../src/earth/node.ts';
+import { Flag } from '../src/shared/earth.ts';
+import { cellAt } from '../src/shared/grid.ts';
+import { Rng } from '../src/shared/rng.ts';
+import type { CityInfo, Route } from '../src/shared/world.ts';
+
+const earth = await readEarth();
+const onLand = (lon: number, lat: number): boolean => (earth.flags[cellAt(lon, lat)] & Flag.Land) !== 0;
+
+function camera(width = 1280, height = 720): Camera {
+  const c = new Camera();
+  c.resize(width, height);
+  return c;
+}
+
+/** Lets a camera's easing run out. */
+function settle(c: Camera, seconds = 3): void {
+  for (let i = 0; i < seconds * 60; i++) c.update(1 / 60);
+}
+
+describe('the camera', () => {
+  test('turns places into screen points and back', () => {
+    const c = camera();
+    for (const view of [
+      { lon: 0, lat: 0, scale: c.minScale },
+      { lon: 12, lat: 45, scale: 40 },
+      { lon: -122, lat: 37, scale: 600 },
+    ]) {
+      c.view = view;
+      const [x, y] = c.toScreen(view.lon + 1 / view.scale, view.lat - 2 / view.scale);
+      const [lon, lat] = c.toWorld(x, y);
+      expect(lon).toBeCloseTo(view.lon + 1 / view.scale, 5);
+      expect(lat).toBeCloseTo(view.lat - 2 / view.scale, 5);
+    }
+  });
+
+  test('zooms about the pointer', () => {
+    const c = camera();
+    c.view = { lon: 10, lat: 40, scale: 20 };
+    const before = c.toWorld(900, 200);
+    c.zoomAt(900, 200, 4);
+    settle(c);
+    const after = c.toWorld(900, 200);
+    expect(c.scale).toBeCloseTo(80, 0);
+    expect(after[0]).toBeCloseTo(before[0], 2);
+    expect(after[1]).toBeCloseTo(before[1], 2);
+  });
+
+  test('stops at the whole planet and at the closest view', () => {
+    const c = camera();
+    c.zoomAt(640, 360, 1e-9);
+    settle(c);
+    expect(c.scale).toBeCloseTo(c.minScale, 5);
+    c.zoomAt(640, 360, 1e9);
+    settle(c);
+    expect(c.scale).toBeCloseTo(MAX_SCALE, 3);
+    expect(c.atClosest).toBe(true);
+  });
+
+  test('flies to a place and brings it to the middle of the free space', () => {
+    const c = camera();
+    c.inset = { top: 0, right: 372, bottom: 92, left: 0 };
+    c.flyTo(100, 30, 50, 1);
+    expect(c.moving).toBe(true);
+    settle(c, 2);
+    expect(c.moving).toBe(false);
+    const [lon, lat] = c.toWorld(...c.focus);
+    expect(lon).toBeCloseTo(100, 3);
+    expect(lat).toBeCloseTo(30, 3);
+    expect(c.scale).toBeCloseTo(50, 3);
+  });
+});
+
+describe('lines', () => {
+  const rng = new Rng('lines');
+  const count = 4000;
+  const data = new Float32Array(count * 8);
+  for (let i = 0; i < count; i++) {
+    const lon = rng.next() * 360 - 180;
+    const lat = rng.next() * 160 - 80;
+    data.set([lon, lat, lon + (rng.next() - 0.5) * 6, lat + (rng.next() - 0.5) * 4, 0, rng.next(), 0, 0], i * 8);
+  }
+  const sorted = sortSegments(data, [0.6, 0.25]);
+
+  test('are kept, every one, when sorted', () => {
+    expect(sorted.data.length).toBe(data.length);
+    const sum = (a: Float32Array): number => a.reduce((s, v) => s + v, 0);
+    expect(sum(sorted.data)).toBeCloseTo(sum(data), 0);
+  });
+
+  test('a view draws all the lines it can see and heavy enough, and each once', () => {
+    for (const [west, east, least] of [
+      [-180, 180, 0],
+      [5, 20, 0],
+      [5, 20, 0.6],
+      [100, 140, 0.25],
+      [-185, -170, 0.4],
+    ]) {
+      const runs = segmentRuns(sorted, west, east, least);
+      const drawn = new Set<number>();
+      for (let r = 0; r < runs.length; r += 2) {
+        for (let i = runs[r]; i < runs[r] + runs[r + 1]; i++) {
+          expect(drawn.has(i)).toBe(false);
+          drawn.add(i);
+        }
+      }
+      for (let i = 0; i < count; i++) {
+        const a = sorted.data[i * 8];
+        const b = sorted.data[i * 8 + 2];
+        const visible = Math.max(a, b) >= west && Math.min(a, b) <= east && sorted.data[i * 8 + 5] >= least;
+        if (visible) expect(drawn.has(i)).toBe(true);
+      }
+      // A narrow view leaves most of the world out.
+      if (east - west < 60) expect(drawn.size).toBeLessThan(count / 2);
+    }
+  });
+});
+
+describe('routes and settlements', () => {
+  const rng = new Rng('routes');
+  const routes: Route[] = Array.from({ length: 600 }, (_, i) => {
+    const lon = rng.next() * 300 - 150;
+    const lat = rng.next() * 100 - 50;
+    return { kind: (['track', 'road', 'rail', 'sea', 'air'] as const)[i % 5], weight: rng.next(), points: [lon, lat, lon + 4, lat + 2, lon + 9, lat + 1] };
+  });
+
+  test('never carry more markers than asked for', () => {
+    const scene = buildRoutes(routes, { samples: 24, maxRows: 400, maxMarkers: 500 });
+    expect(scene.markerCount).toBeGreaterThan(100);
+    expect(scene.markerCount).toBeLessThanOrEqual(500);
+    expect(scene.rows).toBeLessThanOrEqual(400);
+    expect(scene.segments.road.length).toBe(120 * 2 * 8);
+    const crowd = buildRoutes(routes, { samples: 24, maxRows: 400, maxMarkers: 30000, exact: true });
+    expect(crowd.markerCount).toBe(30000);
+  });
+
+  test('have a fingerprint that changes when they do', () => {
+    const before = routeSignature(routes);
+    expect(routeSignature(routes.slice())).toBe(before);
+    expect(routeSignature(routes.slice(1))).not.toBe(before);
+  });
+
+  test('show the great cities first as the map closes in', () => {
+    const cities: CityInfo[] = Array.from({ length: 400 }, (_, i) => ({
+      id: i + 1,
+      name: `Town ${i}`,
+      cell: cellAt(10 + (i % 20) * 0.5, 45 + Math.floor(i / 20) * 0.5),
+      population: Math.round(2_000_000 / (i + 1)),
+      kind: i < 3 ? 'metropolis' : i < 40 ? 'city' : i < 150 ? 'town' : 'village',
+      polity: 1,
+      founded: -500,
+      capital: i === 0,
+      port: false,
+      walled: false,
+      ruined: false,
+    }));
+    const placed = placeCities(cities, 1500, onLand);
+    expect(placed.length).toBe(400);
+    const least = (from: number, to: number): number => Math.min(...placed.slice(from, to).map((p) => p.minPx));
+    const largest = placed.find((p) => p.city.id === 1)!;
+    expect(largest.minPx).toBeLessThanOrEqual(least(0, 400));
+    const shownAt = (px: number): number => placed.filter((p) => p.minPx <= px).length;
+    expect(shownAt(4)).toBeLessThan(shownAt(40));
+    expect(shownAt(40)).toBeLessThan(shownAt(400));
+    expect(shownAt(MAX_SCALE)).toBe(400);
+  });
+});
+
+describe('names on the map', () => {
+  const labels = new Labels(earth, 2048, 1, onLand, (w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
+
+  const boxes = (c: Camera): { text: number; left: number; right: number; top: number; bottom: number }[] => {
+    const out = [];
+    for (let i = 0; i < labels.count; i++) {
+      const d = labels.data.subarray(i * 10, i * 10 + 10);
+      // Names that run along a river are slanted; their boxes say little.
+      if (d[9] !== 0) continue;
+      const [x, y] = c.toScreen(d[0], d[1]);
+      const cx = x + d[2];
+      const cy = y - d[3];
+      out.push({ text: i, left: cx - d[6] / 2, right: cx + d[6] / 2, top: cy - d[7] / 2, bottom: cy + d[7] / 2 });
+    }
+    return out;
+  };
+
+  test('show the oceans from afar and more as the map closes in', () => {
+    const c = camera();
+    c.view = { lon: 10, lat: 20, scale: c.minScale };
+    for (let i = 0; i < 40; i++) labels.update(c, i * 100, 0.1, true);
+    const far = labels.visible();
+    expect(far).toContain('Pacific Ocean');
+    expect(far).toContain('Atlantic Ocean');
+    c.view = { lon: 12, lat: 44, scale: 60 };
+    for (let i = 40; i < 80; i++) labels.update(c, i * 100, 0.1, true);
+    const near = labels.visible();
+    expect(near.length).toBeGreaterThan(5);
+    expect(near).not.toContain('Pacific Ocean');
+    expect(near.some((name) => !far.includes(name))).toBe(true);
+  });
+
+  test('never lie on top of one another', () => {
+    const c = camera();
+    for (const view of [
+      { lon: 10, lat: 20, scale: c.minScale },
+      { lon: 12, lat: 44, scale: 30 },
+      { lon: 100, lat: 15, scale: 90 },
+    ]) {
+      c.view = view;
+      for (let i = 0; i < 40; i++) labels.update(c, 1e6 + view.scale * 1e4 + i * 100, 0.1, true);
+      const all = boxes(c);
+      expect(all.length).toBeGreaterThan(3);
+      // The pictures of the names carry a soft halo; it is the letters that must not touch.
+      const pad = 4;
+      for (let a = 0; a < all.length; a++) {
+        for (let b = a + 1; b < all.length; b++) {
+          const apart = all[a].right - pad <= all[b].left + pad || all[b].right - pad <= all[a].left + pad || all[a].bottom - pad <= all[b].top + pad || all[b].bottom - pad <= all[a].top + pad;
+          expect(apart).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe('colour scales', () => {
+  test('rise with what they measure', () => {
+    expect(densityToUnit(0.01)).toBeLessThan(densityToUnit(1));
+    expect(densityToUnit(1)).toBeLessThan(densityToUnit(1000));
+    expect(densityToUnit(1e9)).toBe(1);
+    expect(unitToIncome(incomeToUnit(4200))).toBeCloseTo(4200, 0);
+    expect(incomeToUnit(100000)).toBe(1);
+  });
+
+  test('run from the first stop to the last', () => {
+    expect(rampColor(RAMPS.population, 0)).toEqual(RAMPS.population[0]);
+    const end = rampColor(RAMPS.population, 1);
+    for (let k = 0; k < 3; k++) expect(end[k]).toBeCloseTo(RAMPS.population[4][k], 0);
+    for (const hue of [0, 62, 200, 310]) for (const channel of tint(hue)) expect(channel).toBeGreaterThan(60);
+  });
+});

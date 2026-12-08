@@ -1,0 +1,361 @@
+/**
+ * The interface from the start screen to a saved world and back, in a page without WebGL: the map
+ * is absent there, and everything else has to work without it.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { openPage } from './dom.ts';
+
+const page = openPage(1280, 720);
+const { render } = await import('preact');
+const { App } = await import('../src/app/App.tsx');
+const { Shell } = await import('../src/app/session.ts');
+const { memoryVault } = await import('../src/app/storage.ts');
+const { createStandinHistory } = await import('../src/app/standin/history.ts');
+const { createRegister } = await import('../src/app/standin/street.tsx');
+const { readEarth } = await import('../src/earth/node.ts');
+const { formatYear } = await import('../src/shared/time.ts');
+const { secondsAt, yearAtSeconds } = await import('../src/app/timeline.ts');
+
+const earth = readEarth();
+const vault = memoryVault();
+const shell = new Shell(earth, vault, { createHistoryClient: async (options) => createStandinHistory(earth, options), createRegister });
+const root = document.createElement('div');
+const errors: unknown[] = [];
+const report = console.error;
+
+const find = (selector: string) => root.querySelector<HTMLElement>(selector);
+const all = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)];
+const button = (name: string) => {
+  const buttons = all('button');
+  const match = buttons.find((b) => b.textContent?.trim() === name || b.getAttribute('aria-label') === name) ?? buttons.find((b) => b.textContent?.includes(name));
+  if (!match) throw new Error(`No button called ${name}`);
+  return match;
+};
+const click = async (name: string) => {
+  button(name).click();
+  await page.frames(3);
+};
+const key = async (k: string) => {
+  window.dispatchEvent(new window.KeyboardEvent('keydown', { key: k }));
+  await page.frames(3);
+};
+/** Waits for something that takes a few turns of the event loop. */
+const until = async (what: () => unknown, ms = 20_000) => {
+  const start = Date.now();
+  while (!what()) {
+    if (Date.now() - start > ms) throw new Error('Waited too long');
+    await page.frames(2);
+  }
+};
+const session = () => shell.session!;
+
+beforeAll(async () => {
+  console.error = (...args: unknown[]) => errors.push(args);
+  document.body.append(root);
+  render(<App shell={shell} />, root);
+  await page.frames(3);
+});
+
+afterAll(async () => {
+  shell.session?.close();
+  render(null, root);
+  console.error = report;
+  await page.close();
+});
+
+describe('the atlas interface', () => {
+  test('opens on the start screen and begins a world with a tour', async () => {
+    expect(find('.start h1')?.textContent).toBe('Hearth');
+    expect(find('.saved')).toBeNull();
+    const seed = find('#seed') as HTMLInputElement;
+    seed.value = 'test';
+    seed.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await page.frames(2);
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    await page.frames(3);
+    expect(find('.start')).toBeNull();
+    expect(session().seed).toBe('test');
+    expect(session().status.pace).toBe('watch');
+    expect(find('.date-number')?.textContent).toBe('10,000');
+
+    // A newcomer is shown round once.
+    expect(find('.tour-card h3')?.textContent).toBe('The Earth, 10,000 BCE');
+    await click('Next');
+    expect(find('.tour-card h3')?.textContent).toBe('Time');
+    expect(find('.tour-ring')).not.toBeNull();
+    await key('Escape');
+    expect(find('.tour')).toBeNull();
+    expect(localStorage.getItem('hearth2.toured')).toBe('1');
+  }, 60_000);
+
+  test('pauses and changes pace from the keyboard', async () => {
+    await key(' ');
+    expect(session().status.pace).toBe('paused');
+    await key('.');
+    expect(session().status.pace).toBe('watch');
+    await key('.');
+    expect(session().status.pace).toBe('fast');
+    expect(button('Fast').getAttribute('aria-pressed')).toBe('true');
+    await key(',');
+    await key(',');
+    expect(session().status.pace).toBe('paused');
+    await key(' ');
+    expect(session().status.pace).toBe('watch');
+    await key(' ');
+    expect(session().status.pace).toBe('paused');
+  });
+
+  test('shows the date, the layers and their legends as history runs', async () => {
+    // In steps, as watching would: the statistics and the keyframes fill along the way.
+    for (let year = session().status.year; year < -3900; year = session().status.year) {
+      await session().history.advanceTo(Math.min(-3900, yearAtSeconds(secondsAt(year) + 5)));
+      await page.frames(1);
+    }
+    await page.frames(3);
+    const world = session().live;
+    expect(world.year).toBe(-3900);
+    expect(find('.date-number')?.textContent).toBe('3,901');
+    expect(find('.date-era')?.textContent).toBe('BCE');
+    expect(find('.age')?.textContent).toContain('The first farmers');
+    expect(find('.age')?.textContent).toContain('states');
+    expect(session().series.years.length).toBeGreaterThan(10);
+    await until(() => session().keyframes.frames.length >= 5);
+
+    expect(find('.legend')?.getAttribute('aria-label')).toBe('Legend: Natural');
+    await key('2');
+    expect(session().layer).toBe('political');
+    expect(find('.legend')?.getAttribute('aria-label')).toBe('Legend: Political');
+    expect(all('.legend .key').length).toBeGreaterThan(2);
+    for (const [k, layer] of [['3', 'population'], ['4', 'faith'], ['5', 'culture'], ['6', 'wealth'], ['7', 'night']] as const) {
+      await key(k);
+      expect(session().layer).toBe(layer);
+      expect(find('.legend')).not.toBeNull();
+    }
+    all('.layers button')[1].click();
+    await page.frames(3);
+    expect(session().layer).toBe('political');
+  }, 120_000);
+
+  test('lists the chronicle by importance', async () => {
+    await key('c');
+    expect(find('.chronicle h2')?.textContent).toBe('Chronicle');
+    const notable = session().events(2).length;
+    expect(notable).toBeGreaterThan(3);
+    expect(all('.chronicle .event').length).toBeGreaterThan(0);
+    expect(all('.chronicle .event').length).toBeLessThan(40);
+    expect(all('.chronicle .segmented button').map((b) => b.textContent)).toEqual(['Turning points', 'Notable', 'Everything']);
+    await click('Everything');
+    const everything = session().events().length;
+    await click('Turning points');
+    const turning = session().events().length;
+    expect(everything).toBeGreaterThan(notable);
+    expect(notable).toBeGreaterThanOrEqual(turning);
+    expect(turning).toBeGreaterThan(0);
+    for (const row of all('.chronicle .event')) expect(row.classList.contains('importance-3')).toBe(true);
+    // Clicking an entry is safe without a map to fly.
+    all('.chronicle .event')[0].click();
+    await page.frames(3);
+    await click('Close the chronicle');
+    expect(find('.chronicle')).toBeNull();
+  });
+
+  test('tells what is in a place, and opens the cards of its state, culture and faith', async () => {
+    const world = session().live;
+    const city = world.cities.find((c) => c.capital && !c.ruined)!;
+    const polity = world.polities.find((p) => p.id === city.polity)!;
+    session().selectCity(city);
+    await until(() => session().selection?.place);
+    await page.frames(3);
+    expect(find('.place h2')?.textContent).toBe(city.name);
+    const text = find('.place')!.textContent!;
+    for (const part of ['People', 'State', polity.name, 'Life', 'Follow someone here']) expect(text).toContain(part);
+
+    await click(polity.name);
+    expect(session().card).toEqual({ kind: 'state', id: polity.id });
+    expect(find('.card h2')?.textContent).toContain(polity.name);
+    expect(find('.card')?.textContent).toContain(polity.ruler);
+    expect(find('.place')).toBeNull();
+    await key('Escape');
+    expect(find('.card')).toBeNull();
+    expect(find('.place h2')?.textContent).toBe(city.name);
+
+    const culture = session().culture(world.cells.culture[city.cell])!;
+    await click(culture.name);
+    expect(find('.card h2')?.textContent).toContain(culture.name);
+    expect(find('.card')?.textContent).toContain('How it sounds');
+    await click('Show on the map');
+    expect(session().layer).toBe('culture');
+    await key('Escape');
+
+    const faith = session().faith(world.cells.faith[city.cell]);
+    if (faith) {
+      await click(faith.name);
+      expect(session().card).toEqual({ kind: 'faith', id: faith.id });
+      expect(find('.card h2')?.textContent).toContain(faith.name);
+      await key('Escape');
+    }
+    await key('Escape');
+    expect(session().selection).toBeNull();
+    expect(find('.place')).toBeNull();
+
+    // Open country answers too, and the sea has nobody to follow.
+    session().select(world.cities[0].cell + 3);
+    await until(() => session().selection?.place);
+    expect(find('.place h2')?.textContent?.length).toBeGreaterThan(2);
+    await key('Escape');
+  });
+
+  test('draws the world in numbers and lists the shortcuts', async () => {
+    await key('s');
+    expect(find('.sheet h2')?.textContent).toBe('The world in numbers');
+    expect(all('.sheet svg[role="img"]').length).toBe(9);
+    for (const path of all('.sheet svg path')) expect(path.getAttribute('d')).not.toContain('NaN');
+    await key('?');
+    expect(find('.sheet h2')?.textContent).toBe('Keys');
+    expect(find('.sheet')?.textContent).toContain('Space');
+    await key('Escape');
+    expect(find('.sheet')).toBeNull();
+  });
+
+  test('looks back along the timeline and returns to the present', async () => {
+    expect(find('.timeline canvas')).not.toBeNull();
+    const frames = session().keyframes.frames;
+    const present = session().live;
+    await key('[');
+    expect(session().replay).not.toBeNull();
+    expect(session().replay!.year).toBe(frames[frames.length - 2].year);
+    await until(() => session().shown !== present);
+    expect(session().shown.year).toBe(frames[frames.length - 2].year);
+    expect(find('.pace-name')?.textContent).toBe('Looking back');
+    expect(find('.timeline')?.classList.contains('past')).toBe(true);
+
+    session().scrub(-9000);
+    await until(() => session().shown.year < -8000);
+    await page.frames(3);
+    expect(find('.date-number')?.textContent).toBe('9,001');
+    expect(session().shown.polities.length).toBe(0);
+    // The chronicle and a chosen place show only what had happened by then.
+    expect(session().eventsUntil(session().events(1))).toBeLessThan(session().events(1).length);
+    const before = session().shown.stats.population;
+    expect(before).toBeLessThan(present.stats.population / 2);
+
+    await key(']');
+    expect(session().replay!.year).toBeGreaterThan(-9000);
+    await click('Return to the present');
+    expect(session().replay).toBeNull();
+    expect(session().shown).toBe(present);
+    expect(session().status.pace).toBe('paused');
+    expect(find('.date-number')?.textContent).toBe('3,901');
+  });
+
+  test('goes down to the street, follows someone and comes back', async () => {
+    const world = session().live;
+    const city = world.cities.find((c) => c.capital && !c.ruined)!;
+    session().selectCity(city);
+    await until(() => session().selection?.place);
+    await click('Follow someone here');
+    expect(session().street?.cell).toBe(city.cell);
+    expect(session().status.pace).toBe('paused');
+    expect(find('.top')).toBeNull();
+    await until(() => find('.street-people li'));
+    expect(find('.street h1')?.textContent).toBe(city.name);
+    // Keys belong to the street while it is open.
+    await key('c');
+    expect(session().chronicleOpen).toBe(false);
+    await click('Follow');
+    expect(session().register.followed().length).toBe(1);
+    const person = session().register.followed()[0];
+    await click('Back to the map');
+    expect(session().street).toBeNull();
+    expect(find('.street')).toBeNull();
+    expect(find('.place h2')?.textContent).toBe(city.name);
+    expect(find('.toolbar .badge')?.textContent).toBe('1');
+
+    await key('p');
+    expect(find('.sheet h2')?.textContent).toBe('People');
+    expect(find('.followed .person strong')?.textContent).toBe(person.name);
+    find('.followed .person')!.click();
+    await page.frames(3);
+    expect(session().street).toEqual(expect.objectContaining({ cell: person.cell, follow: person.id }));
+    await until(() => find('.street-known'));
+    expect(find('.street-known')?.textContent).toContain(person.name);
+    await click('Back to the map');
+    await key('Escape');
+
+    // Anyone on Earth: a peopled place somewhere.
+    await session().followAnyone();
+    expect(session().street).not.toBeNull();
+    expect(world.cells.population[session().street!.cell]).toBeGreaterThan(0);
+    await until(() => find('.street-people li'));
+    await click('Back to the map');
+    expect(session().street).toBeNull();
+  });
+
+  test('zooming into a peopled place opens its street, and empty land does not', async () => {
+    const world = session().live;
+    const city = world.cities.find((c) => !c.ruined)!;
+    session().push(0.4, city.cell);
+    await page.frames(3);
+    expect(session().dive?.progress).toBeCloseTo(0.4, 5);
+    expect(find('.dive')).not.toBeNull();
+    session().push(0.7, city.cell);
+    await page.frames(3);
+    expect(session().street?.cell).toBe(city.cell);
+    await until(() => find('.street-people li'));
+    await click('Back to the map');
+    session().push(2, 0);
+    expect(session().street).toBeNull();
+  });
+
+  test('saves the world, leaves, and continues it from the start screen', async () => {
+    const year = session().live.year;
+    const id = session().id;
+    const frames = session().keyframes.frames.length;
+    await click('Menu');
+    await click('Save and leave this world');
+    await until(() => !shell.session && find('.saved li'));
+    expect(find('.start h1')?.textContent).toBe('Hearth');
+    const listed = await vault.list();
+    expect(listed.map((w) => w.id)).toEqual([id]);
+    expect(find('.saved .world')?.textContent).toContain('test');
+    expect(find('.saved .world')?.textContent).toContain(formatYear(year));
+
+    find('.saved .world')!.click();
+    await until(() => shell.session);
+    await page.frames(3);
+    expect(session().id).toBe(id);
+    expect(session().live.year).toBe(year);
+    expect(session().status.pace).toBe('paused');
+    expect(session().layer).toBe('culture');
+    expect(session().keyframes.frames.length).toBe(frames);
+    expect(session().series.years.length).toBeGreaterThan(10);
+    expect(session().register.followed().length).toBe(1);
+    expect(session().events(1).length).toBeGreaterThan(50);
+    expect(find('.tour')).toBeNull();
+    expect(find('.date-number')?.textContent).toBe('3,901');
+    // The past of a continued world can still be looked at.
+    await key('[');
+    await until(() => session().shown.year < year);
+    await key('End');
+    expect(session().replay).toBeNull();
+
+    // It runs on from where it stood.
+    await session().history.advanceTo(year + 20);
+    expect(session().live.year).toBe(year + 20);
+    await session().save();
+    expect((await vault.list())[0].year).toBe(year + 20);
+  }, 60_000);
+
+  test('forgets a saved world when asked', async () => {
+    await shell.leave();
+    await until(() => find('.saved li'));
+    await click('Delete');
+    await until(() => !find('.saved'));
+    expect(await vault.list()).toEqual([]);
+  });
+
+  test('raised no errors on the way', () => {
+    expect(errors).toEqual([]);
+  });
+});

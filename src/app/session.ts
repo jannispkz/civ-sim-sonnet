@@ -1,0 +1,794 @@
+/**
+ * What the interface knows and can do, apart from drawing it. The `Shell` lives as long as the
+ * page; a `Session` is one world being watched. Components read these and call their methods.
+ */
+import type { AtlasMap } from '../atlas/map.ts';
+import { MAX_SCALE, wrapLon } from '../atlas/camera.ts';
+import type { Layer, Rgb } from '../atlas/layers.ts';
+import type { Earth } from '../shared/earth.ts';
+import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
+import type { CreateRegister, Register } from '../shared/street.ts';
+import type { ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
+import { Keyframes, type Keyframe } from './keyframes.ts';
+import { Series } from './series.ts';
+import { inPlace, type Codec } from './squeeze.ts';
+import type { SavedWorld, Vault, WorldMeta } from './storage.ts';
+import { createHistoryClient, createRegister } from './wiring.ts';
+
+/** A value that components can wait on: they redraw when it says it changed. */
+export class Store {
+  private readonly listeners = new Set<() => void>();
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  emit(): void {
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+export type CardKind = 'state' | 'faith' | 'culture';
+export type Sheet = 'stats' | 'people' | 'help' | 'menu';
+export type Importance = 1 | 2 | 3;
+
+export interface Selection {
+  cell: number;
+  lon: number;
+  lat: number;
+  /** The full account of the place. It arrives a moment after the click, and not at all in the past. */
+  place: PlaceContext | null;
+}
+
+/** The colour of the ripple an event sends over the map. */
+const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
+  war: [226, 92, 72],
+  collapse: [226, 92, 72],
+  revolution: [226, 92, 72],
+  plague: [176, 140, 220],
+  famine: [214, 170, 96],
+  disaster: [214, 170, 96],
+  faith: [150, 200, 255],
+};
+const GOLD: Rgb = [255, 214, 107];
+
+/** Seconds between autosaves while history runs. */
+const AUTOSAVE_SECONDS = 40;
+
+export class Session {
+  /** The date and the pace: changes many times a second. */
+  readonly clock = new Store();
+  /** The world on show changed. */
+  readonly world = new Store();
+  /** Panels, the chosen place, the layer and the like. */
+  readonly ui = new Store();
+  readonly chronicle = new Store();
+
+  readonly id: string;
+  readonly seed: string;
+  readonly keyframes: Keyframes;
+  readonly series: Series;
+  status: HistoryStatus;
+  /** The present. */
+  live: WorldSnapshot;
+  /** What the map shows: the present, or a keyframe while the timeline is dragged back. */
+  shown: WorldSnapshot;
+  layer: Layer = 'natural';
+  chronicleOpen = false;
+  sheet: Sheet | null = null;
+  selection: Selection | null = null;
+  card: { kind: CardKind; id: number } | null = null;
+  /** Set while the past is on show. */
+  replay: { year: number } | null = null;
+  street: { cell: number; follow?: string; view: { lon: number; lat: number; scale: number }; pace: Pace } | null = null;
+  tour: number | null = null;
+  today = false;
+  sawToday = false;
+  /** A turning point that just happened, shown for a few seconds. */
+  herald: ChronicleEvent | null = null;
+  /** Zooming in past the closest view of a peopled place: 0 to 1 until the street opens. */
+  dive: { cell: number; name: string; progress: number } | null = null;
+  /** The least importance the chronicle lists. */
+  filter: Importance = 2;
+  savedAt = 0;
+  saving = false;
+  readonly notable: ChronicleEvent[] = [];
+  readonly turning: ChronicleEvent[] = [];
+
+  private lastPace: Pace = 'watch';
+  private paceBeforeReplay: Pace = 'paused';
+  private savedYear = NaN;
+  private placeAskedAt = 0;
+  private replayWanted: Keyframe | null = null;
+  private replayBusy = false;
+  private heraldTimer: ReturnType<typeof setTimeout> | undefined;
+  private diveTimer: ReturnType<typeof setTimeout> | undefined;
+  private autosave: ReturnType<typeof setInterval> | undefined;
+  private salt = 0;
+  private lookups: { of: WorldSnapshot | null; polities: Map<number, PolityInfo>; cities: Map<number, CityInfo>; faiths: Map<number, FaithInfo>; cultures: Map<number, CultureInfo> } = {
+    of: null,
+    polities: new Map(),
+    cities: new Map(),
+    faiths: new Map(),
+    cultures: new Map(),
+  };
+  private readonly unsubscribe: () => void;
+  private readonly unregister: () => void;
+  private closed = false;
+
+  constructor(
+    readonly shell: Shell,
+    readonly history: HistoryClient,
+    readonly register: Register,
+    saved: SavedWorld | null,
+  ) {
+    this.seed = history.seed;
+    this.id = saved?.meta.id ?? `${history.seed}-${Date.now().toString(36)}`;
+    this.status = { ...history.status };
+    this.live = this.shown = history.snapshot;
+    this.keyframes = new Keyframes(shell.earth, shell.codec);
+    this.series = new Series(saved?.data.series);
+    if (saved) {
+      this.keyframes.frames = saved.frames.slice().sort((a, b) => a.year - b.year);
+      for (const [key, bytes] of saved.routes) this.keyframes.routes.set(key, bytes);
+      this.layer = saved.data.layer;
+      this.sawToday = saved.data.sawToday;
+      this.savedAt = saved.meta.savedAt;
+      this.savedYear = saved.meta.year;
+    }
+    this.absorb(history.events, false);
+    this.series.add(this.live.year, this.live.stats);
+    if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
+    this.unsubscribe = history.subscribe((update) => this.onUpdate(update));
+    this.unregister = register.subscribe(() => {
+      this.savedYear = NaN;
+      this.ui.emit();
+    });
+    this.autosave = setInterval(() => void this.save(), AUTOSAVE_SECONDS * 1000);
+    const map = shell.map;
+    if (map) {
+      map.setLayer(this.layer);
+      map.setWorld(this.shown);
+      if (saved) map.camera.view = saved.data.view;
+    }
+  }
+
+  get map(): AtlasMap | null {
+    return this.shell.map;
+  }
+
+  // ---------------------------------------------------------------- history
+
+  private onUpdate(update: HistoryUpdate): void {
+    this.status = { ...update.status };
+    if (update.snapshot) {
+      this.live = update.snapshot;
+      this.series.add(this.live.year, this.live.stats);
+      if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
+      if (!this.replay) {
+        this.show(this.live);
+        this.refreshPlace();
+      }
+      this.world.emit();
+    }
+    if (update.events?.length) {
+      this.absorb(update.events, true);
+      this.chronicle.emit();
+    }
+    if (this.status.finished && !this.sawToday) {
+      this.sawToday = true;
+      this.today = true;
+      this.ui.emit();
+      void this.save();
+    }
+    this.clock.emit();
+  }
+
+  private absorb(events: readonly ChronicleEvent[], fresh: boolean): void {
+    let ripples = 0;
+    let herald: ChronicleEvent | null = null;
+    for (const event of events) {
+      if (event.importance >= 2) this.notable.push(event);
+      if (event.importance >= 3) {
+        this.turning.push(event);
+        herald = event;
+      }
+      // At speed a great many things happen at once; a handful of ripples says enough.
+      if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
+        ripples++;
+        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS[event.kind] ?? GOLD);
+      }
+    }
+    if (fresh && herald && !this.replay) {
+      this.herald = herald;
+      clearTimeout(this.heraldTimer);
+      this.heraldTimer = setTimeout(() => {
+        this.herald = null;
+        this.ui.emit();
+      }, 9000);
+      this.ui.emit();
+    }
+  }
+
+  /** The events the chronicle lists at a level of importance, oldest first. */
+  events(least: Importance = this.filter): readonly ChronicleEvent[] {
+    return least >= 3 ? this.turning : least >= 2 ? this.notable : this.history.events;
+  }
+
+  /** How many of a list of events had happened by the year on show. */
+  eventsUntil(list: readonly ChronicleEvent[]): number {
+    if (!this.replay) return list.length;
+    const year = this.replay.year;
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].year <= year) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  /** What the chronicle tells of a place and the country round it, the weightiest first. */
+  eventsNear(cell: number, km = 140, most = 8): ChronicleEvent[] {
+    const until = this.replay ? this.replay.year : Infinity;
+    const found: ChronicleEvent[] = [];
+    for (const event of this.history.events) {
+      if (event.cell < 0 || event.year > until) continue;
+      if (event.cell === cell || distanceKm(event.cell, cell) < km) found.push(event);
+    }
+    return found
+      .sort((a, b) => b.importance - a.importance || b.year - a.year)
+      .slice(0, most)
+      .sort((a, b) => a.year - b.year);
+  }
+
+  /** The year the date shows. */
+  get year(): number {
+    return this.replay ? this.replay.year : this.status.year;
+  }
+
+  setPace(pace: Pace): void {
+    if (this.replay) this.leaveReplay(false);
+    if (pace !== 'paused') this.lastPace = pace;
+    this.history.setPace(pace);
+    this.status = { ...this.history.status };
+    this.clock.emit();
+  }
+
+  togglePause(): void {
+    if (this.replay) return this.leaveReplay(true);
+    this.setPace(this.status.pace === 'paused' ? this.lastPace : 'paused');
+  }
+
+  /** One step slower or faster. */
+  shiftPace(by: number): void {
+    const paces: Pace[] = ['paused', 'watch', 'fast', 'max'];
+    const next = paces[Math.min(3, Math.max(0, paces.indexOf(this.replay ? 'paused' : this.status.pace) + by))];
+    this.setPace(next);
+  }
+
+  // ---------------------------------------------------------------- what the map shows
+
+  private show(snapshot: WorldSnapshot): void {
+    this.shown = snapshot;
+    this.map?.setWorld(snapshot);
+  }
+
+  setLayer(layer: Layer): void {
+    this.layer = layer;
+    this.map?.setLayer(layer);
+    this.ui.emit();
+  }
+
+  private lookup(): Session['lookups'] {
+    const l = this.lookups;
+    if (l.of !== this.shown) {
+      l.of = this.shown;
+      l.polities = new Map(this.shown.polities.map((p) => [p.id, p]));
+      l.faiths = new Map(this.shown.faiths.map((f) => [f.id, f]));
+      l.cultures = new Map(this.shown.cultures.map((c) => [c.id, c]));
+      l.cities = new Map();
+      // Where two settlements share a cell, the larger one stands for it.
+      for (const city of this.shown.cities) {
+        const other = l.cities.get(city.cell);
+        if (!other || other.population < city.population) l.cities.set(city.cell, city);
+      }
+    }
+    return l;
+  }
+
+  polity(id: number): PolityInfo | undefined {
+    return this.lookup().polities.get(id);
+  }
+  faith(id: number): FaithInfo | undefined {
+    return this.lookup().faiths.get(id);
+  }
+  culture(id: number): CultureInfo | undefined {
+    return this.lookup().cultures.get(id);
+  }
+  cityAt(cell: number): CityInfo | undefined {
+    return this.lookup().cities.get(cell);
+  }
+  city(id: number): CityInfo | undefined {
+    return this.shown.cities.find((c) => c.id === id);
+  }
+
+  /** People who count themselves of a culture, and the middle and spread of where they live. */
+  extent(kind: CardKind, id: number): { people: number; cells: number; lon: number; lat: number; span: number } | null {
+    const cells = this.shown.cells;
+    const ids = kind === 'state' ? cells.polity : kind === 'faith' ? cells.faith : cells.culture;
+    let people = 0;
+    let count = 0;
+    let x = 0;
+    let y = 0;
+    let lat = 0;
+    const land = this.keyframes.land;
+    for (let i = 0; i < land.length; i++) {
+      const c = land[i];
+      if (ids[c] !== id) continue;
+      people += cells.population[c];
+      count++;
+      // Longitudes are averaged round the circle, so that a land across the date line has a middle.
+      const a = (cellLon(c) * Math.PI) / 180;
+      x += Math.cos(a);
+      y += Math.sin(a);
+      lat += cellLat(c);
+    }
+    if (count === 0) return null;
+    const lon = (Math.atan2(y, x) * 180) / Math.PI;
+    lat /= count;
+    let span = 1;
+    for (let i = 0; i < land.length; i += 7) {
+      const c = land[i];
+      if (ids[c] === id) span = Math.max(span, Math.abs(wrapLon(cellLon(c) - lon)) * 2, Math.abs(cellLat(c) - lat) * 2.4);
+    }
+    return { people, cells: count, lon, lat, span };
+  }
+
+  flyTo(lon: number, lat: number, scale?: number): void {
+    const camera = this.map?.camera;
+    if (!camera) return;
+    camera.flyTo(lon, lat, scale ?? Math.max(camera.scale, 26));
+  }
+
+  /** Flies to where something in the chronicle happened and marks the spot. */
+  visit(event: ChronicleEvent): void {
+    if (event.cell < 0) return;
+    const lon = cellLon(event.cell);
+    const lat = cellLat(event.cell);
+    this.flyTo(lon, lat, Math.max(this.map?.camera.scale ?? 0, 34));
+    this.map?.ripple(lon, lat, EVENT_COLORS[event.kind] ?? GOLD);
+    this.map?.setSelection({ lon, lat });
+    this.selection = null;
+    this.card = null;
+    this.applyInsets();
+    this.ui.emit();
+  }
+
+  /** Shows the whole of a state, faith or culture on its own layer. */
+  showOnMap(kind: CardKind, id: number): void {
+    const extent = this.extent(kind, id);
+    this.setLayer(kind === 'state' ? 'political' : kind);
+    const camera = this.map?.camera;
+    if (!extent || !camera) return;
+    const room = Math.min(camera.width - camera.inset.left - camera.inset.right, camera.height - camera.inset.top - camera.inset.bottom);
+    camera.flyTo(extent.lon, extent.lat, Math.min(90, Math.max(camera.minScale, (room * 0.8) / extent.span)));
+  }
+
+  // ---------------------------------------------------------------- places and cards
+
+  select(cell: number, lon = cellLon(cell), lat = cellLat(cell)): void {
+    this.selection = { cell, lon, lat, place: null };
+    this.card = null;
+    this.map?.setSelection({ lon, lat });
+    this.placeAskedAt = 0;
+    this.refreshPlace();
+    this.applyInsets();
+    this.ui.emit();
+  }
+
+  selectCity(city: CityInfo, fly = true): void {
+    const at = this.map?.cityPlace(city.id) ?? { lon: cellLon(city.cell), lat: cellLat(city.cell) };
+    this.select(city.cell, at.lon, at.lat);
+    if (fly) this.flyTo(at.lon, at.lat, Math.max(this.map?.camera.scale ?? 0, 60));
+  }
+
+  clearSelection(): void {
+    this.selection = null;
+    this.card = null;
+    this.map?.setSelection(null);
+    this.applyInsets();
+    this.ui.emit();
+  }
+
+  /** Asks the history about the chosen place again, at most once a second while the world moves. */
+  private refreshPlace(): void {
+    const chosen = this.selection;
+    if (!chosen || this.replay) return;
+    const now = performance.now();
+    if (now - this.placeAskedAt < 1000) return;
+    this.placeAskedAt = now;
+    void this.history.place(chosen.cell).then((place) => {
+      if (this.selection !== chosen || this.replay) return;
+      chosen.place = place;
+      this.ui.emit();
+    });
+  }
+
+  openCard(kind: CardKind, id: number): void {
+    if (id <= 0) return;
+    this.card = { kind, id };
+    this.applyInsets();
+    this.ui.emit();
+  }
+
+  closeCard(): void {
+    this.card = null;
+    this.applyInsets();
+    this.ui.emit();
+  }
+
+  toggleChronicle(open = !this.chronicleOpen): void {
+    this.chronicleOpen = open;
+    this.applyInsets();
+    this.ui.emit();
+  }
+
+  setFilter(filter: Importance): void {
+    this.filter = filter;
+    this.chronicle.emit();
+  }
+
+  openSheet(sheet: Sheet | null): void {
+    this.sheet = this.sheet === sheet ? null : sheet;
+    this.ui.emit();
+  }
+
+  /** Tells the map which part of it the panels leave free, so that flights end in the open. */
+  applyInsets(): void {
+    const camera = this.map?.camera;
+    if (!camera) return;
+    const narrow = camera.width < 1100;
+    camera.inset = { top: 56, bottom: 92, left: this.chronicleOpen && !narrow ? 350 : 0, right: (this.selection || this.card) && !narrow ? 372 : 0 };
+  }
+
+  /** Closes the topmost thing that is open. Returns whether there was one. */
+  dismiss(): boolean {
+    if (this.tour !== null) this.tour = null;
+    else if (this.today) this.today = false;
+    else if (this.sheet) this.sheet = null;
+    else if (this.card) this.card = null;
+    else if (this.selection) return this.clearSelection(), true;
+    else if (this.replay) return this.leaveReplay(true), true;
+    else if (this.chronicleOpen) this.chronicleOpen = false;
+    else return false;
+    this.applyInsets();
+    this.ui.emit();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- the past
+
+  /** Shows the world as it was in a year, or returns to the present if the year has not come yet. */
+  scrub(year: number): void {
+    if (year >= this.status.year - 0.01 || this.keyframes.frames.length === 0) {
+      if (this.replay) this.leaveReplay(true);
+      return;
+    }
+    if (!this.replay) {
+      this.paceBeforeReplay = this.status.pace;
+      this.history.setPace('paused');
+      this.status = { ...this.history.status };
+      if (this.selection) this.selection.place = null;
+    }
+    this.replay = { year };
+    const frame = this.keyframes.nearest(year);
+    if (frame) this.showFrame(frame);
+    this.clock.emit();
+    this.chronicle.emit();
+    this.ui.emit();
+  }
+
+  /** Decodes one keyframe at a time; while one is at work, only the latest wish is remembered. */
+  private showFrame(frame: Keyframe): void {
+    this.replayWanted = frame;
+    if (this.replayBusy) return;
+    this.replayBusy = true;
+    const next = async (): Promise<void> => {
+      let shownFrame: Keyframe | null = null;
+      while (this.replayWanted && this.replayWanted !== shownFrame) {
+        const wanted: Keyframe = this.replayWanted;
+        const snapshot = await this.keyframes.decode(wanted);
+        shownFrame = wanted;
+        if (this.replay) {
+          this.show(snapshot);
+          this.world.emit();
+        }
+      }
+      this.replayBusy = false;
+      this.replayWanted = null;
+    };
+    void next();
+  }
+
+  /** Moves to the keyframe before or after the one on show. */
+  stepReplay(by: number): void {
+    const frames = this.keyframes.frames;
+    if (frames.length === 0) return;
+    const now = this.replay ? this.replay.year : this.status.year;
+    let index = frames.length;
+    for (let i = 0; i < frames.length; i++) {
+      if (frames[i].year > now) {
+        index = i;
+        break;
+      }
+    }
+    const target = by < 0 ? index - 2 : index;
+    if (target >= frames.length) return this.leaveReplay(true);
+    this.scrub(frames[Math.max(0, target)].year);
+  }
+
+  leaveReplay(resume: boolean): void {
+    if (!this.replay) return;
+    this.replay = null;
+    this.replayWanted = null;
+    this.show(this.live);
+    if (resume && this.paceBeforeReplay !== 'paused') {
+      this.history.setPace(this.paceBeforeReplay);
+      this.status = { ...this.history.status };
+    }
+    this.placeAskedAt = 0;
+    this.refreshPlace();
+    this.world.emit();
+    this.clock.emit();
+    this.chronicle.emit();
+    this.ui.emit();
+  }
+
+  // ---------------------------------------------------------------- people
+
+  /** Opens the street level in a cell, with history paused. */
+  enterStreet(cell: number, follow?: string): void {
+    if (this.street) return;
+    this.leaveReplay(false);
+    const pace = this.status.pace;
+    this.history.setPace('paused');
+    this.status = { ...this.history.status };
+    this.street = { cell, follow, pace, view: this.map?.camera.view ?? { lon: cellLon(cell), lat: cellLat(cell), scale: MAX_SCALE } };
+    this.dive = null;
+    this.sheet = null;
+    if (this.map) this.map.motion = 0;
+    this.clock.emit();
+    this.ui.emit();
+  }
+
+  /** Comes back to the map exactly as it was left. */
+  exitStreet(): void {
+    const street = this.street;
+    if (!street) return;
+    this.street = null;
+    if (this.map) {
+      this.map.motion = 1;
+      this.map.camera.view = street.view;
+      this.map.setWorld(this.history.snapshot);
+    }
+    // The street may have skipped years; the present is whatever the history says now.
+    this.live = this.shown = this.history.snapshot;
+    this.history.setPace(street.pace);
+    this.status = { ...this.history.status };
+    this.placeAskedAt = 0;
+    this.refreshPlace();
+    this.world.emit();
+    this.clock.emit();
+    this.ui.emit();
+    void this.save();
+  }
+
+  /** Picks a peopled place anywhere, flies there and opens its street. */
+  async followAnyone(): Promise<void> {
+    if (this.street) return;
+    this.leaveReplay(false);
+    this.sheet = null;
+    this.ui.emit();
+    const cell = await this.history.somewhere(Date.now() + this.salt++);
+    if (this.closed || this.street) return;
+    const camera = this.map?.camera;
+    if (!camera) return this.enterStreet(cell);
+    camera.flyTo(cellLon(cell), cellLat(cell), 420, 2.4);
+    setTimeout(() => {
+      if (!this.closed) this.enterStreet(cell);
+    }, 2500);
+  }
+
+  /** Called while the wheel turns inward at the closest view. Enough of it opens the street. */
+  push(amount: number, cell: number): void {
+    if (this.street) return;
+    const people = this.shown.cells.population[cell];
+    if (!(people >= 1)) {
+      this.dive = null;
+      this.ui.emit();
+      return;
+    }
+    const before = this.dive?.cell === cell ? this.dive.progress : 0;
+    const progress = before + amount;
+    clearTimeout(this.diveTimer);
+    if (progress >= 1) {
+      this.dive = null;
+      this.enterStreet(cell);
+      return;
+    }
+    this.dive = { cell, name: this.cityAt(cell)?.name ?? '', progress };
+    this.diveTimer = setTimeout(() => {
+      this.dive = null;
+      this.ui.emit();
+    }, 1600);
+    this.ui.emit();
+  }
+
+  // ---------------------------------------------------------------- saving
+
+  get meta(): WorldMeta {
+    return { id: this.id, seed: this.seed, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now() };
+  }
+
+  /** Writes the world to the vault if anything changed since the last time. */
+  async save(force = false): Promise<void> {
+    if (this.saving || this.closed || this.street) return;
+    if (!force && this.savedYear === this.live.year) return;
+    this.saving = true;
+    this.ui.emit();
+    try {
+      const year = this.live.year;
+      const history = await this.history.save();
+      const meta = this.meta;
+      await this.shell.vault.save({
+        meta,
+        data: { id: this.id, history, register: this.register.serialize(), series: this.series.data, view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
+        frames: this.keyframes.frames,
+        routes: this.keyframes.routes,
+      });
+      this.savedYear = year;
+      this.savedAt = meta.savedAt;
+    } catch (error) {
+      console.warn('The world could not be saved.', error);
+    } finally {
+      this.saving = false;
+      this.ui.emit();
+    }
+  }
+
+  /** Stops everything. The world is saved first by `Shell.leave`. */
+  close(): void {
+    this.closed = true;
+    clearInterval(this.autosave);
+    clearTimeout(this.heraldTimer);
+    clearTimeout(this.diveTimer);
+    this.unsubscribe();
+    this.unregister();
+    this.history.dispose();
+    const map = this.map;
+    if (map) {
+      map.motion = 1;
+      map.setSelection(null);
+      map.camera.inset = { top: 0, right: 0, bottom: 0, left: 0 };
+    }
+  }
+}
+
+/** The page: the planet, the saved worlds, the map, and the world being watched if there is one. */
+export class Shell {
+  readonly store = new Store();
+  map: AtlasMap | null = null;
+  session: Session | null = null;
+  worlds: WorldMeta[] = [];
+  /** What the start screen is waiting for, in words. */
+  busy: string | null = null;
+  error: string | null = null;
+
+  constructor(
+    readonly earth: Earth,
+    readonly vault: Vault,
+    /** Where histories and registers come from. Tests pass their own; the page uses the wiring. */
+    private readonly sources: { createHistoryClient: CreateHistoryClient; createRegister: CreateRegister } = { createHistoryClient, createRegister },
+    /** What packs the keyframes. The page passes one that works in a worker. */
+    readonly codec: Codec = inPlace,
+  ) {}
+
+  async refresh(): Promise<void> {
+    try {
+      this.worlds = await this.vault.list();
+    } catch {
+      this.worlds = [];
+    }
+    this.store.emit();
+  }
+
+  /** The map arrives a moment after the page, and again never: a session started before it catches up here. */
+  attach(map: AtlasMap | null): void {
+    this.map = map;
+    const session = this.session;
+    if (map && session) {
+      map.setLayer(session.layer);
+      map.setWorld(session.shown);
+      session.applyInsets();
+    }
+  }
+
+  async begin(seed: string): Promise<Session | null> {
+    return this.open('Laying out the world', async () => {
+      const name = seed.trim() || 'hearth';
+      const history = await this.sources.createHistoryClient({ seed: name });
+      const session = new Session(this, history, this.sources.createRegister(name), null);
+      this.map?.camera.flyTo(18, 22, this.map.camera.minScale * 1.02, 0);
+      return session;
+    });
+  }
+
+  async resume(id: string): Promise<Session | null> {
+    return this.open('Opening the world', async () => {
+      const saved = await this.vault.load(id);
+      if (!saved) throw new Error('That world is no longer there.');
+      const history = await this.sources.createHistoryClient({ seed: saved.meta.seed, saved: saved.data.history });
+      return new Session(this, history, this.sources.createRegister(saved.meta.seed, saved.data.register), saved);
+    });
+  }
+
+  private async open(busy: string, make: () => Promise<Session>): Promise<Session | null> {
+    if (this.busy || this.session) return null;
+    this.busy = busy;
+    this.error = null;
+    this.store.emit();
+    try {
+      this.session = await make();
+      this.session.applyInsets();
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+    }
+    this.busy = null;
+    this.store.emit();
+    return this.session;
+  }
+
+  /** Saves the world being watched and goes back to the start screen. */
+  async leave(): Promise<void> {
+    const session = this.session;
+    if (!session) return;
+    session.setPace('paused');
+    await session.save(true);
+    session.close();
+    this.session = null;
+    this.map?.setWorld(emptyWorld(session.live));
+    await this.refresh();
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.vault.remove(id);
+    await this.refresh();
+  }
+}
+
+/** The Earth with nobody on it, for behind the start screen. */
+function emptyWorld(like: WorldSnapshot): WorldSnapshot {
+  const cells = like.cells;
+  return {
+    year: -9999,
+    cells: {
+      population: new Float32Array(cells.population.length),
+      polity: new Uint16Array(cells.polity.length),
+      culture: new Uint16Array(cells.culture.length),
+      faith: new Uint16Array(cells.faith.length),
+      farmed: new Uint8Array(cells.farmed.length),
+      forest: new Uint8Array(cells.forest.length).fill(255),
+      urban: new Uint8Array(cells.urban.length),
+      light: new Uint8Array(cells.light.length),
+      wealth: new Uint8Array(cells.wealth.length),
+      strife: new Uint8Array(cells.strife.length),
+    },
+    polities: [],
+    cities: [],
+    cultures: [],
+    faiths: [],
+    routes: [],
+    stats: like.stats,
+  };
+}
