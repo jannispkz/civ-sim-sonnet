@@ -877,9 +877,10 @@ export class StandinWorld {
         light[c] = 0;
         continue;
       }
-      // Brightness rises with the logarithm of how crowded the cell is.
+      // Brightness rises steeply with how crowded the cell is: farming country is nearly dark
+      // from above, and towns carry most of the light.
       const t = Math.min(1, Math.log2(population[c] / area[c] + 1) / 10.3);
-      light[c] = Math.min(255, Math.min(1, power) * (t * Math.sqrt(t) * 255 + urban[c] * 0.9));
+      light[c] = Math.min(255, Math.min(1, power) * (t * t * t * 235 + urban[c] * 1.1));
     }
   }
 
