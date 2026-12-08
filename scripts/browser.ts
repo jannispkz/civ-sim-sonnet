@@ -5,6 +5,7 @@
  *   bun scripts/browser.ts <scenario.ts> <output folder>
  *
  * A scenario is a module with `export default async (tab: Tab) => { ... }`.
+ * Headless Chrome draws in software by default; set GPU=1 to measure on the real graphics card.
  */
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -14,8 +15,9 @@ if (!scenarioPath || !outPath) throw new Error('usage: bun scripts/browser.ts <s
 const out = resolve(outPath);
 mkdirSync(out, { recursive: true });
 const port = 9400 + Math.floor(Math.random() * 400);
+const gpu = process.env.GPU ? ['--enable-gpu', '--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist'] : [];
 const chrome = Bun.spawn(
-  ['google-chrome', '--headless=new', '--mute-audio', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars', `--user-data-dir=${out}/profile-${port}`, `--remote-debugging-port=${port}`, 'about:blank'],
+  ['google-chrome', ...gpu, '--headless=new', '--mute-audio', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars', `--user-data-dir=${out}/profile-${port}`, `--remote-debugging-port=${port}`, 'about:blank'],
   { stdout: 'ignore', stderr: 'ignore' },
 );
 
