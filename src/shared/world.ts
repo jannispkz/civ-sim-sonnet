@@ -1,0 +1,330 @@
+/**
+ * The contract between the history engine and everything that looks at it.
+ * The engine (src/history) owns these values. Viewers only read: watching never changes history.
+ */
+
+export const TECHNIQUES = [
+  'farming',
+  'herding',
+  'pottery',
+  'weaving',
+  'boats',
+  'irrigation',
+  'plough',
+  'wheel',
+  'copper',
+  'bronze',
+  'writing',
+  'masonry',
+  'sail',
+  'riding',
+  'iron',
+  'coinage',
+  'roads',
+  'mathematics',
+  'aqueducts',
+  'paper',
+  'watermill',
+  'compass',
+  'gunpowder',
+  'printing',
+  'ocean-navigation',
+  'science',
+  'banking',
+  'steam',
+  'factories',
+  'railways',
+  'telegraph',
+  'germ-theory',
+  'electricity',
+  'oil',
+  'telephone',
+  'automobile',
+  'flight',
+  'radio',
+  'fertiliser',
+  'antibiotics',
+  'television',
+  'nuclear',
+  'computing',
+  'satellites',
+  'containers',
+  'internet',
+  'mobile-phones',
+  'renewables',
+  'ai',
+] as const;
+export type Technique = (typeof TECHNIQUES)[number];
+
+export type Government =
+  | 'tribe'
+  | 'chiefdom'
+  | 'city-state'
+  | 'kingdom'
+  | 'empire'
+  | 'theocracy'
+  | 'republic'
+  | 'colony'
+  | 'democracy'
+  | 'dictatorship'
+  | 'one-party state'
+  | 'federation';
+
+export interface PolityInfo {
+  /** Ids start at 1 and are never reused; 0 in a cell means no state. */
+  id: number;
+  name: string;
+  /** Degrees, for the map colour. */
+  hue: number;
+  government: Government;
+  capital: number;
+  ruler: string;
+  founded: number;
+  population: number;
+  areaKm2: number;
+  /** Polity that rules this one, 0 if independent. */
+  overlord: number;
+  atWarWith: number[];
+}
+
+export type SettlementKind = 'camp' | 'village' | 'town' | 'city' | 'metropolis';
+
+export interface CityInfo {
+  id: number;
+  name: string;
+  cell: number;
+  population: number;
+  kind: SettlementKind;
+  polity: number;
+  founded: number;
+  capital: boolean;
+  port: boolean;
+  walled: boolean;
+  /** Abandoned or destroyed. */
+  ruined: boolean;
+}
+
+export interface CultureInfo {
+  id: number;
+  parent: number;
+  name: string;
+  hue: number;
+  born: number;
+  /** The sounds names are built from (see names.ts). */
+  consonants: string[];
+  vowels: string[];
+  codas: string[];
+  femaleEndings: string[];
+  maleEndings: string[];
+  /** A new couple lives with the husband's people. */
+  patrilocal: boolean;
+}
+
+export type FaithKind = 'ancestral' | 'temple' | 'prophetic' | 'philosophical' | 'secular';
+
+export interface FaithInfo {
+  id: number;
+  name: string;
+  hue: number;
+  kind: FaithKind;
+  founded: number;
+  founder: string;
+  deity: string;
+  followers: number;
+}
+
+export type RouteKind = 'track' | 'road' | 'rail' | 'sea' | 'air';
+
+export interface Route {
+  kind: RouteKind;
+  /** Longitude, latitude pairs. */
+  points: number[];
+  /** Traffic, 0 to 1. */
+  weight: number;
+}
+
+export type EventKind =
+  | 'farming'
+  | 'invention'
+  | 'city'
+  | 'state'
+  | 'empire'
+  | 'collapse'
+  | 'war'
+  | 'peace'
+  | 'plague'
+  | 'famine'
+  | 'faith'
+  | 'voyage'
+  | 'industry'
+  | 'revolution'
+  | 'disaster'
+  | 'person'
+  | 'milestone';
+
+export interface ChronicleEvent {
+  id: number;
+  year: number;
+  kind: EventKind;
+  text: string;
+  /** Where it happened, -1 for the whole world. */
+  cell: number;
+  /** 3 is a turning point, 1 is local colour. */
+  importance: 1 | 2 | 3;
+}
+
+export type NotableRole = 'ruler' | 'inventor' | 'prophet' | 'founder' | 'general' | 'scholar' | 'explorer';
+
+/** The only individuals whose traits change events. They exist whether or not anyone looks. */
+export interface Notable {
+  id: number;
+  name: string;
+  female: boolean;
+  role: NotableRole;
+  born: number;
+  /** -1 while alive. */
+  died: number;
+  cell: number;
+  polity: number;
+  deed: string;
+}
+
+export interface WorldStats {
+  population: number;
+  /** Shares are 0 to 1. */
+  urbanShare: number;
+  lifeExpectancy: number;
+  literacy: number;
+  /** International dollars a head. */
+  incomePerHead: number;
+  states: number;
+  largestStateKm2: number;
+  farmingOrigins: number;
+  internetShare: number;
+  /** Degrees Celsius above the pre-industrial world. */
+  warming: number;
+}
+
+export const Strife = { War: 1, Plague: 2, Famine: 4 } as const;
+
+/** One value per grid cell (see grid.ts). */
+export interface CellLayers {
+  /** People living in the cell. */
+  population: Float32Array;
+  polity: Uint16Array;
+  culture: Uint16Array;
+  faith: Uint16Array;
+  /** 0 to 255: share of the cell farmed or grazed. */
+  farmed: Uint8Array;
+  /** 0 to 255: forest still standing. */
+  forest: Uint8Array;
+  /** 0 to 255: share built over. */
+  urban: Uint8Array;
+  /** 0 to 255: brightness at night. */
+  light: Uint8Array;
+  /** 0 to 255: income per head on a log scale, 255 is 100,000. */
+  wealth: Uint8Array;
+  /** `Strife` bits. */
+  strife: Uint8Array;
+}
+
+export interface WorldSnapshot {
+  year: number;
+  cells: CellLayers;
+  polities: PolityInfo[];
+  cities: CityInfo[];
+  cultures: CultureInfo[];
+  faiths: FaithInfo[];
+  routes: Route[];
+  stats: WorldStats;
+}
+
+/** Everything needed to build a street in one cell at one moment. */
+export interface PlaceContext {
+  seed: string;
+  year: number;
+  cell: number;
+  /** People living in the cell, town and countryside together. */
+  population: number;
+  /** The largest settlement in the cell, or null for open country. */
+  settlement: CityInfo | null;
+  nearestCity: { name: string; population: number; distanceKm: number; cell: number } | null;
+  polity: PolityInfo | null;
+  culture: CultureInfo;
+  faith: FaithInfo | null;
+  /** What people here know and use. */
+  techniques: Technique[];
+  economy: {
+    incomePerHead: number;
+    /** Shares of the working population, summing to 1. Foraging counts as farming. */
+    farmShare: number;
+    industryShare: number;
+    serviceShare: number;
+  };
+  health: {
+    lifeExpectancy: number;
+    /** Share of children who die before five. */
+    childMortality: number;
+    birthsPerWoman: number;
+    literacy: number;
+  };
+  /** Shares of the cell, 0 to 1. */
+  land: { farmed: number; forest: number; urban: number };
+  transport: { road: boolean; rail: boolean; port: boolean; airport: boolean };
+  /** Shares of households, 0 to 1. */
+  has: { electricity: number; car: number; phone: number; internet: number };
+  strife: { war: boolean; plague: boolean; famine: boolean };
+  /** Crops grown and animals kept here (names from earth.ts). Empty for foragers. */
+  grows: string[];
+  keeps: string[];
+  /** Notable people living here now. */
+  notables: Notable[];
+}
+
+export type Pace = 'paused' | 'watch' | 'fast' | 'max';
+
+export interface HistoryStatus {
+  year: number;
+  pace: Pace;
+  /** History has reached today. */
+  finished: boolean;
+}
+
+export interface HistoryUpdate {
+  status: HistoryStatus;
+  /** Present when the world changed since the last update. */
+  snapshot?: WorldSnapshot;
+  /** Events since the last update, oldest first. */
+  events?: ChronicleEvent[];
+}
+
+/**
+ * The page's handle on a history running in a worker. Implemented by
+ * `createHistoryClient` in src/history/client.ts.
+ */
+export interface HistoryClient {
+  readonly seed: string;
+  readonly status: HistoryStatus;
+  /** The latest snapshot. Treat the arrays as read only; they are replaced, not edited. */
+  readonly snapshot: WorldSnapshot;
+  /** Every chronicle event so far, oldest first. */
+  readonly events: ChronicleEvent[];
+  subscribe(listener: (update: HistoryUpdate) => void): () => void;
+  setPace(pace: Pace): void;
+  /** Runs forward to a year (it may pass today) and resolves when the snapshot shows it. */
+  advanceTo(year: number): Promise<void>;
+  place(cell: number): Promise<PlaceContext>;
+  /** A cell with people in it, chosen by population, for "follow anyone on Earth". */
+  somewhere(salt: number): Promise<number>;
+  /** A compact save of the whole run. */
+  save(): Promise<Uint8Array>;
+  dispose(): void;
+}
+
+export interface HistoryOptions {
+  seed: string;
+  /** Continue from `HistoryClient.save()` output. */
+  saved?: Uint8Array;
+}
+
+export type CreateHistoryClient = (options: HistoryOptions) => Promise<HistoryClient>;

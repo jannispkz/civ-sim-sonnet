@@ -1,7 +1,7 @@
 # Hearth 2: the real Earth, from 10,000 BCE to today
 
 Merged from six independent plans (three Claude Fable 5.2, three GPT 6.2 Astra), 8 December 2026.
-Everything here is locked except the one item under "Your call".
+Everything here is locked. Whose history: **alternate**, chosen on 8 December 2026.
 
 ## The promise
 
@@ -11,18 +11,11 @@ until the calendar reaches today. At any moment, zoom into any place, click anyo
 through their day. Leave, come back years later and find the same person, their children or their
 grave.
 
-## Your call: whose history?
+## Whose history: alternate
 
-| | Alternate history (default) | Our history |
-| --- | --- | --- |
-| Land, climate, rivers, crops, ores | Real | Real |
-| Countries, cities, faiths, wars | Simulated and invented | The real ones, on their dates |
-| What you see in 2026 | A modern world of about 200 states that is not ours. No Rome, London or World War II. Industry might start in China. | A world you recognise by name |
-| Do individuals shape events? | Yes, the notable ones | No. Everyone lives inside a fixed record |
-| Extra risk | History may miss the real pace | Needs a historical borders dataset with a usable licence, not yet found |
-
-Five of the six planners chose alternate history, because scripted events and free individuals work
-against each other. The rest of this plan assumes it. Choosing "our history" changes Phases 2 to 4.
+The land, climate, rivers, crops and ores are real. Countries, cities, faiths and wars are
+simulated and invented, so the world of 2026 is a modern one that is not ours, and notable
+individuals really shape it.
 
 ## Locked decisions
 
