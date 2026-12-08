@@ -23,7 +23,7 @@ export class Stage {
     this.families = new Families(place.seed, earth);
     this.weather = conditions(place, earth);
     register.observe(place);
-    const count = Math.max(0, Math.min(5000, Math.round(place.population)));
+    const count = Math.max(0, Math.min(this.ground.capacity, Math.round(place.population)));
     const present = new Set(place.notables.map((n) => n.id));
     const existing = register.locals(place.cell, place.year).filter((p) => !p.notable || present.has(p.notable.id));
     const known = new Map(existing.map((p) => [p.id, p]));
@@ -66,9 +66,15 @@ export class Stage {
       this.choice++;
       return notable.p;
     }
-    const jobs = this.walkers.filter((w) => w.work.title === target && w.p.id !== this.selected?.id);
-    const atWork = jobs.filter((w) => target === 'Nurse' ? w.plan[w.index].ride === 'rail' : w.plan[w.index].kind === 'work');
-    const pool = this.choice++ % 2 === 0 && jobs.length ? (atWork.length ? atWork : jobs) : this.walkers;
+    // Someone up and about is worth watching; sleepers and the sick are not a first choice.
+    // The plan is read by the clock because nobody has taken a step yet when the street opens.
+    const doing = (w: Walker) => w.plan.findLast((hour) => hour.start <= this.minute) ?? w.plan[0];
+    const busy = (w: Walker) => doing(w).kind === 'work' || doing(w).kind === 'travel';
+    const others = this.walkers.filter((w) => w.p.id !== this.selected?.id);
+    const jobs = others.filter((w) => w.work.title === target && busy(w));
+    const riding = jobs.filter((w) => doing(w).ride === 'rail');
+    const active = others.filter(busy);
+    const pool = this.choice++ % 2 === 0 && jobs.length ? (riding.length ? riding : jobs) : active.length ? active : this.walkers;
     return pool[mix(this.ground.key, this.choice) % pool.length].p;
   }
   tick(seconds: number) {

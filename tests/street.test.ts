@@ -125,7 +125,8 @@ describe('street history and families', () => {
     original.select(original.walkers[0].p);
     for (const population of [0, 1, 7, 50000]) {
       const stage = new Stage({ ...p, population }, earth, book);
-      expect(stage.walkers.length).toBe(Math.min(5000, population));
+      expect(stage.walkers.length).toBe(Math.min(stage.ground.capacity, population));
+      expect(stage.ground.capacity).toBeLessThanOrEqual(5000);
       expect(stage.people.size).toBe(stage.walkers.length);
     }
   });

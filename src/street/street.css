@@ -33,6 +33,15 @@
 .hs-screen ol {
   margin: 0;
 }
+/* The street sets its own type: the map's heading styles must not reach in. */
+.hs-screen h1,
+.hs-screen h2,
+.hs-screen h3,
+.hs-screen h4 {
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+}
 .hs-screen button {
   appearance: none;
   display: inline-flex;

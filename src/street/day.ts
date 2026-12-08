@@ -116,7 +116,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
       wake + 48,
       sheltered ? 'Resting at home' : travel,
       sheltered ? 'The household is providing care.' : 'The morning journey begins after breakfast.',
-      weatherThought,
+      sheltered ? 'I would rather stay close to home today.' : weatherThought,
       sheltered ? 'rest' : 'travel',
       destination,
       travel === 'Riding to work' ? 'car' : undefined,
@@ -266,6 +266,9 @@ export function position(w: Walker, minute: number, ground: Ground) {
       u = b + Math.sign(to.u - b) * (s - d4);
       v = to.v;
     }
+    // Each keeps to their own line across the width of the street.
+    u += Math.sin(w.phase * 3) * 0.38;
+    v += Math.cos(w.phase * 5) * 0.38;
   } else if (current.kind !== 'sleep') {
     const phase = minute * 0.07 + w.phase;
     const spread = current.kind === 'work' ? 0.31 : 0.13;

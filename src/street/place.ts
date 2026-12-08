@@ -136,6 +136,15 @@ export class Ground {
       : ({ camp: 5, village: 10, town: 16, city: 22, metropolis: 26 }[place.settlement?.kind ?? (place.population > 300 ? 'village' : 'camp')]);
     this.build();
   }
+  /**
+   * How many people this neighbourhood is drawn with. A cell is 28 km wide, so the census counts
+   * far more people than live on these few streets; filling them with everyone makes a mob.
+   */
+  get capacity(): number {
+    const homes = this.sites.get('home')?.length ?? 0;
+    const perHome = this.modern ? 16 : this.industrial ? 13 : this.radius <= 5 ? 6 : 9;
+    return Math.min(5000, Math.max(30, homes * perHome));
+  }
   bank(v: number) {
     return 12 + Math.sin(v * 0.14 + this.phase) * 1.5 + Math.sin(v * 0.31) * 0.7;
   }
