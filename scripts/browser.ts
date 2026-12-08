@@ -6,6 +6,7 @@
  *
  * A scenario is a module with `export default async (tab: Tab) => { ... }`.
  * Headless Chrome draws in software by default; set GPU=1 to measure on the real graphics card.
+ * A frame rate says nothing if the graphics context was lost, so check the picture too.
  */
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -15,7 +16,7 @@ if (!scenarioPath || !outPath) throw new Error('usage: bun scripts/browser.ts <s
 const out = resolve(outPath);
 mkdirSync(out, { recursive: true });
 const port = 9400 + Math.floor(Math.random() * 400);
-const gpu = process.env.GPU ? ['--enable-gpu', '--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist'] : [];
+const gpu = process.env.GPU ? ['--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist'] : [];
 const chrome = Bun.spawn(
   ['google-chrome', ...gpu, '--headless=new', '--mute-audio', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars', `--user-data-dir=${out}/profile-${port}`, `--remote-debugging-port=${port}`, 'about:blank'],
   { stdout: 'ignore', stderr: 'ignore' },
@@ -63,9 +64,17 @@ const tab = {
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   },
   async open(address: string) {
-    const loaded = new Promise((done) => on('Page.loadEventFired', done));
     await send('Page.navigate', { url: address });
-    await loaded;
+    // A fresh Chrome may still be finishing its blank page, so ask the page itself.
+    for (let i = 0; i < 600; i++) {
+      await Bun.sleep(100);
+      try {
+        if (await tab.run(`location.href !== 'about:blank' && document.readyState === 'complete'`)) return;
+      } catch {
+        // Between two documents.
+      }
+    }
+    throw new Error(`${address} did not load`);
   },
   /** Evaluates an expression in the page; promises are awaited. */
   async run(expression: string): Promise<any> {
