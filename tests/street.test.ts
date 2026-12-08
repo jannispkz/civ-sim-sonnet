@@ -1,0 +1,194 @@
+import { describe, expect, test } from 'bun:test';
+import { readEarth } from '../src/earth/node.ts';
+import { Flag } from '../src/shared/earth.ts';
+import { position } from '../src/street/day.ts';
+import { exampleHistory, examplePlace, examples } from '../src/street/examples.ts';
+import { ageAt, deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
+import { conditions, Ground } from '../src/street/place.ts';
+import { createRegister, StreetRegister } from '../src/street/register.ts';
+import { Stage } from '../src/street/stage.ts';
+import { occupation } from '../src/street/work.ts';
+
+const earth = readEarth();
+
+describe('street history and families', () => {
+  test('twenty departures, returns and a move preserve exactly the same family', () => {
+    const initial = examplePlace(1);
+    const families = new Families(initial.seed, earth);
+    const mover = families.residents(initial, 4000).find((p) =>
+      p.member === 0 && p.birthCell === initial.cell && p.adultCell !== p.birthCell && p.marriage > initial.year
+    )!;
+    expect(mover).toBeDefined();
+    const c = initial.culture;
+    const finalYear = mover.marriage + 15;
+    const direct = families.make(mover, c);
+    expect(direct).toEqual(mover);
+    const directKin = families.kin(direct, c, finalYear);
+    const outcome = (n: number) => {
+      let book = new StreetRegister(initial.seed);
+      book.remember(mover, families, initial);
+      for (let i = 1; i <= n; i++) {
+        const year = initial.year + (finalYear - initial.year) * i / (n + 1);
+        const away = examplePlace(0, year);
+        new Stage(away, earth, book);
+        book = new StreetRegister(initial.seed, book.serialize());
+        const place = examplePlace(1, year, livesAt(mover, year));
+        const returned = new Stage(place, earth, book, mover.id);
+        expect(returned.selected).toEqual(direct);
+        expect(livesAt(returned.selected!, year)).toBe(place.cell);
+      }
+      const place = examplePlace(1, finalYear, mover.adultCell);
+      const back = new Stage(place, earth, book, mover.id);
+      expect(back.selected).toEqual(direct);
+      expect(back.people.has(mover.id)).toBe(true);
+      for (const k of directKin) expect(book.get(k.person.id)).toEqual(k.person);
+      return { p: back.selected, kin: families.kin(back.selected!, c, finalYear), followed: book.followed() };
+    };
+    expect(outcome(20)).toEqual(outcome(0));
+    const partner = directKin.find((k) => k.relation === 'Partner')!.person;
+    expect(livesAt(partner, finalYear)).toBe(mover.adultCell);
+    expect(directKin.filter((k) => k.relation === 'Son' || k.relation === 'Daughter').every((k) => k.person.birthCell === mover.adultCell)).toBe(true);
+  });
+
+  test('parents and two generations of ancestors remain available after serialization', () => {
+    const place = examplePlace(1);
+    const stage = new Stage(place, earth, new StreetRegister(place.seed));
+    const p = stage.walkers[0].p;
+    stage.select(p);
+    const book = new StreetRegister(place.seed, stage.register.serialize());
+    expect(book.serialize()).toBe(stage.register.serialize());
+    const family = stage.families.kin(p, place.culture, place.year);
+    for (const k of family) {
+      expect(book.get(k.person.id)).toEqual(k.person);
+      if (k.relation === 'Father' || k.relation === 'Mother') {
+        const relatives = stage.families.kin(k.person, place.culture, place.year);
+        expect(relatives.some((r) => r.person.id === p.id)).toBe(true);
+        for (const grandparent of relatives.filter((r) => r.relation === 'Father' || r.relation === 'Mother')) {
+          expect(book.get(grandparent.person.id)).toEqual(grandparent.person);
+        }
+      }
+    }
+    const ids: string[] = [];
+    const off = book.subscribe(() => ids.push(book.followed().map((p) => p.id).join(',')));
+    book.forget(p.id);
+    off();
+    expect(ids).toEqual(['']);
+    expect(book.get(p.id)).toEqual(p);
+    expect(() => createRegister('another world', book.serialize())).toThrow();
+  });
+
+  test('a child can be followed at a grave across five centuries', () => {
+    const place = examplePlace(3);
+    const f = new Families(place.seed, earth);
+    let p = f.residents(place, 60).find((p) => p.member === 0)!;
+    const first = p.born;
+    let book = new StreetRegister(place.seed);
+    const visited: Life[] = [];
+    for (let i = 0; i < 19; i++) {
+      const year = p.death! + .15, context = examplePlace(3, year, livesAt(p, year));
+      book.remember(p, f, context);
+      expect(deadAt(p, year)).toBe(true);
+      const child = f.kin(p, place.culture, year).find((k) => k.relation === 'Son' && k.person.member === 0)!.person;
+      expect(child.born).toBeLessThan(p.death!);
+      visited.push(p);
+      p = child;
+      book = new StreetRegister(place.seed, book.serialize());
+    }
+    expect(p.born - first).toBeGreaterThan(500);
+    for (const ancestor of visited) expect(book.get(ancestor.id)).toEqual(ancestor);
+  });
+
+  test('watching, moving, following and replaying a day never advance the history clock or change the field', async () => {
+    const client = exampleHistory(1);
+    const world = JSON.stringify(client.snapshot), save = await client.save(), place = await client.place(examples[1].cell);
+    const before = JSON.stringify(place);
+    const signatures = [];
+    for (const watched of [true, false]) {
+      const stage = new Stage(place, earth, new StreetRegister(client.seed));
+      if (watched) stage.select(stage.interesting()!);
+      stage.rate = 90;
+      for (let i = 0; i < 100; i++) {
+        stage.tick(.1);
+        for (const w of stage.walkers) position(w, stage.minute, stage.ground);
+      }
+      signatures.push(stage.walkers.map((w) => [w.p.id, w.p.death, w.x, w.y, w.plan[w.index].title]));
+    }
+    expect(signatures[0]).toEqual(signatures[1]);
+    expect(JSON.stringify(place)).toBe(before);
+    expect(JSON.stringify(client.snapshot)).toBe(world);
+    expect(await client.save()).toEqual(save);
+  });
+
+  test('smaller censuses are respected, including empty cells', () => {
+    const p = examplePlace(2), book = new StreetRegister(p.seed);
+    const original = new Stage(p, earth, book);
+    original.select(original.walkers[0].p);
+    for (const population of [0, 1, 7, 50000]) {
+      const stage = new Stage({ ...p, population }, earth, book);
+      expect(stage.walkers.length).toBe(Math.min(5000, population));
+      expect(stage.people.size).toBe(stage.walkers.length);
+    }
+  });
+});
+
+describe('the place and its day', () => {
+  test('each example uses real land and locally available buildings', () => {
+    const scenes = examples.map((_, i) => new Ground(examplePlace(i), earth));
+    for (const s of scenes) expect(earth.flags[s.place.cell] & Flag.Land).toBeTruthy();
+    expect(scenes[0].props.some((p) => p.kind === 'tent')).toBe(true);
+    expect(scenes[0].props.some((p) => p.kind === 'field')).toBe(false);
+    expect(scenes[1].props.some((p) => p.kind === 'kiln')).toBe(true);
+    expect(earth.features[earth.riverName[scenes[1].place.cell]].name).toBe('Euphrates');
+    expect(scenes[2].props.some((p) => p.kind === 'temple')).toBe(true);
+    expect(scenes[2].props.some((p) => p.kind === 'gate')).toBe(true);
+    expect(scenes[3].props.some((p) => p.kind === 'ship')).toBe(true);
+    expect(scenes[4].props.some((p) => p.kind === 'factory')).toBe(true);
+    for (const kind of ['tower', 'station', 'hospital', 'office', 'school']) expect(scenes[5].props.some((p) => p.kind === kind)).toBe(true);
+    const same = new Ground({ ...scenes[1].place, year: scenes[1].place.year + 1 }, earth);
+    expect(same.props).toEqual(scenes[1].props);
+    const modernWithoutTech = { ...examplePlace(0), year: 2026 };
+    const ancient = new Ground(modernWithoutTech, earth);
+    expect(ancient.modern).toBe(false);
+    expect(ancient.props.some((p) => p.kind === 'station')).toBe(false);
+  });
+
+  test('family members share a door, while jobs, weather, seasons and rest days shape individual schedules', () => {
+    const p = examplePlace(5), stage = new Stage(p, earth, new StreetRegister(p.seed));
+    const nurse = stage.walkers.find((w) => w.work.title === 'Nurse' && w.plan.some((h) => h.ride === 'rail'))!;
+    expect(nurse.plan.some((h) => h.title === 'Making the ward rounds')).toBe(true);
+    const ride = nurse.plan.findIndex((h) => h.ride === 'rail');
+    position(nurse, nurse.plan[ride].start + 1, stage.ground);
+    const x = nurse.x;
+    position(nurse, nurse.plan[ride].start + 2, stage.ground);
+    expect(nurse.u).toBe(4);
+    expect(nurse.x).not.toBe(x);
+    for (const w of stage.walkers) {
+      if (!w.plan.every((h, i) => h.start >= 0 && h.start < 1440 && (!i || h.start > w.plan[i - 1].start))) {
+        throw new Error(w.work.title + ' has overlapping activities');
+      }
+    }
+    const jobs = stage.walkers.map((w) => w.work.title);
+    expect(jobs).toContain('Programmer');
+    expect(jobs).toContain('Pupil');
+    expect(stage.walkers.filter((w) => ageAt(w.p, p.year) > 70).length).toBeGreaterThan(100);
+    const a = conditions(p, earth), b = conditions(p, earth, 182);
+    expect(a.season).not.toBe(b.season);
+    expect(Math.abs(a.dusk - b.dusk)).toBeGreaterThan(40);
+    expect(conditions(p, earth, 7).weekday).toBe(a.weekday);
+    const low = { ...p, techniques: [], has: { car: 0, phone: 0, internet: 0, electricity: 0 } };
+    expect(stage.walkers.some((w) => occupation(w.p, low).title === 'Programmer')).toBe(false);
+  });
+
+  test('notables keep the identity and deed supplied by history', () => {
+    const p = examplePlace(2), book = new StreetRegister(p.seed), s = new Stage(p, earth, book);
+    const n = s.walkers.find((w) => w.p.notable)!;
+    s.select(n.p);
+    expect(n.p.name).toBe(p.notables[0].name);
+    expect(n.p.born).toBe(p.notables[0].born);
+    expect(n.work.activity).toBe(p.notables[0].deed);
+    expect(s.families.kin(n.p, p.culture, p.year).every((k) => !k.person.notable)).toBe(true);
+    const moved = { ...p.notables[0], cell: p.cell + 1 };
+    book.observe({ ...p, year: p.year + 1, cell: moved.cell, notables: [moved] });
+    expect(book.followed()[0].cell).toBe(moved.cell);
+  });
+});

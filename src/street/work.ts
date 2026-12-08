@@ -1,0 +1,218 @@
+import { roll } from '../shared/rng.ts';
+import type { PlaceContext } from '../shared/world.ts';
+import { ageAt, type Life } from './lives.ts';
+
+export type Site =
+  | 'home'
+  | 'wild'
+  | 'field'
+  | 'pen'
+  | 'workshop'
+  | 'kiln'
+  | 'water'
+  | 'dock'
+  | 'market'
+  | 'shrine'
+  | 'hall'
+  | 'mine'
+  | 'mill'
+  | 'office'
+  | 'school'
+  | 'hospital'
+  | 'station'
+  | 'square'
+  | 'burial';
+export interface Work {
+  title: string;
+  site: Site;
+  activity: string;
+  why: string;
+  thought: string;
+  tool: 'basket' | 'staff' | 'pot' | 'book' | 'hammer' | 'bag' | 'none';
+}
+const job = (title: string, site: Site, activity: string, why: string, thought: string, tool: Work['tool']): Work => ({
+  title,
+  site,
+  activity,
+  why,
+  thought,
+  tool,
+});
+const jobs = {
+  forager: job('Forager', 'wild', 'Gathering roots', 'The household needs fresh food before dusk.', 'The damp ground loosens easily here.', 'basket'),
+  fisher: job(
+    'Fisher',
+    'water',
+    'Mending a fishing net',
+    'A broken mesh lets the whole catch slip through.',
+    'One more knot before the water rises.',
+    'basket',
+  ),
+  farmer: job(
+    'Farmer',
+    'field',
+    'Tending the crop',
+    'The family works its plot while the light holds.',
+    'These rows need another pair of hands.',
+    'staff',
+  ),
+  herder: job(
+    'Herder',
+    'pen',
+    'Counting the herd',
+    'The young animals need water and a sound enclosure.',
+    'One of the young ones always hangs back.',
+    'staff',
+  ),
+  potter: job(
+    'Potter',
+    'kiln',
+    'Coiling a clay vessel',
+    'The next firing needs a full shelf of dry pots.',
+    'I can feel the thin spot under my thumb.',
+    'pot',
+  ),
+  weaver: job('Weaver', 'workshop', 'Passing the shuttle', 'A neighbour is waiting for a length of cloth.', 'The edge pulls tight if I hurry.', 'basket'),
+  builder: job(
+    'Builder',
+    'workshop',
+    'Fitting a lintel',
+    'The doorway needs a sound beam before work continues.',
+    'That corner sits a finger too high.',
+    'hammer',
+  ),
+  porter: job(
+    'Porter',
+    'dock',
+    'Unloading the hold',
+    'The crew has to clear the cargo before the tide turns.',
+    'I can carry one more bale before the bell.',
+    'bag',
+  ),
+  merchant: job(
+    'Merchant',
+    'market',
+    'Measuring out goods',
+    'People have come to exchange their household surplus.',
+    'That measure was full when I set it down.',
+    'basket',
+  ),
+  soldier: job('Soldier', 'hall', 'Standing watch', 'Someone must keep the gate staffed.', 'My relief should be here by sundown.', 'staff'),
+  priest: job(
+    'Faith keeper',
+    'shrine',
+    'Preparing the gathering',
+    'Neighbours are coming to observe the rites together.',
+    'I remember the words my teacher used.',
+    'none',
+  ),
+  scribe: job(
+    'Scribe',
+    'hall',
+    'Recording deliveries',
+    'The storekeepers need an account of what came in.',
+    'There was another sack at the back.',
+    'book',
+  ),
+  miner: job(
+    'Miner',
+    'mine',
+    'Sorting the ore',
+    'Good stone must be separated before the next load.',
+    'This piece feels heavier than the others.',
+    'hammer',
+  ),
+  mill: job(
+    'Mill hand',
+    'mill',
+    'Tending the spinning frames',
+    'A broken thread holds up the next length of yarn.',
+    'There it goes again, the third spindle.',
+    'hammer',
+  ),
+  clerk: job(
+    'Clerk',
+    'office',
+    'Checking the accounts',
+    'The books must balance before the office closes.',
+    'I should check yesterday’s figures.',
+    'book',
+  ),
+  teacher: job('Teacher', 'school', 'Teaching a lesson', 'The class is learning to read and count.', 'Let the quieter ones have a turn.', 'book'),
+  nurse: job(
+    'Nurse',
+    'hospital',
+    'Making the ward rounds',
+    'Patients need their observations checked before handover.',
+    'I promised I would come back to this bed.',
+    'bag',
+  ),
+  driver: job(
+    'Driver',
+    'station',
+    'Working the bus route',
+    'The next stop serves people coming off their shifts.',
+    'There is someone running for the stop.',
+    'bag',
+  ),
+  programmer: job(
+    'Programmer',
+    'office',
+    'Testing a program',
+    'A colleague needs a working build this afternoon.',
+    'I know where that extra record came from.',
+    'book',
+  ),
+  pupil: job('Pupil', 'school', 'Practising a lesson', 'The teacher has set the class a new exercise.', 'I think I can do this one by myself.', 'book'),
+  child: job('Child', 'square', 'Playing a chasing game', 'The other children have finished their chores.', 'One more turn before we go home.', 'none'),
+  infant: job('Small child', 'home', 'Being cared for', 'Someone at home is looking after the little one.', 'A familiar voice is close by.', 'none'),
+  elder: job('Elder', 'home', 'Helping at home', 'The household shares its lighter work.', 'I have done this since I was small.', 'basket'),
+  healer: job('Healer', 'home', 'Dressing a sore foot', 'A neighbour has come for care.', 'Clean cloth first, then the binding.', 'bag'),
+};
+export function careerChange(p: Life) {
+  const year = Math.floor(p.born) + 32 + p.key % 22;
+  return roll(p.key, year, 204) < .48 ? year : Infinity;
+}
+export function occupation(p: Life, place: PlaceContext): Work {
+  const has = (t: PlaceContext['techniques'][number]) => place.techniques.includes(t);
+  const age = ageAt(p, place.year);
+  if (p.notable) {
+    return {
+      ...jobs.scribe,
+      title: p.notable.role,
+      activity: p.notable.deed || 'Meeting the household',
+      site: p.notable.role === 'prophet' ? 'shrine' : 'hall',
+    };
+  }
+  const school = has('writing') && roll(p.key, Math.floor(p.born), 201) < place.health.literacy;
+  if (age < 5) return jobs.infant;
+  if (age < (school ? 16 : 12)) return school ? jobs.pupil : jobs.child;
+  if (age > 68 && roll(p.key, Math.floor(p.born), 203) < 0.7) return jobs.elder;
+  // A second career has the same start year on every visit.
+  const change = careerChange(p);
+  const period = Math.min(place.year, p.death ?? Infinity) >= change ? change : Math.floor(p.born);
+  const sector = roll(p.key, period, 205);
+  const options: Work[] = [];
+  if (sector < place.economy.farmShare) {
+    options.push(has('farming') && place.grows.length ? jobs.farmer : jobs.forager);
+    if (place.keeps.length) options.push(jobs.herder);
+    if (place.transport.port || has('boats')) options.push(jobs.fisher);
+  } else if (sector < place.economy.farmShare + place.economy.industryShare) {
+    options.push(jobs.builder);
+    if (has('pottery')) options.push(jobs.potter);
+    if (has('weaving')) options.push(jobs.weaver);
+    if (has('iron') || has('copper')) options.push(jobs.miner);
+    if (has('factories')) options.push(jobs.mill, jobs.mill);
+  } else {
+    options.push(place.settlement?.kind === 'camp' ? jobs.healer : jobs.merchant);
+    if (place.transport.port) options.push(jobs.porter, jobs.porter);
+    if (place.polity) options.push(jobs.soldier);
+    if (place.faith && place.faith.kind !== 'secular') options.push(jobs.priest);
+    if (has('writing')) options.push(jobs.scribe, jobs.teacher);
+    if (has('banking')) options.push(jobs.clerk);
+    if (has('germ-theory')) options.push(jobs.nurse, jobs.nurse);
+    if (has('automobile') && place.transport.road) options.push(jobs.driver);
+    if (has('computing') && place.has.electricity > 0) options.push(jobs.programmer);
+  }
+  return options[Math.floor(roll(p.key, period, 206) * options.length)];
+}

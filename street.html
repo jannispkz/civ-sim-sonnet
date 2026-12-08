@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#263b35">
+    <link rel="icon" href="data:,">
+    <title>Hearth · Street studies</title>
+    <style>
+    html,
+    body,
+    #street,
+    .hs-workbench {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+    }
+    .hs-workbench {
+      display: flex;
+      flex-direction: column;
+    }
+    .hs-workbench nav {
+      height: 40px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      padding: 0 19px;
+      background: #eae5d3;
+      border-bottom: 1px solid #c4c7ae;
+      color: #344a39;
+      font: 12px system-ui,sans-serif;
+    }
+    .hs-workbench nav b {
+      font: 19px Georgia,serif;
+    }
+    .hs-workbench nav label {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .hs-workbench select,
+    .hs-demo-return button {
+      font: 12px system-ui;
+      color: #334936;
+      border: 1px solid #acb39b;
+      background: #f5f0df;
+      border-radius: 3px;
+      padding: 3px 5px;
+    }
+    .hs-demo-stage {
+      flex: 1;
+      min-height: 0;
+    }
+    .hs-demo-return {
+      height: 100%;
+      display: grid;
+      place-items: center;
+      background: #eae5d3;
+    }
+    </style>
+  </head>
+  <body>
+    <div id="street"></div>
+    <script type="module" src="/src/street/dev.tsx"></script>
+  </body>
+</html>

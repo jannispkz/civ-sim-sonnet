@@ -1,0 +1,295 @@
+import { mix, roll } from '../shared/rng.ts';
+import { ageAt, type Families, type Life } from './lives.ts';
+import type { Ground, Point, Weather } from './place.ts';
+import { occupation, type Work } from './work.ts';
+
+export const clock = (minute: number) => String(Math.floor(minute / 60) % 24).padStart(2, '0') + ':' + String(Math.floor(minute % 60)).padStart(2, '0');
+export type Action = 'sleep' | 'meal' | 'travel' | 'work' | 'social' | 'rest';
+export interface Hour {
+  start: number;
+  title: string;
+  why: string;
+  thought: string;
+  kind: Action;
+  at: Point;
+  ride?: 'rail' | 'car';
+}
+export interface Walker {
+  p: Life;
+  work: Work;
+  home: Point;
+  job: Point;
+  plan: Hour[];
+  index: number;
+  phase: number;
+  x: number;
+  y: number;
+  u: number;
+  v: number;
+  depth: number;
+  indoors: boolean;
+  ride?: 'rail' | 'car';
+}
+
+function doorstep(p: Point, key: number, spread = 0.6): Point {
+  return { u: p.u + (roll(key, 1) - 0.5) * spread, v: p.v + (roll(key, 2) - 0.5) * spread };
+}
+export function resident(p: Life, families: Families, ground: Ground, weather: Weather): Walker {
+  const work = occupation(p, ground.place);
+  const homeKey = families.homeKey(p, ground.place.year);
+  const home = doorstep(ground.site('home', homeKey), p.key, 0.7);
+  const yard = ground.site(work.site, mix(p.key, 99));
+  const open = ['field', 'wild', 'square', 'water', 'dock', 'market', 'pen'].includes(work.site);
+  const job = work.site === 'home' ? home : doorstep(yard, p.key, open ? (work.site === 'dock' ? 1.5 : 2.6) : .95);
+  const walker = { p, work, home, job, plan: [], index: 0, phase: roll(p.key, 33) * 6.28, x: 0, y: 0, u: 0, v: 0, depth: 0, indoors: false };
+  planDay(walker, ground, weather);
+  return walker;
+}
+
+export function planDay(w: Walker, ground: Ground, weather: Weather) {
+  const { p, work, home, job } = w;
+  const place = ground.place;
+  const salt = mix(p.key, weather.day);
+  const dawn = Math.max(270, Math.min(500, weather.dawn));
+  const industrial = ground.industrial || ground.modern;
+  const shift = Math.round((roll(p.key, Math.floor(p.born), 54) - 0.44) * (industrial ? 200 : 106) + (roll(salt, 2) - .5) * 22);
+  const wake = Math.round((industrial ? 370 : dawn) + shift);
+  let start = wake + 96;
+  const lunch = Math.max(start + 100, 715 + shift);
+  const finish = Math.max(lunch + 130, Math.round((industrial ? 985 : Math.min(weather.dusk - 110, 985)) + shift));
+  const weekly = place.techniques.includes('writing');
+  const restDay = weekly && weather.weekday === 0 && !['Nurse', 'Driver', 'Herder'].includes(work.title);
+  const age = ageAt(p, place.year);
+  const sick = illYear(p, place.year) && roll(p.key, weather.day, 6) < (place.strife.plague ? 0.78 : 0.28);
+  const young = age < 5;
+  const sheltered = sick || young;
+  const familyTime = restDay || (place.strife.war && roll(salt, 32) < 0.23);
+  const market = doorstep(ground.site('market', salt), salt, 1.5);
+  const prayer = place.faith && place.faith.kind !== 'secular' && (restDay || roll(salt, 31) < 0.18);
+  const gathering = doorstep(ground.site(prayer ? 'shrine' : 'square', salt), salt, 1.6);
+  const travel = sheltered || familyTime
+    ? 'Walking with family'
+    : place.transport.rail && (p.key % 3 === 0 || work.title === 'Nurse')
+    ? 'Taking the train'
+    : place.has.car > roll(p.key, 48) && place.transport.road
+    ? 'Riding to work'
+    : place.transport.port && work.title === 'Porter'
+    ? 'Walking to the quay'
+    : 'Walking to work';
+  const weatherThought = weather.sky === 'Rain'
+    ? 'The rain is working through my clothes.'
+    : weather.sky === 'Snow'
+    ? 'I can see the path by the footprints.'
+    : 'There is time before the day gets busy.';
+  const wetWork = weather.sky !== 'Clear' && weather.sky !== 'Cloudy' && ['wild', 'field', 'water'].includes(work.site) && roll(salt, 62) < .58;
+  const destination = sheltered || wetWork ? home : familyTime ? gathering : job;
+  const meal = place.grows[0] ?? (ground.water ? 'fish' : 'gathered roots');
+  const add = (start: number, title: string, why: string, thought: string, kind: Action, at: Point, ride?: Hour['ride']) =>
+    w.plan.push({ start, title, why, thought, kind, at, ride });
+  w.plan = [];
+  add(0, 'Sleeping', 'The household is resting through the night.', 'The house is quiet.', 'sleep', home);
+  add(wake, 'Washing and waking', 'The household is stirring for the day.', 'I heard somebody else get up first.', 'rest', home);
+  add(wake + 24, 'Sharing breakfast', 'There is a little time to eat together.', 'Save a little for later.', 'meal', home);
+  const commute = !sheltered && !familyTime && travel === 'Taking the train';
+  if (commute) {
+    const stop = (v: number) => Math.max(-16, Math.min(16, Math.round(v / 4) * 4));
+    let from = stop(home.v);
+    const to = stop(job.v);
+    if (from === to) from += from === 16 ? -4 : 4;
+    const sign = Math.sign(to - from), phase = sign * (from + 16) * 1.5;
+    const depart = Math.ceil((wake + 57 - phase) / 24) * 24 + phase;
+    const arrive = depart + Math.abs(to - from) * 1.5;
+    add(wake + 45, 'Walking to the station', 'There is a train before the shift begins.', weatherThought, 'travel', { u: 4, v: from });
+    add(
+      depart,
+      'Taking the train',
+      'The railway connects the neighbourhood with the workplace.',
+      'I should get my things together before my stop.',
+      'travel',
+      { u: 4, v: to },
+      'rail',
+    );
+    add(arrive, 'Walking from the station', 'The rest of the journey is on foot.', weatherThought, 'travel', destination);
+    start = Math.max(start, arrive + 14);
+  } else {
+    add(
+      wake + 48,
+      sheltered ? 'Resting at home' : travel,
+      sheltered ? 'The household is providing care.' : 'The morning journey begins after breakfast.',
+      weatherThought,
+      sheltered ? 'rest' : 'travel',
+      destination,
+      travel === 'Riding to work' ? 'car' : undefined,
+    );
+  }
+  const activity = sick
+    ? 'Recovering at home'
+    : familyTime
+    ? 'Visiting with family'
+    : wetWork
+    ? 'Mending equipment under cover'
+    : work.title === 'Farmer'
+    ? ({ Winter: 'Checking the stored', Spring: 'Sowing', Summer: 'Weeding', Autumn: 'Gathering' }[weather.season] ?? 'Tending') + ' ' + meal
+    : work.title === 'Herder'
+    ? 'Watering the ' + (place.keeps[0] ?? 'herd')
+    : work.activity;
+  const reason = sick
+    ? 'Illness has interrupted the usual routine.'
+    : familyTime
+    ? 'The household has set aside the day together.'
+    : wetWork
+    ? 'The weather has interrupted work outdoors.'
+    : work.why;
+  const thought = sick ? 'A drink of water would help.' : familyTime ? 'It has been a while since we sat together.' : work.thought;
+  add(start, activity, reason, thought, familyTime ? 'social' : sick ? 'rest' : 'work', destination);
+  if (!sheltered && !familyTime && !wetWork && start + 95 < lunch && roll(salt, 34) < .70) {
+    const round = start + 22 + Math.floor(roll(salt, 35) * (lunch - start - 85));
+    const visit = work.title === 'Potter'
+      ? ground.site('water', p.key)
+      : work.title === 'Porter'
+      ? ground.site('market', p.key)
+      : ground.site(age < 16 ? 'square' : 'market', p.key);
+    const stop = doorstep(visit, salt, 1.3);
+    add(
+      round,
+      work.title === 'Potter' ? 'Fetching water for the clay' : work.title === 'Porter' ? 'Carrying cargo to the store' : 'Running a morning errand',
+      'A short trip supplies the next part of the day’s work.',
+      weatherThought,
+      'travel',
+      stop,
+    );
+    add(round + 22, 'Returning to work', 'The morning work can continue.', work.thought, 'travel', destination);
+    add(round + 44, activity, reason, thought, 'work', destination);
+  }
+  add(
+    lunch,
+    'Eating the midday meal',
+    place.strife.famine ? 'The household is sharing a smaller ration.' : 'A break for food and water.',
+    place.strife.famine ? 'There must be enough left for tonight.' : 'It feels good to sit down.',
+    'meal',
+    destination,
+  );
+  add(lunch + 42, activity, reason, thought, familyTime ? 'social' : sick ? 'rest' : 'work', destination);
+  const errand = sheltered ? home : place.strife.war || place.strife.famine ? market : prayer ? gathering : age < 16 ? gathering : market;
+  add(
+    finish,
+    sheltered ? 'Resting' : 'On the way',
+    sheltered ? reason : 'The work of the day is winding down.',
+    weatherThought,
+    sheltered ? 'rest' : 'travel',
+    errand,
+  );
+  add(
+    finish + 38,
+    sheltered
+      ? 'Taking a quiet moment'
+      : place.strife.famine
+      ? 'Collecting a food ration'
+      : place.strife.war
+      ? 'Checking on neighbours'
+      : prayer
+      ? 'Joining the observance'
+      : age < 16
+      ? 'Playing with friends'
+      : ground.radius <= 5
+      ? 'Sharing the gathering'
+      : 'At the market',
+    prayer ? 'The community gathers for ' + place.faith!.name + '.' : 'Neighbours meet before returning home.',
+    'I know that voice in the crowd.',
+    'social',
+    errand,
+  );
+  add(
+    finish + 82,
+    sheltered ? 'Waiting for supper' : 'Returning home',
+    'The household will eat together this evening.',
+    'I wonder who got home first.',
+    sheltered ? 'rest' : 'travel',
+    home,
+  );
+  add(finish + 126, 'Sharing supper', 'Tonight the household shares a meal of ' + meal + '.', 'This tastes better after a long day.', 'meal', home);
+  add(
+    finish + 180,
+    age < 16 ? 'Listening to a story' : 'Talking with family',
+    'The evening belongs to the household.',
+    'I remember hearing that story as a child.',
+    'social',
+    home,
+  );
+  add(Math.min(1415, finish + (industrial ? 300 : 250)), 'Sleeping', 'Rest restores energy for tomorrow.', 'The house is quiet.', 'sleep', home);
+  w.index = 0;
+}
+export function illYear(p: Life, year: number) {
+  return roll(p.key, Math.floor(year), 91) < 0.11;
+}
+
+// Each doorway connects to a street. Trips follow those streets in order, even at fast speed.
+export function position(w: Walker, minute: number, ground: Ground) {
+  const plan = w.plan;
+  let i = w.index;
+  if (plan[i].start > minute) i = 0;
+  while (i + 1 < plan.length && plan[i + 1].start <= minute) i++;
+  w.index = i;
+  const current = plan[i];
+  const to = current.at;
+  let u = to.u, v = to.v;
+  w.ride = current.ride;
+  w.indoors = current.kind !== 'travel' && (current.at === w.home || (current.at === w.job &&
+    ['home', 'office', 'school', 'hospital', 'mill', 'hall', 'workshop', 'mine'].includes(w.work.site)));
+  if (w.indoors) {
+    u -= .58;
+    v -= .58;
+  }
+  if (current.ride === 'rail' && i > 0) {
+    const from = plan[i - 1].at;
+    const f = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start);
+    u = 4;
+    v = from.v + (to.v - from.v) * f;
+  } else if (current.kind === 'travel' && i > 0) {
+    const from = plan[i - 1].at;
+    const a = Math.round(from.u / 4) * 4, b = Math.round(to.u / 4) * 4;
+    const cross = Math.round(to.v / 4) * 4;
+    const d1 = Math.abs(a - from.u), d2 = Math.abs(cross - from.v), d3 = Math.abs(b - a), d4 = Math.abs(to.v - cross), d5 = Math.abs(to.u - b);
+    let s = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start) * (d1 + d2 + d3 + d4 + d5);
+    v = from.v;
+    if (s < d1) u = from.u + Math.sign(a - from.u) * s;
+    else if ((s -= d1) < d2) {
+      u = a;
+      v = from.v + Math.sign(cross - from.v) * s;
+    } else if ((s -= d2) < d3) {
+      u = a + Math.sign(b - a) * s;
+      v = cross;
+    } else if ((s -= d3) < d4) {
+      u = b;
+      v = cross + Math.sign(to.v - cross) * s;
+    } else {
+      u = b + Math.sign(to.u - b) * (s - d4);
+      v = to.v;
+    }
+  } else if (current.kind !== 'sleep') {
+    const phase = minute * 0.07 + w.phase;
+    const spread = current.kind === 'work' ? 0.31 : 0.13;
+    u += Math.sin(phase) * spread;
+    v += Math.cos(phase * 0.73) * spread;
+  }
+  if (ground.water && u > 9 && ground.wet(u, v)) u = ground.bank(v) - .18;
+  const pos = ground.project(u, v);
+  w.u = u;
+  w.v = v;
+  w.x = pos.x;
+  w.y = pos.y;
+  w.depth = u + v;
+}
+export function needs(w: Walker, minute: number) {
+  const current = w.plan[w.index];
+  const last = w.plan.slice(0, w.index + 1).findLast((h) => h.kind === 'meal');
+  const meal = last ? Math.min(minute, last.start + 24) : -215;
+  const wake = w.plan[1].start;
+  return {
+    Food: Math.max(10, Math.round(99 - (minute - meal) * 0.17)),
+    Energy: current.kind === 'sleep'
+      ? Math.min(99, 40 + Math.round((minute - w.plan.at(-1)!.start + 1440) % 1440 * .14))
+      : Math.max(12, Math.round(97 - (minute - wake) / 14)),
+    Company: current.kind === 'social' || current.kind === 'meal' ? 96 : 56 + w.p.key % 28,
+  };
+}

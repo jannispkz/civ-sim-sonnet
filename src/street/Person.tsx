@@ -1,0 +1,154 @@
+import { useMemo, useState } from 'preact/hooks';
+import { formatYear } from '../shared/time.ts';
+import { paintFigure } from './art.ts';
+import { clock, illYear, needs } from './day.ts';
+import { ageAt, deadAt, type Life } from './lives.ts';
+import type { Stage } from './stage.ts';
+import { careerChange, occupation } from './work.ts';
+
+export function Person({ stage, p, choose, close }: { stage: Stage; p: Life; choose: (p: Life) => void; close: () => void }) {
+  const [tab, setTab] = useState('Now');
+  const place = stage.place, year = place.year, dead = deadAt(p, year), age = ageAt(p, year);
+  const family = useMemo(() =>
+    stage.families.kin(p, stage.register.culture(p, place.culture), year).map((k) => ({
+      ...k,
+      person: stage.register.get(k.person.id) ?? k.person,
+    })), [p, stage, year]);
+  const w = stage.people.get(p.id), work = w?.work ?? occupation(p, place);
+  const current = w?.plan[w.index];
+  const child = family.find((k) => (k.relation === 'Son' || k.relation === 'Daughter') && !deadAt(k.person, year)) ??
+    family.find((k) => k.relation === 'Son' || k.relation === 'Daughter');
+  const portrait = (el: HTMLCanvasElement | null) => {
+    if (!el) return;
+    const c = el.getContext('2d');
+    if (!c) return;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, 36, 36);
+    c.fillStyle = '#ced0a9';
+    c.fillRect(0, 0, 36, 36);
+    c.setTransform(2, 0, 0, 2, 16, 34);
+    paintFigure(c, p.key % 36, work.tool, 'work', 0, false, p.female, stage.ground.modern);
+  };
+  const events = [{ date: p.born, text: 'Born into the ' + p.name.split(' ').slice(1).join(' ') + ' household.' }];
+  if (age >= 12 && !p.notable) events.push({ date: p.born + 12, text: 'Began helping with the household’s work.' });
+  const change = careerChange(p);
+  if (change <= Math.min(year, p.death ?? year) && !p.notable) {
+    const before = occupation(p, { ...place, year: change - .01 }), after = occupation(p, { ...place, year: change + .01 });
+    if (before.title !== after.title) {
+      events.push({ date: change, text: 'Changed work from ' + before.title.toLowerCase() + ' to ' + after.title.toLowerCase() + '.' });
+    }
+  }
+  if (p.notable?.deed) events.push({ date: Math.max(p.born, Math.min(year, p.death ?? year)), text: p.notable.deed });
+  if (family.some((k) => k.relation === 'Partner')) {
+    events.push({ date: p.marriage, text: 'Married ' + family.find((k) => k.relation === 'Partner')!.person.name + '.' });
+    if (p.birthCell !== p.adultCell) events.push({ date: p.marriage, text: 'Moved to another district to share a home.' });
+  }
+  for (const k of family) {
+    if (k.relation === 'Son' || k.relation === 'Daughter') events.push({ date: k.person.born, text: 'Welcomed ' + k.person.name + ' to the family.' });
+    if (k.person.death !== null && k.person.death >= p.born && k.person.death <= Math.min(year, p.death ?? year)) {
+      events.push({ date: k.person.death, text: 'Remembered ' + k.person.name + ', ' + k.relation.toLowerCase() + '.' });
+    }
+  }
+  for (let y = Math.floor(p.born) + 1; y <= Math.min(year, p.death ?? year, p.born + 110); y++) {
+    if (illYear(p, y)) events.push({ date: y, text: 'Had a spell of illness.' });
+  }
+  if (dead) events.push({ date: p.death!, text: 'Died aged ' + age + '.' });
+  events.sort((a, b) => a.date - b.date);
+  return (
+    <aside class='hs-dossier' aria-label='Person details'>
+      <div class='hs-dossier-head'>
+        <span class='hs-following'>
+          <i />
+          {dead ? 'Family register' : 'Following'}
+        </span>
+        <button class='hs-close' onClick={close} aria-label='Close person details'>×</button>
+      </div>
+      <div class='hs-person-id'>
+        <canvas width='36' height='36' ref={portrait} aria-hidden='true' />
+        <div>
+          <h2>{p.name}</h2>
+          <p>
+            {dead ? stage.register.lastWork(p) || 'Household member' : work.title} <span>·</span> {dead ? 'Died at ' : 'Age '}
+            {age}
+          </p>
+        </div>
+      </div>
+      <div class='hs-tabs' role='tablist'>
+        {['Now', 'Day', 'Family', 'Life'].map((t) => <button key={t} role='tab' aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
+      </div>
+      <div class='hs-pane' role='tabpanel'>
+        {tab === 'Now' && (dead
+          ? (
+            <>
+              <span class='hs-caption'>In memory</span>
+              <h3>{formatYear(p.born)} to {formatYear(p.death!)}</h3>
+              <p>This household remembers {p.name.split(' ')[0]}.</p>
+              {child && <button class='hs-main-action' onClick={() => choose(child.person)}>Follow {child.person.name}</button>}
+            </>
+          )
+          : current && w
+          ? (
+            <>
+              <div class='hs-caption'>
+                {clock(stage.minute)} <span>·</span> {current.kind === 'travel' ? 'Journey' : current.kind === 'work' ? 'At work' : 'Daily life'}
+              </div>
+              <h3>{current.title}</h3>
+              <p>{current.why}</p>
+              <blockquote>“{current.thought}”</blockquote>
+              <h4>Needs</h4>
+              {Object.entries(needs(w, stage.minute)).map(([label, v]) => (
+                <div class='hs-need' key={label}>
+                  <span>{label}</span>
+                  <meter min={0} max={100} value={v} aria-label={label} />
+                  <small>{v}%</small>
+                </div>
+              ))}
+              <h4>Up next</h4>
+              <p>{w.plan[w.index + 1] ? clock(w.plan[w.index + 1].start) + ' · ' + w.plan[w.index + 1].title : 'Sleeping until morning'}</p>
+            </>
+          )
+          : <p>History no longer places this person in this neighbourhood.</p>)}
+        {tab === 'Day' && (w && !dead
+          ? (
+            <ol class='hs-agenda'>
+              {w.plan.map((h, i) => (
+                <li class={i === w.index ? 'active' : ''} key={h.start}>
+                  <time>{clock(h.start)}</time>
+                  <span>{h.title}</span>
+                </li>
+              ))}
+            </ol>
+          )
+          : <p>The record of this life is in the Life tab.</p>)}
+        {tab === 'Family' && (
+          <>
+            {family.length === 0 && <p>No family connections are recorded for this person.</p>}
+            {family.map(({ person, relation }) => (
+              <button
+                class='hs-relative'
+                key={person.id}
+                onClick={() => choose(person)}
+              >
+                <span>
+                  <b>{person.name}</b>
+                  <small>{relation} · {deadAt(person, year) ? 'Died aged ' : 'Age '}{ageAt(person, year)}</small>
+                </span>
+                <i>›</i>
+              </button>
+            ))}
+          </>
+        )}
+        {tab === 'Life' && (
+          <ol class='hs-life'>
+            {events.map((e, i) => (
+              <li key={i}>
+                <time>{formatYear(e.date)}</time>
+                <span>{e.text}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </aside>
+  );
+}

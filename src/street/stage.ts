@@ -1,0 +1,90 @@
+import type { Earth } from '../shared/earth.ts';
+import { mix } from '../shared/rng.ts';
+import type { PlaceContext } from '../shared/world.ts';
+import { planDay, resident, type Walker } from './day.ts';
+import { deadAt, Families, type Life, livesAt } from './lives.ts';
+import { conditions, Ground, type Weather, yearDays } from './place.ts';
+import type { StreetRegister } from './register.ts';
+
+export class Stage {
+  readonly families: Families;
+  readonly ground: Ground;
+  readonly walkers: Walker[];
+  readonly people = new Map<string, Walker>();
+  minute = 8 * 60 + 32;
+  day = 0;
+  rate = 1;
+  selected: Life | undefined;
+  weather: Weather;
+  private choice = 0;
+
+  constructor(readonly place: PlaceContext, readonly earth: Earth, readonly register: StreetRegister, follow?: string) {
+    this.ground = new Ground(place, earth);
+    this.families = new Families(place.seed, earth);
+    this.weather = conditions(place, earth);
+    register.observe(place);
+    const count = Math.max(0, Math.min(5000, Math.round(place.population)));
+    const present = new Set(place.notables.map((n) => n.id));
+    const existing = register.locals(place.cell, place.year).filter((p) => !p.notable || present.has(p.notable.id));
+    const known = new Map(existing.map((p) => [p.id, p]));
+    const all = this.families.residents(place, count).map((p) => known.get(p.id) ?? p);
+    const ids = new Set(all.map((p) => p.id));
+    const extra = existing.filter((p) => !ids.has(p.id));
+    // Keep room for remembered households when a later census has a different age structure.
+    const lives = [...all.filter((p) => p.notable), ...extra, ...all.filter((p) => !p.notable)].slice(0, count);
+    this.walkers = lives.map((p) => resident(p, this.families, this.ground, this.weather));
+    for (const w of this.walkers) this.people.set(w.p.id, w);
+    if (follow) {
+      const p = register.get(follow) ?? this.people.get(follow)?.p;
+      if (p) this.select(p);
+    }
+  }
+  select(p: Life) {
+    this.selected = this.register.get(p.id) ?? p;
+    p = this.selected;
+    if (!p.notable && !deadAt(p, this.place.year) && livesAt(p, this.place.year) === this.place.cell && !this.people.has(p.id) && this.walkers.length) {
+      const w = resident(p, this.families, this.ground, this.weather), i = this.walkers.length - 1;
+      this.people.delete(this.walkers[i].p.id);
+      this.walkers[i] = w;
+      this.people.set(p.id, w);
+    }
+    this.register.remember(this.selected, this.families, this.place);
+  }
+  interesting() {
+    if (!this.walkers.length) return;
+    const target = this.place.transport.rail && this.ground.modern
+      ? 'Nurse'
+      : this.place.transport.port
+      ? 'Porter'
+      : this.ground.industrial
+      ? 'Mill hand'
+      : this.place.techniques.includes('pottery')
+      ? 'Potter'
+      : 'Forager';
+    const notable = this.walkers.find((w) => w.p.notable);
+    if (this.choice === 0 && notable) {
+      this.choice++;
+      return notable.p;
+    }
+    const jobs = this.walkers.filter((w) => w.work.title === target && w.p.id !== this.selected?.id);
+    const atWork = jobs.filter((w) => target === 'Nurse' ? w.plan[w.index].ride === 'rail' : w.plan[w.index].kind === 'work');
+    const pool = this.choice++ % 2 === 0 && jobs.length ? (atWork.length ? atWork : jobs) : this.walkers;
+    return pool[mix(this.ground.key, this.choice) % pool.length].p;
+  }
+  tick(seconds: number) {
+    if (!this.rate) return false;
+    this.minute += seconds * this.rate;
+    if (this.minute < 1440) return false;
+    const days = yearDays(this.place.year);
+    if (Math.floor((this.place.year - Math.floor(this.place.year)) * days) + this.day + 1 >= days) {
+      this.minute = 1439.99;
+      this.rate = 0;
+      return false;
+    }
+    this.minute %= 1440;
+    this.day++;
+    this.weather = conditions(this.place, this.earth, this.day);
+    for (const w of this.walkers) planDay(w, this.ground, this.weather);
+    return true;
+  }
+}
