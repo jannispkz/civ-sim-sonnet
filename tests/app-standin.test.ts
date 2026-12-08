@@ -4,7 +4,6 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { createStandinHistory } from '../src/app/standin/history.ts';
-import { createRegister } from '../src/app/standin/street.tsx';
 import { readEarth } from '../src/earth/node.ts';
 import { Flag } from '../src/shared/earth.ts';
 import { CELLS, cellAt } from '../src/shared/grid.ts';
@@ -129,23 +128,4 @@ describe('the stand-in history', () => {
     history.dispose();
     again.dispose();
   }, 120_000);
-});
-
-describe('the stand-in register', () => {
-  test('keeps who is followed through a save', () => {
-    const register = createRegister('test') as ReturnType<typeof createRegister> & { follow(person: { id: string; name: string; cell: number; born: number; died: number; note: string }): void };
-    let told = 0;
-    const off = register.subscribe(() => told++);
-    register.follow({ id: 'a', name: 'Ama', cell: 5, born: -3920, died: -1, note: 'potter' });
-    register.follow({ id: 'b', name: 'Bel', cell: 6, born: -3910, died: -1, note: 'herder' });
-    register.follow({ id: 'a', name: 'Ama', cell: 5, born: -3920, died: -1, note: 'potter' });
-    expect(told).toBe(2);
-    const again = createRegister('test', register.serialize());
-    expect(again.followed().map((p) => p.name)).toEqual(['Ama', 'Bel']);
-    again.forget('a');
-    expect(again.followed().map((p) => p.name)).toEqual(['Bel']);
-    off();
-    register.forget('b');
-    expect(told).toBe(2);
-  });
 });

@@ -9,7 +9,7 @@ import { fetchEarth } from '../earth/fetch.ts';
 import type { Earth } from '../shared/earth.ts';
 
 export { createRemoteHistory as createHistoryClient } from './standin/remote.ts';
-export { StreetScreen, createRegister } from './standin/street.tsx';
+export { StreetScreen, createRegister, dateRegister } from '../street/index.ts';
 
 let planet: Promise<Earth> | undefined;
 

@@ -102,6 +102,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
           register={session.register}
           cell={street.cell}
           follow={street.follow}
+          followSomeone={street.meet}
           onMove={(cell) => {
             street.cell = cell;
           }}

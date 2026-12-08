@@ -38,6 +38,8 @@ export interface StreetScreenProps {
   cell: number;
   /** Reopen on a followed person. */
   follow?: string;
+  /** Pick someone worth watching as soon as the street opens, and follow them. */
+  followSomeone?: boolean;
   /** The followed person moved, or the view moved to another cell. */
   onMove?: (cell: number) => void;
   onExit: () => void;

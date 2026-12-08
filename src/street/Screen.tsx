@@ -23,7 +23,7 @@ function Visit(props: StreetScreenProps & { arrived: (cell: number, follow?: str
   const callbacks = useRef(props);
   callbacks.current = props;
   const book = props.register as StreetRegister;
-  async function load(cell: number, follow?: string, target?: number) {
+  async function load(cell: number, follow?: string, target?: number, meet = false) {
     if (working.current) return;
     last.current = { cell, follow, target };
     const token = ++revision.current;
@@ -43,6 +43,10 @@ function Visit(props: StreetScreenProps & { arrived: (cell: number, follow?: str
       const place = await props.history.place(where);
       if (!active.current || token !== revision.current) return;
       const next = new Stage(place, props.earth, book, follow);
+      if (meet && !follow) {
+        const someone = next.interesting();
+        if (someone) next.select(someone);
+      }
       if (stage) {
         next.rate = stage.rate;
         next.minute = stage.minute;
@@ -59,7 +63,7 @@ function Visit(props: StreetScreenProps & { arrived: (cell: number, follow?: str
     }
   }
   useMountEffect(() => {
-    void load(props.cell, props.follow);
+    void load(props.cell, props.follow, undefined, props.followSomeone);
     return () => {
       active.current = false;
       revision.current++;

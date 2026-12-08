@@ -13,7 +13,7 @@ import { Keyframes, type Keyframe } from './keyframes.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import type { SavedWorld, Vault, WorldMeta } from './storage.ts';
-import { createHistoryClient, createRegister } from './wiring.ts';
+import { createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
 export class Store {
@@ -79,7 +79,7 @@ export class Session {
   card: { kind: CardKind; id: number } | null = null;
   /** Set while the past is on show. */
   replay: { year: number } | null = null;
-  street: { cell: number; follow?: string; view: { lon: number; lat: number; scale: number }; pace: Pace } | null = null;
+  street: { cell: number; follow?: string; meet: boolean; view: { lon: number; lat: number; scale: number }; pace: Pace } | null = null;
   tour: number | null = null;
   today = false;
   sawToday = false;
@@ -164,6 +164,8 @@ export class Session {
       this.live = update.snapshot;
       this.series.add(this.live.year, this.live.stats);
       if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
+      // Ages and deaths in the list of followed people go by the world's date.
+      if (this.sheet === 'people') dateRegister(this.register, this.live.year);
       if (!this.replay) {
         this.show(this.live);
         this.refreshPlace();
@@ -441,6 +443,7 @@ export class Session {
 
   openSheet(sheet: Sheet | null): void {
     this.sheet = this.sheet === sheet ? null : sheet;
+    if (this.sheet === 'people') dateRegister(this.register, this.live.year);
     this.ui.emit();
   }
 
@@ -547,14 +550,14 @@ export class Session {
 
   // ---------------------------------------------------------------- people
 
-  /** Opens the street level in a cell, with history paused. */
-  enterStreet(cell: number, follow?: string): void {
+  /** Opens the street level in a cell, with history paused. `meet` follows someone at once. */
+  enterStreet(cell: number, follow?: string, meet = false): void {
     if (this.street) return;
     this.leaveReplay(false);
     const pace = this.status.pace;
     this.history.setPace('paused');
     this.status = { ...this.history.status };
-    this.street = { cell, follow, pace, view: this.map?.camera.view ?? { lon: cellLon(cell), lat: cellLat(cell), scale: MAX_SCALE } };
+    this.street = { cell, follow, meet, pace, view: this.map?.camera.view ?? { lon: cellLon(cell), lat: cellLat(cell), scale: MAX_SCALE } };
     this.dive = null;
     this.sheet = null;
     if (this.map) this.map.motion = 0;
@@ -593,10 +596,10 @@ export class Session {
     const cell = await this.history.somewhere(Date.now() + this.salt++);
     if (this.closed || this.street) return;
     const camera = this.map?.camera;
-    if (!camera) return this.enterStreet(cell);
+    if (!camera) return this.enterStreet(cell, undefined, true);
     camera.flyTo(cellLon(cell), cellLat(cell), 420, 2.4);
     setTimeout(() => {
-      if (!this.closed) this.enterStreet(cell);
+      if (!this.closed) this.enterStreet(cell, undefined, true);
     }, 2500);
   }
 
@@ -633,7 +636,7 @@ export class Session {
 
   /** Writes the world to the vault if anything changed since the last time. */
   async save(force = false): Promise<void> {
-    if (this.saving || this.closed || this.street) return;
+    if (this.saving || this.closed) return;
     if (!force && this.savedYear === this.live.year) return;
     this.saving = true;
     this.ui.emit();

@@ -178,7 +178,7 @@ export function PlacePanel({ session }: { session: Session }) {
       <div class="side-body">
         {troubles.length > 0 && <p class="troubles">{list(troubles)} in this country</p>}
         <div class="actions">
-          <button class="primary" disabled={people < 1} onClick={() => session.enterStreet(cell)} title={past ? 'Returns to the present first' : undefined}>
+          <button class="primary" disabled={people < 1} onClick={() => session.enterStreet(cell, undefined, true)} title={past ? 'Returns to the present first' : undefined}>
             Follow someone here
           </button>
         </div>

@@ -11,7 +11,7 @@ const { App } = await import('../src/app/App.tsx');
 const { Shell } = await import('../src/app/session.ts');
 const { memoryVault } = await import('../src/app/storage.ts');
 const { createStandinHistory } = await import('../src/app/standin/history.ts');
-const { createRegister } = await import('../src/app/standin/street.tsx');
+const { createRegister } = await import('../src/street/index.ts');
 const { readEarth } = await import('../src/earth/node.ts');
 const { formatYear } = await import('../src/shared/time.ts');
 const { secondsAt, yearAtSeconds } = await import('../src/app/timeline.ts');
@@ -249,6 +249,11 @@ describe('the atlas interface', () => {
     expect(find('.date-number')?.textContent).toBe('3,901');
   });
 
+  const leaveStreet = async () => {
+    find('.hs-back')!.click();
+    await page.frames(3);
+  };
+
   test('goes down to the street, follows someone and comes back', async () => {
     const world = session().live;
     const city = world.cities.find((c) => c.capital && !c.ruined)!;
@@ -258,17 +263,17 @@ describe('the atlas interface', () => {
     expect(session().street?.cell).toBe(city.cell);
     expect(session().status.pace).toBe('paused');
     expect(find('.top')).toBeNull();
-    await until(() => find('.street-people li'));
-    expect(find('.street h1')?.textContent).toBe(city.name);
+    // Someone is followed at once, without another click.
+    await until(() => find('.hs-dossier'));
+    expect(find('.hs-heading h1')?.textContent).toBe(city.name);
     // Keys belong to the street while it is open.
     await key('c');
     expect(session().chronicleOpen).toBe(false);
-    await click('Follow');
     expect(session().register.followed().length).toBe(1);
     const person = session().register.followed()[0];
-    await click('Back to the map');
+    await leaveStreet();
     expect(session().street).toBeNull();
-    expect(find('.street')).toBeNull();
+    expect(find('.hs-screen')).toBeNull();
     expect(find('.place h2')?.textContent).toBe(city.name);
     expect(find('.toolbar .badge')?.textContent).toBe('1');
 
@@ -278,17 +283,17 @@ describe('the atlas interface', () => {
     find('.followed .person')!.click();
     await page.frames(3);
     expect(session().street).toEqual(expect.objectContaining({ cell: person.cell, follow: person.id }));
-    await until(() => find('.street-known'));
-    expect(find('.street-known')?.textContent).toContain(person.name);
-    await click('Back to the map');
+    await until(() => find('.hs-dossier'));
+    expect(find('.hs-dossier')?.textContent).toContain(person.name);
+    await leaveStreet();
     await key('Escape');
 
     // Anyone on Earth: a peopled place somewhere.
     await session().followAnyone();
     expect(session().street).not.toBeNull();
     expect(world.cells.population[session().street!.cell]).toBeGreaterThan(0);
-    await until(() => find('.street-people li'));
-    await click('Back to the map');
+    await until(() => find('.hs-footer'));
+    await leaveStreet();
     expect(session().street).toBeNull();
   });
 
@@ -302,8 +307,8 @@ describe('the atlas interface', () => {
     session().push(0.7, city.cell);
     await page.frames(3);
     expect(session().street?.cell).toBe(city.cell);
-    await until(() => find('.street-people li'));
-    await click('Back to the map');
+    await until(() => find('.hs-footer'));
+    await leaveStreet();
     session().push(2, 0);
     expect(session().street).toBeNull();
   });
@@ -330,7 +335,8 @@ describe('the atlas interface', () => {
     expect(session().layer).toBe('culture');
     expect(session().keyframes.frames.length).toBe(frames);
     expect(session().series.years.length).toBeGreaterThan(10);
-    expect(session().register.followed().length).toBe(1);
+    // Both people followed above are still followed.
+    expect(session().register.followed().length).toBe(2);
     expect(session().events(1).length).toBeGreaterThan(50);
     expect(find('.tour')).toBeNull();
     expect(find('.date-number')?.textContent).toBe('3,901');
