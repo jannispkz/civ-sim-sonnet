@@ -61,6 +61,38 @@ world (old saves are like real history) and can be set in the address as `?seed=
 or `mode=real`. `bun scripts/history-spread.ts` runs twenty seeds side by side and prints how far
 apart they end up.
 
+## Rewind and branch
+
+Drag the timeline back and press **Branch from here**. A new world is made that continues from
+that moment, paused there, with the same seed and the same kind of history. Everything before the
+branch point is shared with the original (its timeline, chronicle, statistics and followed
+people); from there the two can differ. The menu of a branch has **Compare with the original**:
+people over time for both with the branch point marked, a table at the latest year both have
+reached (people, states, towns over a million, income, life expectancy, warming, techniques one
+has and the other lacks) and one sentence worked out from those numbers. **Open the original** goes
+back, and the original's menu lists its branches. A branch can be branched again. Branching never
+changes the world it was made from.
+
+How it works: the engine can be saved exactly between two steps, so the worker takes a full save
+at fixed years (every 750 years in the early ice age, 400 to 1 CE, 150 to 1500, 100 to 1800, 40
+after that and 75 after today, with the start and today always kept). The page packs each one in
+a worker, keeps it in memory, and the vault stores it as a record of its own, shared by blob
+between a world and its branches (a blob goes when the last world that refers to it does).
+Branching loads the nearest earlier checkpoint into a fresh history and runs it on to the exact
+year. `tests/rewind.test.ts` checks that a resumed run is byte for byte the run that never
+stopped, for several seeds, eras and both kinds of history.
+
+Storage (hearth, real history, whole run to 2026, `bun scripts/history-checkpoints.ts`): 38
+checkpoints, 390 MB raw and 135 MB packed. One checkpoint is 2.2 MB packed in the ice age, 3.7 MB
+at 1 CE, 4.5 MB in 1700 and 5.2 MB at 2000. A branch costs only the checkpoints it adds, since the
+earlier ones are shared. Going back takes 1.3 s to load a checkpoint plus the years to run on,
+3 to 4 s in all from anywhere on that history (about 1.4 times that in a browser). If the browser
+refuses to store more, the oldest checkpoints are dropped (never the start), the world is kept,
+and going back to old years then takes longer; the menu says so. A world saved before this existed
+has no checkpoints: looking back offers **Rebuild the past**, which runs the history again from
+the start in the background, checks the result against the saved world by hash, and refuses with
+a message if they differ.
+
 ## How it holds billions
 
 - **The field** counts people, land use, culture, faith, knowledge and states across a grid of
@@ -83,6 +115,7 @@ individuals do. `bun run scorecard` shows how close a set of histories comes to 
 ```sh
 bun test                      # engine, map, street and interface
 bun run scorecard             # whole histories checked against the real past
+bun scripts/history-checkpoints.ts   # size of checkpoints and time to branch, for a whole run
 bun scripts/browser.ts <scenario.ts> <folder>   # screenshots in a muted headless Chrome
 bun scripts/earth/bake.ts <raw files folder>    # rebuild the Earth data
 ```

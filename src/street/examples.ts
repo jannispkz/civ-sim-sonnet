@@ -178,6 +178,12 @@ export function exampleHistory(index: number, seed = 'hearth-street'): HistoryCl
     async save() {
       return new TextEncoder().encode(JSON.stringify(status));
     },
+    async fingerprint() {
+      return { year: status.year, hash: 0 };
+    },
+    checkpoints() {
+      return () => {};
+    },
     dispose() {
       listeners.clear();
     },
