@@ -143,6 +143,7 @@ export const SHORTCUTS: [string, string][] = [
   ['S', 'Statistics'],
   ['P', 'People'],
   ['F', 'Follow anyone on Earth'],
+  ['G', 'Powers'],
   ['[ and ]', 'Step back and forward in time'],
   ['End', 'Return to the present'],
   ['Arrows', 'Move the map'],

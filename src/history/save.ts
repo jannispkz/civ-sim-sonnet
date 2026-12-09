@@ -5,6 +5,7 @@
  * Layout: "HST2", a version, the JSON length, the JSON (padded to 8 bytes), then each array's
  * bytes (each padded to 8), in the order the JSON lists them.
  */
+import type { ActRecord } from '../shared/world.ts';
 import type { Named, World } from './world.ts';
 
 const VERSION = 1;
@@ -56,10 +57,10 @@ export function load(w: World, data: Uint8Array): void {
 }
 
 /** What a save says without loading it into a world: where it stands and which techniques its world has worked out. */
-export function peek(data: Uint8Array): { year: number; step: number; techFirst: (number | null)[] } {
+export function peek(data: Uint8Array): { year: number; step: number; techFirst: (number | null)[]; acts: ActRecord[] } {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   if (data[0] !== 0x48 || data[1] !== 0x53 || data[2] !== 0x54 || data[3] !== 0x32) throw new Error('not a saved history');
   const head = JSON.parse(new TextDecoder().decode(data.subarray(12, 12 + view.getUint32(8, true)))) as { state: Named };
-  const { year, step, techFirst } = head.state;
-  return { year, step, techFirst };
+  const { year, step, techFirst, acts } = head.state;
+  return { year, step, techFirst, acts: acts ?? [] };
 }

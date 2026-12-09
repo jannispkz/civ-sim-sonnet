@@ -103,6 +103,37 @@ a message if they differ.
   the train to work, the market, the evening at home.
 
 Looking never changes history: where you point the camera cannot decide who lives or dies.
+Acting does, and says so (see the next section).
+
+## God powers
+
+The **Powers** button (key `G`) opens a bar above the timeline with seven acts: a meteor (a
+city, a country, or an extinction), a supervolcano, a plague (you pick patient zero and how bad
+it is), an earthquake, a deluge, raising or lowering the sea, and fire from the sky on one city.
+Choose one, click where it falls (on the flat map or the planet; Esc cancels), read what it
+will do and who is in reach, and press Do it. The pace stays as it was. Acts are off while the
+timeline is dragged into the past and while a street is open.
+
+The golden rule changes with this. It used to be that watching never changes history. Now
+**the same seed, the same mode and the same acts at the same steps always give the same
+history.** Looking still changes nothing. Every act is kept in the world's state (`s.acts`), is
+saved with it, and is written in the chronicle as something you did, followed by what it
+caused. `replayActs` in `src/history/engine.ts` applies a list of acts to a fresh world and
+gives the same hash as the one that lived through them; a world with no acts hashes exactly as
+before. Acts use only keyed rolls (the act's number is in the salt), never `Math.random` or the
+clock, and run between steps.
+
+In **Like real history** the first act ends the steering: the world becomes one of the other
+kind, from that moment, with a neutral temper so that the switch is smooth. The header then
+reads "Like real history, until you stepped in" and the Today card says when. A meteor can never
+leave fewer than one person in a hundred alive, however many are stacked. Winters from several
+acts take the strongest, not the sum. In **Anything can happen** nothing needs switching.
+A branch of a world with acts (see rewind and branch) does the acts that came before its moment at
+the steps they were done at, and none after it; an act at the very step of the branch moment is
+not done, since that step is what the branch is made from. A checkpoint is taken just before every
+act, so the world as it was before you did it is always cheap to go back to, and the Today card
+offers "Undo: branch from just before it". The engine of the powers is `src/history/gods.ts`; the numbers each power uses, which the
+page quotes before you agree, are in `src/shared/acts.ts`.
 
 ## What it is not
 

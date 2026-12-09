@@ -94,6 +94,7 @@ export function BranchBanner({ session }: { session: Session }) {
         <strong>{here ? 'A new world, branched from' : 'A branch of'} "{session.seed}" at {formatYear(parent.year)}.</strong>{' '}
         {here ? 'It is paused at that year. Everything before it is the same as the world it came from.' : 'Everything before that year is the same as the world it came from.'}
       </p>
+      {session.acts.length === 0 && <p class="minor">Your powers work in this world too. Press G.</p>}
       <div class="actions">
         <button class="small primary" onClick={() => session.openSheet('compare')}>
           Compare

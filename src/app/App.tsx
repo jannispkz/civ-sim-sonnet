@@ -6,6 +6,7 @@ import { BranchBanner, Working } from './Branching.tsx';
 import { Herald, LayerBar, Legend, Masthead, Toolbar } from './Chrome.tsx';
 import { useMountEffect, useStore } from './hooks.ts';
 import { MapView } from './MapView.tsx';
+import { PowerBar } from './Powers.tsx';
 import { SidePanel } from './Panels.tsx';
 import { StartScreen, Today, Tour } from './Screens.tsx';
 import type { Session, Shell } from './session.ts';
@@ -41,6 +42,9 @@ export function pressKey(shell: Shell, key: string): boolean {
       return true;
     case 'p':
       session.openSheet('people');
+      return true;
+    case 'g':
+      session.togglePowers();
       return true;
     case 'f':
       void session.followAnyone();
@@ -128,6 +132,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
       <SidePanel session={session} />
       <div class="foot">
         <Legend session={session} />
+        <PowerBar session={session} />
         <Timeline session={session} />
       </div>
       {session.sheet === 'stats' && <StatsSheet session={session} />}

@@ -91,7 +91,7 @@ function settleProvince(w: World, p: number, dt: number): number {
     const due = weights > 0 ? (gathered * SHARE[k]) / (city.ruined ? weights + SHARE[k] : weights) : 0;
     if (city.ruined) {
       // People drift back to a good site in the end.
-      if (!city.lost && due >= Math.max(400, 0.2 * city.peak) && !(s.wild && w.ashUntil[p] > s.year)) {
+      if (!city.lost && due >= Math.max(400, 0.2 * city.peak) && !(s.wild && w.ashUntil[p] > s.year) && !razed(w, city)) {
         city.ruined = false;
         city.vigor = 0.5;
         city.peak = due * 0.5;
@@ -120,7 +120,7 @@ function settleProvince(w: World, p: number, dt: number): number {
       inTowns -= now;
       w.log('collapse', 1, `${city.name}, once home to ${round(city.peak)}, lies abandoned.`, w.cityCell(city));
     }
-    if (!city.walled && now >= 2000 && w.uses(p, T.masonry)) city.walled = true;
+    if (!city.walled && now >= 2000 && w.uses(p, T.masonry) && !razed(w, city)) city.walled = true;
     if (!city.arcology && now >= 2e6 && w.uses(p, T.arcologies) && w.fixed(SALT_ARCOLOGY, city.id) < 0.22) {
       city.arcology = true;
       const first = s.firsts.arcology === undefined;
@@ -131,6 +131,11 @@ function settleProvince(w: World, p: number, dt: number): number {
   }
   w.cityShare[p] = Math.min(0.98, inTowns / pop);
   return urban;
+}
+
+/** Flattened by the user too lately to be built up again. */
+function razed(w: World, city: City): boolean {
+  return city.razed !== undefined && w.s.year < city.razed;
 }
 
 function firstCity(w: World, city: City, p: number): void {

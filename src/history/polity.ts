@@ -448,10 +448,16 @@ function take(w: World, q: number, to: Polity, days: number): void {
 /** Kills a share of a province's people, cell by cell. */
 export function strike(w: World, p: number, share: number): number {
   const geo = w.geo;
-  const keep = 1 - clamp(share, 0, 0.95);
+  const mercy = w.s.mercy;
+  // In a world the user has just been at, no dying takes it below what was spared (see gods.ts).
+  const sparing = mercy !== undefined && w.s.year < mercy.until;
+  let take = clamp(share, 0, 0.95);
+  if (sparing && w.pPop[p] > 0) take = Math.min(take, Math.max(0, w.s.worldPop - mercy.floor) / w.pPop[p]);
+  const keep = 1 - take;
   for (let i = geo.provStart[p]; i < geo.provStart[p + 1]; i++) w.pop[geo.provCells[i]] *= keep;
   const dead = w.pPop[p] * (1 - keep);
   w.pPop[p] -= dead;
+  if (sparing) w.s.worldPop -= dead;
   return dead;
 }
 

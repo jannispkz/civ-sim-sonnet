@@ -6,7 +6,7 @@ import { BEASTS, CROPS, Flag } from '../shared/earth.ts';
 import { CELLS, cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { roll } from '../shared/rng.ts';
 import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Technique, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
-import { advanced, cityLand, futureInfo, spaceports } from './future.ts';
+import { advanced, cityLand, futureInfo, seaLevel, spaceports } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
 import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
 import { childMortality } from './society.ts';
@@ -32,7 +32,7 @@ function scarred(w: World, city: City): boolean {
   return city.scorched !== undefined && w.s.year - city.scorched < SCARRED;
 }
 
-const cache = new WeakMap<World, { step: number; shown: Float32Array; built: Float32Array }>();
+const cache = new WeakMap<World, { step: number; acts: number; shown: Float32Array; built: Float32Array }>();
 
 /**
  * People per cell as the map shows them: country people where they farm, townsfolk at their
@@ -40,13 +40,16 @@ const cache = new WeakMap<World, { step: number; shown: Float32Array; built: Flo
  */
 function shown(w: World): { shown: Float32Array; built: Float32Array } {
   let entry = cache.get(w);
-  if (entry && entry.step === w.s.step) return entry;
+  // An act is done between steps, so the step alone does not say whether the people have changed.
+  const acts = w.s.acts?.length ?? 0;
+  if (entry && entry.step === w.s.step && entry.acts === acts) return entry;
   const geo = w.geo;
   if (!entry) {
-    entry = { step: -1, shown: new Float32Array(geo.n), built: new Float32Array(geo.n) };
+    entry = { step: -1, acts: 0, shown: new Float32Array(geo.n), built: new Float32Array(geo.n) };
     cache.set(w, entry);
   }
   entry.step = w.s.step;
+  entry.acts = acts;
   const out = entry.shown;
   const built = entry.built;
   built.fill(0);
@@ -140,7 +143,7 @@ function cityInfo(w: World, city: City): CityInfo {
     port: geo.coastal[at] === 1 && w.uses(p, T.boats),
     walled: city.walled,
     ruined: city.ruined,
-    ...(scarred(w, city) ? { scorched: true } : null),
+    ...(scarred(w, city) ? { scorched: true, ...(city.struck ? { struck: true } : null) } : null),
     ...(w.s.future && !city.ruined ? { seawall: (city.wall ?? 0) > 0, afloat: city.afloat === true, arcology: city.arcology === true, spaceport: city.spaceport === true } : null),
   };
 }
@@ -204,10 +207,21 @@ export function snapshot(w: World): WorldSnapshot {
     strife: new Uint8Array(CELLS),
   };
   const later = s.future !== undefined;
-  if (later) {
+  const acted = s.acts !== undefined && s.acts.length > 0;
+  if (acted) cells.ash = new Uint8Array(CELLS);
+  // Before the future there is no flood, unless the user has brought one.
+  if (later || acted) {
     cells.flood = new Uint8Array(CELLS);
     cells.advanced = new Uint8Array(CELLS);
     for (let l = 0; l < geo.n; l++) cells.flood[geo.cellOf[l]] = w.drowned[l];
+    for (const flood of s.deluges ?? []) {
+      // The water drains away over its years.
+      const left = clamp((flood.until - year) / Math.max(1, flood.until - flood.start), 0, 1);
+      for (let i = 0; i < flood.water.length; i += 2) {
+        const c = geo.cellOf[flood.water[i]];
+        cells.flood[c] = Math.max(cells.flood[c], Math.round(flood.water[i + 1] * left));
+      }
+    }
   }
   for (let p = 0; p < geo.P; p++) {
     const owner = w.owner[p];
@@ -225,6 +239,7 @@ export function snapshot(w: World): WorldSnapshot {
       const l = geo.provCells[i];
       const c = geo.cellOf[l];
       cells.polity[c] = owner;
+      if (cells.ash && ash) cells.ash[c] = 255;
       if (empty) continue;
       cells.population[c] = people[l];
       cells.culture[c] = culture;
@@ -270,6 +285,7 @@ export function snapshot(w: World): WorldSnapshot {
     stats: worldStats(w),
     ...(later ? { future: futureInfo(w) } : null),
     ...(s.wild ? { wild: wildInfo(w) } : null),
+    ...(acted ? { acts: s.acts!.map((record) => ({ ...record, act: { ...record.act } })) } : null),
   };
 }
 
@@ -550,12 +566,13 @@ export function place(w: World, cell: number): PlaceContext {
     grows,
     keeps,
     notables,
-    ...(s.future ? { future: { seaRise: s.future.sea, flooded: onLand ? w.drowned[l] / 255 : 0, warming: s.warming } } : null),
+    ...(s.future ? { future: { seaRise: seaLevel(w), flooded: onLand ? w.drowned[l] / 255 : 0, warming: s.warming } } : null),
     ...(s.wild
       ? {
           wild: {
             burnt: here && scarred(w, here) ? year - here.scorched! : -1,
             fallout: onLand && w.ashUntil[p] > year,
+            ...(here && scarred(w, here) && here.struck ? { struck: true } : null),
             dark: onLand && w.darkUntil[p] > year,
             peak: here ? Math.round(here.peak) : 0,
           },

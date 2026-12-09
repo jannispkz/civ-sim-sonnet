@@ -410,7 +410,7 @@ function Street(
           <p>
             {[
               // A wild world says what has happened to a town.
-              ground.scorch > 0.5 ? 'Bombed' : place.wild && city?.ruined ? 'Ruins' : city?.kind || BIOME_NAMES[ground.biome],
+              ground.scorch > 0.5 ? (place.wild?.struck ? 'Burnt' : 'Bombed') : place.wild && city?.ruined ? 'Ruins' : city?.kind || BIOME_NAMES[ground.biome],
               people >= 1 ? Math.round(people).toLocaleString('en-US') + ' people' : 'nobody',
               place.polity?.name || place.culture.name,
               ...known,

@@ -2,10 +2,15 @@
  * Rebuilding the past of a world saved before there were checkpoints. The same seed and mode are
  * run again from the start in a worker of their own, packing a checkpoint at each of the usual
  * years, and the result is used only if it ends where the world stands now, exactly: the
- * fingerprints must agree. A world that has been changed, or saved by another version of the engine, is refused.
+ * fingerprints must agree. A world that was begun as real history is run as real history, even if
+ * an act has since freed it (`Session.mode` says what it was begun as), and the acts it has are
+ * done again at the steps they were done at, which frees it at the same step. Every act up to the
+ * one at the step the world stands at is done. A world that has been changed in some other way, or
+ * saved by another version of the engine, is refused.
  */
 import { START_YEAR } from '../shared/time.ts';
 import { Checkpoints } from './checkpoints.ts';
+import { redo } from './branch.ts';
 import type { Session, Shell } from './session.ts';
 import { secondsAt, yearAtSeconds } from './timeline.ts';
 
@@ -27,10 +32,17 @@ export async function rebuildPast(shell: Shell, session: Session): Promise<void>
   try {
     client = await shell.sources.createHistoryClient({ seed: session.seed, mode: session.mode });
     client.checkpoints((checkpoint) => staging.add(checkpoint));
-    while (client.status.year < now.year) {
+    // The acts the world has, in the order they were done. Those at the step it stands at count too.
+    const acts = session.acts.filter((a) => a.year <= now.year).sort((a, b) => a.step - b.step);
+    let next = 0;
+    while (client.status.year < now.year || next < acts.length) {
       if (shell.session !== session) return;
-      await client.advanceTo(Math.min(now.year, yearAtSeconds(secondsAt(client.status.year) + SLICE_SECONDS)));
-      set({ year: client.status.year, target: now.year });
+      const until = next < acts.length ? acts[next].year : now.year;
+      if (client.status.year < until) {
+        await client.advanceTo(Math.min(until, yearAtSeconds(secondsAt(client.status.year) + SLICE_SECONDS)));
+        set({ year: client.status.year, target: now.year });
+      }
+      if (next < acts.length && client.status.year >= acts[next].year) await redo(client, acts[next++]);
     }
     const made = await client.fingerprint();
     if (made.year !== now.year || made.hash !== now.hash) {

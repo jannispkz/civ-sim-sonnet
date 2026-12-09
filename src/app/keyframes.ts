@@ -26,6 +26,8 @@ const BUDGET = 48 * 1024 * 1024;
 const PER_CELL = 13;
 /** After today two more: the share under the sea and how far the future has taken hold. */
 const PER_CELL_AHEAD = 15;
+/** After the user has acted, one more: ground that is poisoned. */
+const PER_CELL_ACTED = 16;
 /** Years between keyframes after today, where the world changes fast. */
 const AHEAD_YEARS = 8;
 /** Steps of the density byte to each doubling: from one person in 16 km2 up to 150,000 to the km2. */
@@ -84,11 +86,11 @@ export class Keyframes {
   /** Packs the cells of a snapshot, a slice at a time. */
   async pack(snapshot: WorldSnapshot): Promise<Uint8Array> {
     const { cells } = snapshot;
-    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild }));
+    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts }));
     const land = this.land;
     const n = land.length;
-    const { flood, advanced } = cells;
-    const out = new Uint8Array(4 + meta.length + n * (flood && advanced ? PER_CELL_AHEAD : PER_CELL));
+    const { flood, advanced, ash } = cells;
+    const out = new Uint8Array(4 + meta.length + n * (flood && advanced ? (ash ? PER_CELL_ACTED : PER_CELL_AHEAD) : PER_CELL));
     new DataView(out.buffer).setUint32(0, meta.length, true);
     out.set(meta, 4);
     const base = 4 + meta.length;
@@ -100,6 +102,7 @@ export class Keyframes {
     let densityBefore = 0;
     let floodBefore = 0;
     let advancedBefore = 0;
+    let ashBefore = 0;
     for (let i = 0; i < n; i++) {
       if (i % SLICE === 0 && i > 0) await breathe();
       const c = land[i];
@@ -127,6 +130,10 @@ export class Keyframes {
         out[base + 14 * n + i] = advanced[c] - advancedBefore;
         floodBefore = flood[c];
         advancedBefore = advanced[c];
+        if (ash) {
+          out[base + 15 * n + i] = ash[c] - ashBefore;
+          ashBefore = ash[c];
+        }
       }
     }
     return out;
@@ -222,14 +229,17 @@ export class Keyframes {
       for (let k = 0; k < 5; k++) smooth[k][c] = before[k] = (before[k] + raw[base + (7 + k) * n + i]) & 255;
       cells.strife[c] = raw[base + 12 * n + i];
     }
-    if (raw.length - base === n * PER_CELL_AHEAD) {
+    if (raw.length - base === n * PER_CELL_AHEAD || raw.length - base === n * PER_CELL_ACTED) {
       cells.flood = new Uint8Array(CELLS);
       cells.advanced = new Uint8Array(CELLS);
+      const ash = raw.length - base === n * PER_CELL_ACTED ? (cells.ash = new Uint8Array(CELLS)) : null;
       let flood = 0;
       let advanced = 0;
+      let poison = 0;
       for (let i = 0; i < n; i++) {
         cells.flood[land[i]] = flood = (flood + raw[base + 13 * n + i]) & 255;
         cells.advanced[land[i]] = advanced = (advanced + raw[base + 14 * n + i]) & 255;
+        if (ash) ash[land[i]] = poison = (poison + raw[base + 15 * n + i]) & 255;
       }
     }
     return { ...meta, cells, routes };

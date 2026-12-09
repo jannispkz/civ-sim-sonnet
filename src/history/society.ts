@@ -95,7 +95,7 @@ export function society(w: World, dt: number, turn: number, every: number): void
   let capacityPace = pow(births, 0.75) * cool * (1 - 0.04 * ramp(s.warming, 1, 4));
   // After today the pace keeper has let go, and a hot enough world feeds fewer.
   if (s.future) capacityPace = s.future.capacity * cool * (1 - 0.04 * ramp(s.warming, 1, 4) - 0.16 * ramp(s.warming, 2.2, 6));
-  if (s.wild) capacityPace = pow(births, 0.75) * cool * (1 - 0.04 * ramp(s.warming, 1, 4) - 0.16 * ramp(s.warming, 2.2, 6)) * wildHarvest(w);
+  if (s.wild) capacityPace = (s.wild.freed?.capacity ?? pow(births, 0.75)) * cool * (1 - 0.04 * ramp(s.warming, 1, 4) - 0.16 * ramp(s.warming, 2.2, 6)) * wildHarvest(w);
   for (let p = turn; p < geo.P; p += every) province(w, p, dt, s.year, births, capacityPace);
 }
 

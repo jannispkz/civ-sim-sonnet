@@ -5,14 +5,14 @@
 import { describe, expect, test } from 'bun:test';
 import { inFamilies, worldTitle } from '../src/app/branches.ts';
 import { Checkpoints } from '../src/app/checkpoints.ts';
-import { compare, commonYear, roughly, seriesAt, verdict, type Side } from '../src/app/compare.ts';
+import { actsIn, compare, commonYear, roughly, seriesAt, verdict, type Side } from '../src/app/compare.ts';
 import type { Codec } from '../src/app/squeeze.ts';
 import { Series, SERIES_KEYS } from '../src/app/series.ts';
 import { memoryVault, type CheckpointRef, type SavedWorld, type WorldMeta } from '../src/app/storage.ts';
 import { TECHS } from '../src/history/techs.ts';
 import { nextCheckpoint } from '../src/history/checkpoints.ts';
 import { START_YEAR, TODAY } from '../src/shared/time.ts';
-import { TECHNIQUES } from '../src/shared/world.ts';
+import { TECHNIQUES, type ActRecord } from '../src/shared/world.ts';
 
 const ref = (blob: string, year: number): CheckpointRef => ({ blob, year, step: year, size: 3, bytes: new Uint8Array([year & 255, 1, 2]) });
 
@@ -212,6 +212,32 @@ describe('comparing two worlds', () => {
     expect(c.lacks.map((r) => r.index)).toEqual([major]);
     expect(verdict(c)).toContain('The branch has');
     expect(verdict(c)).toContain('still lacks it');
+  });
+
+  const record = (step: number, year: number, title: string): ActRecord => ({ act: { kind: 'meteor', cell: step, size: 'city' }, year, step, title, result: 'x', event: step });
+
+  test('names what the user did in each world, and when only one world had it', async () => {
+    const meteor = record(100, 300, 'A falling mountain on Fichurshik');
+    const a = { ...side('original', 500, () => 100e6), acts: [meteor] };
+    const b = { ...side('branch', 500, () => 60e6), acts: [] };
+    const c = await compare(a, b, 500);
+    expect(c.acts.map((l) => l.length)).toEqual([1, 0]);
+    expect(actsIn(c.acts[0])).toBe('one: a falling mountain on Fichurshik');
+    expect(actsIn(c.acts[1])).toBe('none');
+    expect(verdict(c)).toBe('Only the original had a falling mountain on Fichurshik (300 CE), and in 500 CE the branch has 40 million fewer people.');
+    // The same act in both is no difference between them, and an act after the year compared is not yet done.
+    const shared = await compare({ ...a, acts: [meteor] }, { ...b, acts: [meteor] }, 500);
+    expect(verdict(shared)).toContain('The branch has 40 million fewer people');
+    const later = await compare({ ...a, acts: [record(900, 700, 'An earthquake')] }, b, 500);
+    expect(later.acts[0]).toEqual([]);
+    // A second act is counted, with the first named.
+    expect(actsIn([meteor, record(200, 400, 'An earthquake at Weto')])).toBe('2, the first a falling mountain on Fichurshik');
+  });
+
+  test('says an act is not what set two close worlds apart', async () => {
+    const meteor = record(100, 300, 'A smaller meteor');
+    const c = await compare({ ...side('o', 500, () => 100e6), acts: [meteor] }, side('b', 500, () => 100e6), 500);
+    expect(verdict(c)).toBe('Only the original had a smaller meteor (300 CE), but in 500 CE the two worlds are still close.');
   });
 
   test('puts numbers in words', () => {

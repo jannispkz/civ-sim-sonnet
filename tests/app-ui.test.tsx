@@ -16,6 +16,7 @@ const { createRegister } = await import('../src/street/index.ts');
 const { readEarth } = await import('../src/earth/node.ts');
 const { formatYear, TODAY } = await import('../src/shared/time.ts');
 const { secondsAt, yearAtSeconds } = await import('../src/app/timeline.ts');
+const { cellLat, cellLon } = await import('../src/shared/grid.ts');
 
 const earth = readEarth();
 const vault = memoryVault();
@@ -387,6 +388,7 @@ describe('the atlas interface', () => {
           client.status = { ...client.status, pace };
         },
         advanceTo: async () => {},
+        act: async () => ({ ok: false, reason: 'not here' }),
         place: () => session().history.place(0),
         somewhere: async () => 0,
         save: async () => new Uint8Array(),
@@ -452,6 +454,81 @@ describe('the atlas interface', () => {
     expect(session().mode).toBe('wild');
     await shell.leave();
   }, 60_000);
+
+  test('uses a power: opens the bar, aims, asks, does it, and shows what was done', async () => {
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    await page.frames(3);
+    await session().history.advanceTo(-3000);
+    await until(() => session().live.year >= -3000 && session().keyframes.frames.length >= 3);
+    await key('Escape');
+    // No bar until it is asked for, and no powers button is missing from the toolbar.
+    expect(find('.powers')).toBeNull();
+    await key('g');
+    expect(find('.powers')).not.toBeNull();
+    expect(all('.powers-row button').map((b) => b.textContent)).toContain('Earthquake');
+
+    // Choosing a power asks for a place.
+    await click('Earthquake');
+    expect(session().aim).toBe('earthquake');
+    expect(find('.aim-hint')?.textContent).toContain('Click where it falls. Esc to cancel.');
+    // A click on the sea is not a place for an earthquake.
+    expect(session().aimAt({ cell: 0, lon: 0, lat: 0, land: false })).toBe(true);
+    expect(session().plan).toBeNull();
+    await page.frames(2);
+    expect(find('.aim-hint')?.textContent).toContain('needs land');
+    // Escape puts the power down again.
+    await key('Escape');
+    expect(session().aim).toBeNull();
+
+    // A town to aim at.
+    const city = session().live.cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    await click('Earthquake');
+    expect(session().aimAt({ cell: city.cell, lon: cellLon(city.cell), lat: cellLat(city.cell), land: true })).toBe(true);
+    await page.frames(3);
+    expect(find('.power-card')).not.toBeNull();
+    expect(find('.power-card')?.textContent).toContain('Earthquake');
+    expect(find('.power-reach')?.textContent).toContain('people');
+
+    // Powers are off in the past, and Cancel leaves the world as it was.
+    await click('Cancel');
+    expect(find('.power-card')).toBeNull();
+    expect(session().acts.length).toBe(0);
+    await click('Earthquake');
+    session().aimAt({ cell: city.cell, lon: cellLon(city.cell), lat: cellLat(city.cell), land: true });
+    await page.frames(2);
+    await click('Do it');
+    await until(() => session().acts.length === 1);
+    await page.frames(3);
+    expect(find('.power-card')).toBeNull();
+    expect(session().acts[0].result.length).toBeGreaterThan(0);
+    expect(session().acts[0].title).toContain('earthquake');
+
+    // The chronicle says it, as something the user did, and the herald too.
+    const act = session().turning.find((e) => e.act)!;
+    expect(act.kind).toBe('act');
+    expect(act.text).toContain('You');
+    expect(find('.herald.you')).not.toBeNull();
+    await click('Chronicle');
+    expect(find('.event.act')).not.toBeNull();
+    await click('Chronicle');
+    // It is pinned in the timeline, apart from the turning points.
+    const { paintTimeline } = await import('../src/app/Timeline.tsx');
+    const canvas = find('.timeline canvas') as HTMLCanvasElement;
+    const pins = paintTimeline(canvas, session(), 800);
+    if (canvas.getContext('2d')) expect(pins.some((p) => p.event.act)).toBe(true);
+
+    // In the past the bar is there but off, with a hint to come back.
+    session().scrub(-6000);
+    await page.frames(3);
+    expect(find('.powers-hint')?.textContent).toContain('Return to the present');
+    expect((button('Meteor') as HTMLButtonElement).disabled).toBe(true);
+    await click('Return to the present');
+    await key('g');
+    expect(find('.powers')).toBeNull();
+    await shell.leave();
+  }, 120_000);
+
 
   // Rewinding and branching, in the one page these tests share.
   let originalId = '';
@@ -547,6 +624,93 @@ describe('the atlas interface', () => {
     expect((await vault.load(originalId))?.checkpoints?.length).toBeGreaterThan(3);
     expect(await vault.load(branchId)).toBeNull();
   }, 60_000);
+
+  test('acts and rewind: a branch before an act has none, compares, undoes, and the original keeps it', async () => {
+    for (const w of await vault.list()) await shell.remove(w.id);
+    await until(() => !find('.saved'));
+    const seed = find('#seed') as HTMLInputElement;
+    seed.value = 'acting';
+    seed.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await page.frames(2);
+    (all('.modes input')[1] as HTMLInputElement).click();
+    await page.frames(2);
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    const original = session().id;
+    await session().history.advanceTo(-3500);
+    await until(() => session().live.year >= -3500 && session().keyframes.frames.length >= 3);
+    session().setPace('paused');
+    const city = session().live.cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    session().choose('meteor');
+    session().aimAt({ cell: city.cell, lon: cellLon(city.cell), lat: cellLat(city.cell), land: true });
+    await page.frames(2);
+    await click('Do it');
+    await until(() => session().acts.length === 1);
+    const record = session().acts[0];
+    // A checkpoint was taken just before it, and the Today card can offer to go back to it.
+    await until(() => session().checkpoints.list.some((c) => c.step === record.step) && !session().checkpoints.busy);
+    await session().history.advanceTo(record.year + 250);
+    await page.frames(3);
+    session().today = true;
+    session().ui.emit();
+    await page.frames(3);
+    expect(find('.turns.acts')?.textContent).toContain('What you did');
+    expect(find('.turns.acts button.undo')?.textContent).toBe('Undo: branch from just before it');
+    session().today = false;
+    session().ui.emit();
+
+    // Look back to before it and branch: the branch has no meteor, and says its powers work.
+    session().scrub(record.year - 30);
+    await until(() => session().replay);
+    await page.frames(3);
+    await click('Branch from here');
+    await until(() => session().id !== original, 120_000);
+    await page.frames(3);
+    expect(session().acts.length).toBe(0);
+    expect(find('.branch-banner')?.textContent).toContain('Your powers work in this world too. Press G.');
+    const branch = session().id;
+    await session().history.advanceTo(record.year + 100);
+    await page.frames(3);
+    expect(session().acts.length).toBe(0);
+
+    // The branch's own population path: the original lost people to the meteor, the branch did not.
+    session().openSheet('compare');
+    await until(() => find('.compare .verdict'));
+    expect(find('.compare .verdict')?.textContent).toContain(`Only the original had ${record.title.charAt(0).toLowerCase()}${record.title.slice(1)}`);
+    const rows = all('.compare table tr').map((r) => r.textContent ?? '');
+    expect(rows.some((r) => r.includes('What you did') && r.includes('none') && r.includes('one:'))).toBe(true);
+    await click('Open the original');
+    await until(() => shell.session && session().id === original, 60_000);
+    await page.frames(3);
+    expect(session().acts.map((a) => a.step)).toEqual([record.step]);
+
+    // Undo from the Today card: a branch from the checkpoint just before the act, with none done.
+    session().today = true;
+    session().ui.emit();
+    await page.frames(3);
+    await click('Undo: branch from just before it');
+    await until(() => session().id !== original, 120_000);
+    await page.frames(3);
+    expect(session().acts.length).toBe(0);
+    expect(session().live.year).toBe(record.year);
+    expect(session().parent).toEqual({ id: original, year: record.year });
+    const undone = session().id;
+    await shell.switchTo(original);
+    await until(() => shell.session && session().id === original, 60_000);
+    expect(session().acts.map((a) => a.step)).toEqual([record.step]);
+
+    // A world saved without checkpoints can be rebuilt, and the acts are done again on the way.
+    const { rebuildPast } = await import('../src/app/rebuild.ts');
+    session().checkpoints.cutAfter(-99999);
+    expect(session().checkpoints.list.length).toBe(0);
+    await rebuildPast(shell, session());
+    expect(session().rebuilding).toBeNull();
+    await until(() => session().checkpoints.list.length > 3);
+    expect(session().checkpoints.list.some((c) => c.step === record.step)).toBe(true);
+    await shell.leave();
+    await shell.remove(branch);
+    await shell.remove(undone);
+  }, 600_000);
 
   test('raised no errors on the way', () => {
     expect(errors).toEqual([]);

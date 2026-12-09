@@ -459,8 +459,8 @@ export class CellPacker {
   /** War, plague, famine, wealth. */
   readonly social = new Uint8Array(CELLS * 4);
   readonly density = new Uint8Array(CELLS);
-  /** Share under the risen sea, and how far the ways of the future have taken hold. Zero before today. */
-  readonly ahead = new Uint8Array(CELLS * 2);
+  /** Share under the risen sea, how far the ways of the future have taken hold, and poisoned ground. Zero before today and before an act. */
+  readonly ahead = new Uint8Array(CELLS * 4);
   readonly polity = new Uint16Array(CELLS);
   readonly category = new Uint16Array(CELLS);
   private readonly logArea: Float32Array;
@@ -522,15 +522,16 @@ export class CellPacker {
   }
 
   packAhead(snapshot: WorldSnapshot): void {
-    const { flood, advanced } = snapshot.cells;
+    const { flood, advanced, ash } = snapshot.cells;
     const out = this.ahead;
     const land = this.layers.land;
     for (let i = 0; i < land.length; i++) {
       const c = land[i];
-      out[c * 2] = flood ? flood[c] : 0;
-      out[c * 2 + 1] = advanced ? advanced[c] : 0;
+      out[c * 4] = flood ? flood[c] : 0;
+      out[c * 4 + 1] = advanced ? advanced[c] : 0;
+      out[c * 4 + 2] = ash ? ash[c] : 0;
     }
-    this.spread(out, 2);
+    this.spread(out, 4);
   }
 
   packIds(source: Uint16Array, into: Uint16Array): void {

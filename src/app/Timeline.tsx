@@ -20,6 +20,9 @@ interface Pin {
   event: ChronicleEvent;
 }
 
+/** What the user did is pinned in its own colour, apart from the turning points. */
+export const ACT_PIN = '#ff7a59';
+
 /** Draws the strip and returns where the pins ended up, for the pointer to find. */
 export function paintTimeline(canvas: HTMLCanvasElement, session: Session, width: number): Pin[] {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -101,6 +104,7 @@ export function paintTimeline(canvas: HTMLCanvasElement, session: Session, width
   // Turning points. Where several fall on the same few pixels, one pin stands for them.
   const pins: Pin[] = [];
   for (const event of session.turning) {
+    if (event.act) continue;
     const x = positionOf(event.year, end) * w;
     if (pins.length > 0 && x - pins[pins.length - 1].x < PIN_GAP) continue;
     pins.push({ x, event });
@@ -117,7 +121,27 @@ export function paintTimeline(canvas: HTMLCanvasElement, session: Session, width
     g.fillStyle = 'rgba(255, 214, 107, 0.22)';
     g.fillRect(pin.x - 0.5, PIN_Y + 5, 1, bottom - PIN_Y - 5);
   }
-  return pins;
+  // The user's own acts: a larger mark, pointing down, and a line to the curve.
+  const acts: Pin[] = [];
+  for (const event of session.turning) {
+    if (!event.act) continue;
+    const x = positionOf(event.year, end) * w;
+    if (acts.length > 0 && x - acts[acts.length - 1].x < 4) continue;
+    acts.push({ x, event });
+  }
+  for (const pin of acts) {
+    g.fillStyle = 'rgba(255, 122, 89, 0.4)';
+    g.fillRect(pin.x - 0.5, PIN_Y + 4, 1, bottom - PIN_Y - 4);
+    g.beginPath();
+    g.moveTo(pin.x - 5, PIN_Y - 5);
+    g.lineTo(pin.x + 5, PIN_Y - 5);
+    g.lineTo(pin.x, PIN_Y + 5);
+    g.closePath();
+    g.fillStyle = ACT_PIN;
+    g.fill();
+  }
+  // Acts come first, so that a pointer near both finds the act.
+  return [...acts, ...pins];
 }
 
 export function Timeline({ session }: { session: Session }) {

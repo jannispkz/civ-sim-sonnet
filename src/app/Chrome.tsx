@@ -41,7 +41,7 @@ export function Masthead({ session }: { session: Session }) {
         {count(stats.population)} people
         {stats.states > 0 ? ` in ${stats.states} ${stats.states === 1 ? 'state' : 'states'}` : ''}
       </div>
-      <div class={`mode-name${wild ? ' wild' : ''}`}>{wild ? 'Anything can happen' : 'Like real history'}</div>
+      <div class={`mode-name${wild && !wild.freed ? ' wild' : ''}`}>{wild?.freed ? 'Like real history, until you stepped in' : wild ? 'Anything can happen' : 'Like real history'}</div>
       {said && (
         <div class="beyond">
           <span>Sea +{beyond.seaRise.toFixed(1)} m</span>
@@ -90,6 +90,9 @@ export function Toolbar({ session }: { session: Session }) {
       </button>
       <button class={session.sheet === 'people' ? 'on' : ''} onClick={() => session.openSheet('people')} title="People you follow (P)">
         People{followed > 0 && <span class="badge">{followed}</span>}
+      </button>
+      <button class={session.powersOpen ? 'on' : ''} onClick={() => session.togglePowers()} title="Powers (G)">
+        Powers
       </button>
       <button class={`square${session.sheet === 'help' ? ' on' : ''}`} onClick={() => session.openSheet('help')} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
         ?
@@ -161,11 +164,35 @@ function kindsOfRoute(snapshot: WorldSnapshot): RouteKind[] {
 }
 
 /** The signs of the future that are on the map just now. */
+/** Whether any byte of a layer is above a level, remembered for each snapshot. */
+const scanned = new WeakMap<Uint8Array, Map<number, boolean>>();
+function anyAbove(layer: Uint8Array | undefined, level: number): boolean {
+  if (!layer) return false;
+  let known = scanned.get(layer);
+  if (!known) scanned.set(layer, (known = new Map()));
+  let found = known.get(level);
+  if (found === undefined) {
+    found = false;
+    for (let i = 0; i < layer.length; i++) {
+      if (layer[i] > level) {
+        found = true;
+        break;
+      }
+    }
+    known.set(level, found);
+  }
+  return found;
+}
+
 function futureMarks(snapshot: WorldSnapshot): [string, string][] {
-  if (!snapshot.future) return [];
   const out: [string, string][] = [];
-  if (snapshot.wild && snapshot.cities.some((c) => c.scorched)) out.push(['bombed', 'Bombed']);
-  if (snapshot.future.seaRise > 0.2) out.push(['flood', 'Lost to the sea']);
+  if (snapshot.wild || snapshot.future) {
+    if (snapshot.cities.some((c) => c.scorched && !c.struck)) out.push(['bombed', 'Bombed']);
+    if (snapshot.cities.some((c) => c.scorched && c.struck)) out.push(['bombed', 'Burnt']);
+  }
+  if ((snapshot.future && snapshot.future.seaRise > 0.2) || anyAbove(snapshot.cells.flood, 8)) out.push(['flood', 'Lost to the sea']);
+  if (anyAbove(snapshot.cells.ash, 8)) out.push(['ash', 'Poisoned ground']);
+  if (!snapshot.future) return out;
   if (snapshot.cities.some((c) => c.spaceport)) out.push(['spaceport', 'Spaceport']);
   if (snapshot.cities.some((c) => c.seawall)) out.push(['seawall', 'Sea wall']);
   if (snapshot.cities.some((c) => c.afloat)) out.push(['afloat', 'Floating city']);
@@ -268,7 +295,7 @@ export function Legend({ session }: { session: Session }) {
           Built up
         </span>
         {marks.map(([mark, name]) => (
-          <span key={mark} class="key">
+          <span key={name} class="key">
             <i class={`mark mark-${mark}`} />
             {name}
           </span>
@@ -317,8 +344,9 @@ export function Herald({ session }: { session: Session }) {
   }
   if (!event) return null;
   return (
-    <button class={`herald panel${event.fork ? ' fork' : ''}`} onClick={() => session.visit(event)} title="Go there">
+    <button class={`herald panel${event.fork ? ' fork' : ''}${event.act ? ' you' : ''}`} onClick={() => session.visit(event)} title="Go there">
       {event.fork && <span class="eyebrow">The world takes a turn</span>}
+      {event.act && <span class="eyebrow">What you did</span>}
       <span class="herald-year">{formatYear(event.year)}</span>
       {event.text}
     </button>

@@ -7,7 +7,7 @@
 import { TECHS } from '../history/techs.ts';
 import { peek } from '../history/save.ts';
 import { formatYear } from '../shared/time.ts';
-import { TECHNIQUES, type WorldStats } from '../shared/world.ts';
+import { TECHNIQUES, type ActRecord, type WorldStats } from '../shared/world.ts';
 import { count, money } from './format.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { SERIES_KEYS, type SeriesData, type SeriesKey } from './series.ts';
@@ -21,6 +21,8 @@ export interface Side {
   series: SeriesData;
   /** Year each technique was first worked out, null if never (in index order of `TECHNIQUES`). */
   techFirst: (number | null)[];
+  /** What the user did in this world, in the order it was done. Absent in a world with no acts. */
+  acts?: readonly ActRecord[];
   /** Towns of a million or more at the keyframe nearest a year, and the year of that keyframe. */
   millionCities(year: number): Promise<{ count: number; year: number } | null>;
 }
@@ -66,6 +68,8 @@ export interface Comparison {
   income: [number, number];
   life: [number, number];
   warming: [number, number];
+  /** What the user had done in each world by the year. */
+  acts: [ActRecord[], ActRecord[]];
   /** Towns of a million or more, with the year of the picture each came from. */
   cities: { original: { count: number; year: number } | null; branch: { count: number; year: number } | null };
   /** Techniques one world has worked out by the year and the other has not, with the years each did (or will). */
@@ -98,7 +102,8 @@ export async function compare(original: Side, branch: Side, year: number): Promi
   lacks.sort((x, y) => Math.min(x.original ?? Infinity, x.branch ?? Infinity) - Math.min(y.original ?? Infinity, y.branch ?? Infinity));
   both.sort((x, y) => gap(y) - gap(x));
   const [originalCities, branchCities] = await Promise.all([original.millionCities(year), branch.millionCities(year)]);
-  return { year, people: pair('population'), states: pair('states'), income: pair('incomePerHead'), life: pair('lifeExpectancy'), warming: pair('warming'), cities: { original: originalCities, branch: branchCities }, lacks, both };
+  const done = (side: Side): ActRecord[] => (side.acts ?? []).filter((a) => a.year <= year);
+  return { year, acts: [done(original), done(branch)], people: pair('population'), states: pair('states'), income: pair('incomePerHead'), life: pair('lifeExpectancy'), warming: pair('warming'), cities: { original: originalCities, branch: branchCities }, lacks, both };
 }
 
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -125,9 +130,40 @@ const years = (n: number): string => {
   return `${v.toLocaleString('en-US')} years`;
 };
 
+const sameAct = (x: ActRecord, y: ActRecord): boolean => x.step === y.step && JSON.stringify(x.act) === JSON.stringify(y.act);
+
+/** What the user did in a world, in a few words: "none", "one: a meteor on Fichurshik" or "3, the first a meteor on Fichurshik". */
+export function actsIn(list: readonly ActRecord[]): string {
+  if (list.length === 0) return 'none';
+  const first = list[0].title.charAt(0).toLowerCase() + list[0].title.slice(1);
+  return list.length === 1 ? `one: ${first}` : `${list.length}, the first ${first}`;
+}
+
+/**
+ * The first act that only one of the worlds has: the two did not do the same, so the worlds were
+ * not given the same history. Says nothing of what it caused; the numbers beside it say how far apart the worlds are.
+ */
+function onlyOne(c: Comparison): { side: 'original' | 'branch'; record: ActRecord } | null {
+  const [original, branch] = c.acts;
+  const lone: { side: 'original' | 'branch'; record: ActRecord }[] = [
+    ...original.filter((x) => !branch.some((y) => sameAct(x, y))).map((record) => ({ side: 'original' as const, record })),
+    ...branch.filter((x) => !original.some((y) => sameAct(x, y))).map((record) => ({ side: 'branch' as const, record })),
+  ];
+  lone.sort((x, y) => x.record.step - y.record.step);
+  return lone[0] ?? null;
+}
+
 /** One plain sentence on how the two worlds differ, worked out from the numbers. */
 export function verdict(c: Comparison): string {
   const [a, b] = c.people;
+  // Worlds that were not done the same things to: say so, with how far apart they are. No cause is claimed.
+  const apart = onlyOne(c);
+  if (apart) {
+    const title = apart.record.title.charAt(0).toLowerCase() + apart.record.title.slice(1);
+    const gap = (b - a) / Math.max(a, b, 1);
+    const people = Math.abs(gap) >= 0.02 ? `, and in ${formatYear(c.year)} the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people` : `, but in ${formatYear(c.year)} the two worlds are still close`;
+    return `Only the ${apart.side} had ${title} (${formatYear(apart.record.year)})${people}.`;
+  }
   const larger = Math.max(a, b, 1);
   const share = (b - a) / larger;
   const when = formatYear(c.year);
@@ -196,6 +232,7 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
     present: session.live.year,
     series: withPresent(session.series.data, session.live.year, session.live.stats),
     techFirst: peek(bytes).techFirst,
+    acts: session.acts,
     millionCities: millions(session.keyframes),
   };
   const parent = session.parent ? await shell.vault.load(session.parent.id) : null;
@@ -207,6 +244,7 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
     present: parent.meta.year,
     series: parent.data.series,
     techFirst: peek(parent.data.history).techFirst,
+    acts: peek(parent.data.history).acts,
     millionCities: millions(keyframes),
   };
   return { original, branch };

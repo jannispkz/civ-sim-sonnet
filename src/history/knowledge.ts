@@ -12,7 +12,7 @@ import { clamp, exp, ln, pow, ramp } from './math.ts';
 import { addNotable } from './people.ts';
 import { modern } from './future.ts';
 import { CROP_WAIT, FUTURE_TECH, NEED_HI, NEED_LO, T, TECHS, TECH_COUNT } from './techs.ts';
-import { shut, stretch, thinking, wildBirths } from './wild.ts';
+import { eased, shut, stretch, thinking, wildBirths } from './wild.ts';
 import type { World } from './world.ts';
 
 const SALT_FARM = 21;
@@ -74,7 +74,9 @@ export function referencePopulation(year: number): number {
 export function keepPace(w: World): void {
   const s = w.s;
   if (s.wild) {
-    s.keeper.births = wildBirths(w);
+    const freed = s.wild.freed;
+    // Freed after today, the keeper had long let go of births: they stay as they were.
+    s.keeper.births = !freed ? wildBirths(w) : freed.capacity !== undefined ? 1 : eased(w, freed.births, wildBirths(w));
     return;
   }
   if (s.worldPop > 0 && !s.future) s.keeper.births = clamp(pow(referencePopulation(s.year) / s.worldPop, 1.5), 0.5, 2);
@@ -210,8 +212,9 @@ function invent(w: World, dt: number): void {
   for (const t of live) {
     const tech = TECHS[t];
     // Beyond today there is no real calendar to keep: each world takes its own time over each idea.
-    // A wild world has its own time for everything, old and new.
-    const stretched = s.wild ? stretch(w, t) : t < FUTURE_TECH ? 1 : 0.4 + 1.3 * w.fixed(SALT_PACE, t) * w.fixed(SALT_PACE, t, 1) + 0.4 * w.fixed(SALT_PACE, t, 2);
+    // A wild world has its own time for everything, old and new; one freed by the user's hand
+    // keeps the times it had.
+    const stretched = s.wild && !s.wild.freed ? stretch(w, t) : t < FUTURE_TECH ? 1 : 0.4 + 1.3 * w.fixed(SALT_PACE, t) * w.fixed(SALT_PACE, t, 1) + 0.4 * w.fixed(SALT_PACE, t, 2);
     const scale = (tech.wait * stretched) / SHAPE_MEAN;
     const keeping = s.wild ? thinking(w, t) : s.keeper.invention;
     // An idea that later ones have already overtaken is overdue: people who print books and
@@ -260,7 +263,8 @@ function invent(w: World, dt: number): void {
   slips.sort((a, b) => a - b);
   const mid = slips.length >> 1;
   const slip = slips.length === 0 ? 0 : slips.length % 2 ? slips[mid] : (slips[mid - 1] + slips[mid]) / 2;
-  s.keeper.invention = s.wild || s.year >= TODAY ? 1 : clamp(pow(2, slip / span), 0.5, 2);
+  if (s.wild) s.keeper.invention = s.wild.freed ? eased(w, s.wild.freed.invention, 1) : 1;
+  else s.keeper.invention = s.year >= TODAY ? 1 : clamp(pow(2, slip / span), 0.5, 2);
 }
 
 /**

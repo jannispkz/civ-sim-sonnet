@@ -1,6 +1,8 @@
 /**
  * The contract between the history engine and everything that looks at it.
  * The engine (src/history) owns these values. Viewers only read: watching never changes history.
+ * The one thing that does is an `Act`, asked for on purpose and written into the world: the same
+ * seed, mode and acts at the same steps always give the same history.
  */
 
 export const TECHNIQUES = [
@@ -119,8 +121,10 @@ export interface CityInfo {
   walled: boolean;
   /** Abandoned or destroyed. */
   ruined: boolean;
-  /** Wild worlds only: an atomic bomb has fallen here within living memory or two. */
+  /** Wild worlds only: an atomic bomb, or fire from the sky, has fallen here within living memory or two. */
   scorched?: boolean;
+  /** With `scorched`: it was the user's fire, not a bomb. */
+  struck?: boolean;
   // The future only. Absent before today.
   /** A wall holds back the risen sea. */
   seawall?: boolean;
@@ -190,7 +194,9 @@ export type EventKind =
   | 'person'
   | 'milestone'
   | 'space'
-  | 'climate';
+  | 'climate'
+  /** Something the user did to the world. */
+  | 'act';
 
 export interface ChronicleEvent {
   id: number;
@@ -203,7 +209,57 @@ export interface ChronicleEvent {
   importance: 1 | 2 | 3;
   /** Wild worlds only: this turned the course of the whole world. */
   fork?: boolean;
+  /** The user did this. */
+  act?: boolean;
 }
+
+export type MeteorSize = 'city' | 'country' | 'extinction';
+export type PlagueSeverity = 'mild' | 'bad' | 'terrible';
+
+/**
+ * Something the user does to the world: a kind, where, and how hard. Targets are grid cells,
+ * never ids, so that an act means the same thing in a world that has run again.
+ */
+export type Act =
+  | { kind: 'meteor'; cell: number; size: MeteorSize }
+  | { kind: 'supervolcano'; cell: number }
+  | { kind: 'plague'; cell: number; severity: PlagueSeverity }
+  | { kind: 'earthquake'; cell: number }
+  /** The river valley or coast around a place goes under for a while. */
+  | { kind: 'deluge'; cell: number }
+  /** The sea of the whole world goes up (or back down) by so many metres. */
+  | { kind: 'sea'; metres: number }
+  /** Fire from the sky on the largest town in or beside the cell. */
+  | { kind: 'smite'; cell: number };
+
+export type ActKind = Act['kind'];
+
+/** What the world keeps of an act. The acts of a world, in order, are all it takes to run it again. */
+export interface ActRecord {
+  act: Act;
+  year: number;
+  /** The engine step it was applied before. */
+  step: number;
+  /** A few words, for lists: "A meteor on Memphis". */
+  title: string;
+  /** What it did at once, in plain words. */
+  result: string;
+  /** Id of its chronicle event. */
+  event: number;
+}
+
+export type ActResult =
+  | {
+      ok: true;
+      /** The record's title and result in one sentence. */
+      summary: string;
+      record: ActRecord;
+      /** People killed at once. */
+      dead: number;
+      /** Names of the towns left in ruins. */
+      ruined: string[];
+    }
+  | { ok: false; reason: string };
 
 export type NotableRole = 'ruler' | 'inventor' | 'prophet' | 'founder' | 'general' | 'scholar' | 'explorer';
 
@@ -256,6 +312,8 @@ export interface WildInfo {
   missing: string;
   /** Share of people living through a dark age. */
   dark: number;
+  /** A world that was like real history: the year the user's first act ended the steering. */
+  freed?: number;
 }
 
 /** One value per grid cell (see grid.ts). */
@@ -277,10 +335,12 @@ export interface CellLayers {
   wealth: Uint8Array;
   /** `Strife` bits. */
   strife: Uint8Array;
-  /** The future only: 0 to 255, share of the cell lost to the risen sea. */
+  /** The future, or after an act: 0 to 255, share of the cell under water that was land. */
   flood?: Uint8Array;
-  /** The future only: 0 to 255, how far the ways of the future have reached the cell. */
+  /** Present with `flood`: 0 to 255, how far the ways of the future have reached the cell. */
   advanced?: Uint8Array;
+  /** Only in a world the user has acted on: 0 to 255, ground that is poisoned or buried in ash. */
+  ash?: Uint8Array;
 }
 
 /** What only a world past today has. */
@@ -308,8 +368,10 @@ export interface WorldSnapshot {
   stats: WorldStats;
   /** Present once history has run past today, or in a wild world once engines run. */
   future?: FutureInfo;
-  /** Present in a world where anything can happen. */
+  /** Present in a world where anything can happen, and in one the user has acted on. */
   wild?: WildInfo;
+  /** Everything the user has done to this world, oldest first. Absent if nothing. */
+  acts?: ActRecord[];
 }
 
 /** Everything needed to build a street in one cell at one moment. */
@@ -368,6 +430,8 @@ export interface PlaceContext {
     fallout: boolean;
     /** It is living through a dark age. */
     dark: boolean;
+    /** The town was burnt by the user, not bombed. */
+    struck?: boolean;
     /** The most people its town has ever held, 0 without a town. */
     peak: number;
   };
@@ -406,6 +470,11 @@ export interface HistoryClient {
   /** Runs forward to a year (it may pass today) and resolves when the snapshot shows it. */
   advanceTo(year: number): Promise<void>;
   place(cell: number): Promise<PlaceContext>;
+  /**
+   * Changes history on purpose. The engine applies it between steps and sends a snapshot at once;
+   * an act it cannot do comes back with a reason and changes nothing.
+   */
+  act(act: Act): Promise<ActResult>;
   /** A cell with people in it, chosen by population, for "follow anyone on Earth". */
   somewhere(salt: number): Promise<number>;
   /** A compact save of the whole run. */

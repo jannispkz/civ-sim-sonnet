@@ -7,11 +7,13 @@ import { MAX_SCALE, wrapLon } from '../atlas/camera.ts';
 import type { Layer, Rgb } from '../atlas/layers.ts';
 import type { Earth } from '../shared/earth.ts';
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
+import { reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
+import type { ActKind, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
+import { POWERS, inRange, townAt, toAct, type Plan, type Range } from './powers.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
@@ -52,6 +54,7 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   faith: [150, 200, 255],
   climate: [80, 220, 230],
   space: [196, 168, 255],
+  act: [255, 122, 89],
 };
 const GOLD: Rgb = [255, 214, 107];
 
@@ -105,6 +108,18 @@ export class Session {
   saving = false;
   readonly notable: ChronicleEvent[] = [];
   readonly turning: ChronicleEvent[] = [];
+  /** The power bar is open. */
+  powersOpen = false;
+  /** A power chosen and waiting for a click on the map. */
+  aim: ActKind | null = null;
+  /** Why the last click did not do, while aiming. */
+  aimNote: string | null = null;
+  /** An act aimed and waiting for the user to say yes. */
+  plan: Plan | null = null;
+  /** Who stands within reach of the planned act, from the latest snapshot. */
+  planRange: Range | null = null;
+  /** An act is on its way to the history. */
+  acting = false;
 
   private lastPace: Pace = 'watch';
   private paceBeforeReplay: Pace = 'paused';
@@ -192,7 +207,8 @@ export class Session {
 
   /** What the world was begun as. */
   get mode(): Mode {
-    return this.live.wild ? 'wild' : 'real';
+    // A world freed by the user's first act was begun as real history, and its pace stays calendar based.
+    return this.live.wild && !this.live.wild.freed ? 'wild' : 'real';
   }
 
   private onUpdate(update: HistoryUpdate): void {
@@ -240,15 +256,18 @@ export class Session {
       if (event.importance >= 3) {
         this.turning.push(event);
         // A turn of the whole world is not pushed aside by a lesser one that came with it.
-        if (!herald?.fork || event.fork) herald = event;
+        // What the user did is never pushed aside by anything.
+        if (event.act || (!herald?.act && (!herald?.fork || event.fork))) herald = event;
       }
       // At speed a great many things happen at once; a handful of ripples says enough.
-      if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
+      if (fresh && !this.replay && event.act && event.cell >= 0) {
+        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS.act ?? GOLD, true);
+      } else if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
         ripples++;
         this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS[event.kind] ?? GOLD);
       }
     }
-    if (fresh && herald && !this.replay && (!this.herald?.fork || herald.fork)) {
+    if (fresh && herald && !this.replay && (herald.act || (!this.herald?.act && (!this.herald?.fork || herald.fork)))) {
       this.herald = herald;
       clearTimeout(this.heraldTimer);
       this.heraldTimer = setTimeout(
@@ -256,7 +275,7 @@ export class Session {
           this.herald = null;
           this.ui.emit();
         },
-        herald.fork ? 20000 : 9000,
+        herald.fork ? 20000 : herald.act ? 14000 : 9000,
       );
       this.ui.emit();
     }
@@ -515,16 +534,156 @@ export class Session {
   /** Closes the topmost thing that is open. Returns whether there was one. */
   dismiss(): boolean {
     if (this.tour !== null) this.tour = null;
+    else if (this.plan || this.aim) return this.cancelPower(), true;
     else if (this.today) this.today = false;
     else if (this.sheet) this.sheet = null;
     else if (this.card) this.card = null;
     else if (this.selection) return this.clearSelection(), true;
     else if (this.replay) return this.leaveReplay(true), true;
+    else if (this.powersOpen) this.powersOpen = false;
     else if (this.chronicleOpen) this.chronicleOpen = false;
     else return false;
     this.applyInsets();
     this.ui.emit();
     return true;
+  }
+
+  // ---------------------------------------------------------------- powers
+
+  /** Whether the user may use a power now: not in the past, and not with a street open. */
+  get canAct(): boolean {
+    return !this.replay && !this.street;
+  }
+
+  /** Why the powers are off, in words, or null. */
+  get powersOff(): string | null {
+    return this.replay ? 'Return to the present to use your powers.' : null;
+  }
+
+  togglePowers(): void {
+    if (this.street) return;
+    this.powersOpen = !this.powersOpen;
+    if (!this.powersOpen) this.clearPower();
+    this.ui.emit();
+  }
+
+  /** Drops any power chosen or planned, without saying anything. */
+  private clearPower(): void {
+    const had = this.aim !== null || this.plan !== null;
+    this.aim = null;
+    this.aimNote = null;
+    this.plan = null;
+    this.planRange = null;
+    if (had) {
+      if (!this.selection) this.map?.setSelection(null);
+      this.ui.emit();
+    }
+  }
+
+  /** Chooses a power. The ones that fall somewhere wait for a click; the sea asks at once. */
+  choose(kind: ActKind): void {
+    if (!this.canAct || this.acting) return;
+    this.clearSelection();
+    this.aim = null;
+    this.aimNote = null;
+    this.plan = null;
+    this.planRange = null;
+    this.powersOpen = true;
+    const info = POWERS.find((p) => p.kind === kind)!;
+    if (info.target === 'none') {
+      this.plan = { kind, cell: -1, lon: 0, lat: 0, size: 'country', severity: 'bad', metres: 3, error: null };
+    } else {
+      this.aim = kind;
+    }
+    this.ui.emit();
+  }
+
+  /** The user clicked the map while a power waits for a place. Returns whether the click was used. */
+  aimAt(at: { cell: number; lon: number; lat: number; land: boolean; space?: boolean }): boolean {
+    const kind = this.aim;
+    if (!kind) return false;
+    const info = POWERS.find((p) => p.kind === kind)!;
+    const fail = (note: string): boolean => {
+      this.aimNote = note;
+      this.ui.emit();
+      return true;
+    };
+    if (at.space) return fail('That is off the planet. Click on the map.');
+    let cell = at.cell;
+    if (info.target === 'land' && !at.land) return fail(`${info.name} needs land. Click on land.`);
+    if (info.target === 'town') {
+      const town = townAt(this.live, at.cell);
+      if (town === null) return fail('There is no town there to strike. Click on a city.');
+      cell = town;
+    }
+    const prior = this.plan;
+    this.plan = { kind, cell, lon: at.lon, lat: at.lat, size: prior?.size ?? 'country', severity: prior?.severity ?? 'bad', metres: 3, error: null };
+    this.aim = null;
+    this.aimNote = null;
+    this.refreshRange();
+    this.map?.setSelection({ lon: at.lon, lat: at.lat });
+    this.ui.emit();
+    return true;
+  }
+
+  /** Changes a choice on the confirm card. */
+  adjust(change: Partial<Pick<Plan, 'size' | 'severity' | 'metres'>>): void {
+    if (!this.plan) return;
+    Object.assign(this.plan, change, { error: null });
+    this.refreshRange();
+    this.ui.emit();
+  }
+
+  private refreshRange(): void {
+    const plan = this.plan;
+    if (!plan || plan.cell < 0) {
+      this.planRange = null;
+      return;
+    }
+    const km = reachKm(toAct(plan));
+    this.planRange = inRange(this.live, plan.cell, km, this.keyframes.land);
+  }
+
+  /** Puts a power down again, or closes the confirm card. */
+  cancelPower(): void {
+    this.clearPower();
+  }
+
+  /** Does what the card says. */
+  async doIt(): Promise<void> {
+    const plan = this.plan;
+    if (!plan || this.acting || !this.canAct) return;
+    this.acting = true;
+    plan.error = null;
+    this.ui.emit();
+    let result;
+    try {
+      result = await this.history.act(toAct(plan));
+    } catch (error) {
+      result = { ok: false as const, reason: error instanceof Error ? error.message : 'It did not work.' };
+    }
+    this.acting = false;
+    if (this.closed) return;
+    if (!result.ok) {
+      plan.error = result.reason;
+      this.ui.emit();
+      return;
+    }
+    this.aim = null;
+    this.plan = null;
+    this.planRange = null;
+    if (!this.selection) this.map?.setSelection(null);
+    this.ui.emit();
+  }
+
+  /** What the user has done to this world, oldest first. */
+  get acts(): readonly ActRecord[] {
+    return this.live.acts ?? [];
+  }
+
+  /** The chronicle event of an act, to visit. */
+  eventOf(record: ActRecord): ChronicleEvent | undefined {
+    return this.history.events.find((e) => e.id === record.event);
   }
 
   // ---------------------------------------------------------------- the past
@@ -536,6 +695,7 @@ export class Session {
       return;
     }
     if (!this.replay) {
+      this.clearPower();
       this.paceBeforeReplay = this.status.pace;
       this.history.setPace('paused');
       this.status = { ...this.history.status };
@@ -611,6 +771,7 @@ export class Session {
   enterStreet(cell: number, follow?: string, meet = false): void {
     if (this.street) return;
     this.leaveReplay(false);
+    this.clearPower();
     const pace = this.status.pace;
     this.history.setPace('paused');
     this.status = { ...this.history.status };
