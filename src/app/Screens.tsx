@@ -5,6 +5,7 @@ import type { ChronicleEvent, EventKind, Mode } from '../shared/world.ts';
 import { tally } from './Chrome.tsx';
 import { ago, area, count, money, percent } from './format.ts';
 import { useStore } from './hooks.ts';
+import { groupOf } from './powers.ts';
 import type { Session, Shell } from './session.ts';
 
 export const MODES: { mode: Mode; title: string; text: string }[] = [
@@ -239,7 +240,7 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
               {acts.map((record) => {
                 const event = session.eventOf(record);
                 return (
-                  <li key={record.event}>
+                  <li key={record.event} class={`g-${groupOf(record.act.kind)}`}>
                     <button
                       class="link"
                       disabled={!event || event.cell < 0}

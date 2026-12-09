@@ -10,9 +10,9 @@ import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ActKind, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
+import type { ActKind, ActPreview, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { POWERS, inRange, townAt, toAct, type Plan, type Range } from './powers.ts';
+import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type Plan, type Range } from './powers.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import type { SavedWorld, Vault, WorldMeta } from './storage.ts';
@@ -53,7 +53,7 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   faith: [150, 200, 255],
   climate: [80, 220, 230],
   space: [196, 168, 255],
-  act: [255, 122, 89],
+  act: GROUP_RGB.wrath,
 };
 const GOLD: Rgb = [255, 214, 107];
 
@@ -105,8 +105,15 @@ export class Session {
   aim: ActKind | null = null;
   /** Why the last click did not do, while aiming. */
   aimNote: string | null = null;
+  /** The first target of a power with two, once clicked: the second is still to come. */
+  aimFirst: { cell: number; lon: number; lat: number } | null = null;
   /** An act aimed and waiting for the user to say yes. */
   plan: Plan | null = null;
+  /** What the engine says about the planned act, once it has said it. */
+  planPreview: ActPreview | null = null;
+  /** What the people at the planned place could be taught, for a teach. */
+  planOptions: TeachOption[] | null = null;
+  private previewing = 0;
   /** Who stands within reach of the planned act, from the latest snapshot. */
   planRange: Range | null = null;
   /** An act is on its way to the history. */
@@ -232,7 +239,7 @@ export class Session {
       }
       // At speed a great many things happen at once; a handful of ripples says enough.
       if (fresh && !this.replay && event.act && event.cell >= 0) {
-        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS.act ?? GOLD, true);
+        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), GROUP_RGB[event.group ?? 'wrath'], true);
       } else if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
         ripples++;
         this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS[event.kind] ?? GOLD);
@@ -543,8 +550,12 @@ export class Session {
     const had = this.aim !== null || this.plan !== null;
     this.aim = null;
     this.aimNote = null;
+    this.aimFirst = null;
     this.plan = null;
     this.planRange = null;
+    this.planPreview = null;
+    this.planOptions = null;
+    this.previewing++;
     if (had) {
       if (!this.selection) this.map?.setSelection(null);
       this.ui.emit();
@@ -557,16 +568,25 @@ export class Session {
     this.clearSelection();
     this.aim = null;
     this.aimNote = null;
+    this.aimFirst = null;
     this.plan = null;
     this.planRange = null;
+    this.planPreview = null;
+    this.planOptions = null;
+    this.previewing++;
     this.powersOpen = true;
     const info = POWERS.find((p) => p.kind === kind)!;
     if (info.target === 'none') {
-      this.plan = { kind, cell: -1, lon: 0, lat: 0, size: 'country', severity: 'bad', metres: 3, error: null };
+      this.plan = freshPlan(kind);
     } else {
       this.aim = kind;
     }
     this.ui.emit();
+  }
+
+  /** The state that holds a cell in the world on show, or 0. */
+  private stateAtCell(cell: number): number {
+    return this.live.cells.polity[cell] ?? 0;
   }
 
   /** The user clicked the map while a power waits for a place. Returns whether the click was used. */
@@ -587,27 +607,44 @@ export class Session {
       if (town === null) return fail('There is no town there to strike. Click on a city.');
       cell = town;
     }
+    const first = this.aimFirst;
+    if (info.target === 'state') {
+      const id = at.land ? this.stateAtCell(cell) : 0;
+      if (id === 0) return fail('No state holds that place. Click land that a state owns.');
+      if (first && this.stateAtCell(first.cell) === id) return fail('That is the same state. Click a different one.');
+      // The first of two: remembered, and the second still to come.
+      if (info.second && !first) {
+        this.aimFirst = { cell, lon: at.lon, lat: at.lat };
+        this.aimNote = null;
+        this.map?.setSelection({ lon: at.lon, lat: at.lat });
+        this.ui.emit();
+        return true;
+      }
+    }
     const prior = this.plan;
-    this.plan = { kind, cell, lon: at.lon, lat: at.lat, size: prior?.size ?? 'country', severity: prior?.severity ?? 'bad', metres: 3, error: null };
+    this.plan = freshPlan(kind, { cell: first ? first.cell : cell, lon: first ? first.lon : at.lon, lat: first ? first.lat : at.lat, other: first ? cell : -1, otherLon: first ? at.lon : 0, otherLat: first ? at.lat : 0, size: prior?.size, severity: prior?.severity, role: prior?.role });
     this.aim = null;
     this.aimNote = null;
+    this.aimFirst = null;
     this.refreshRange();
     this.map?.setSelection({ lon: at.lon, lat: at.lat });
     this.ui.emit();
+    void this.refreshPreview();
     return true;
   }
 
   /** Changes a choice on the confirm card. */
-  adjust(change: Partial<Pick<Plan, 'size' | 'severity' | 'metres'>>): void {
+  adjust(change: Partial<Pick<Plan, 'size' | 'severity' | 'metres' | 'tech' | 'role'>>): void {
     if (!this.plan) return;
     Object.assign(this.plan, change, { error: null });
     this.refreshRange();
     this.ui.emit();
+    if (change.tech !== undefined || change.role !== undefined) void this.refreshPreview();
   }
 
   private refreshRange(): void {
     const plan = this.plan;
-    if (!plan || plan.cell < 0) {
+    if (!plan || plan.cell < 0 || groupOf(plan.kind) !== 'wrath') {
       this.planRange = null;
       return;
     }
@@ -615,15 +652,50 @@ export class Session {
     this.planRange = inRange(this.live, plan.cell, km, this.keyframes.land);
   }
 
+  /** Asks the engine what it makes of the planned act, for the powers that have more to say than a range. */
+  private async refreshPreview(): Promise<void> {
+    const plan = this.plan;
+    if (!plan || plan.cell < 0 || groupOf(plan.kind) === 'wrath') return;
+    const token = ++this.previewing;
+    try {
+      if (plan.kind === 'teach' && this.planOptions === null) {
+        const options = await this.history.teachable(plan.cell);
+        if (token !== this.previewing || this.plan !== plan) return;
+        this.planOptions = options;
+        this.ui.emit();
+      }
+      if (plan.kind === 'teach' && !plan.tech) {
+        this.planPreview = null;
+        this.ui.emit();
+        return;
+      }
+      const preview = await this.history.preview(toAct(plan));
+      if (token !== this.previewing || this.plan !== plan) return;
+      this.planPreview = preview;
+    } catch {
+      if (token !== this.previewing || this.plan !== plan) return;
+      this.planPreview = null;
+    }
+    this.ui.emit();
+  }
+
   /** Puts a power down again, or closes the confirm card. */
   cancelPower(): void {
     this.clearPower();
   }
 
+  /** Whether the card may be accepted: the engine has not refused, and there is something to do. */
+  get canDoIt(): boolean {
+    const plan = this.plan;
+    if (!plan || this.acting) return false;
+    if (plan.kind === 'teach' && !plan.tech) return false;
+    return !this.planPreview?.reason;
+  }
+
   /** Does what the card says. */
   async doIt(): Promise<void> {
     const plan = this.plan;
-    if (!plan || this.acting || !this.canAct) return;
+    if (!plan || this.acting || !this.canAct || !this.canDoIt) return;
     this.acting = true;
     plan.error = null;
     this.ui.emit();
@@ -643,6 +715,9 @@ export class Session {
     this.aim = null;
     this.plan = null;
     this.planRange = null;
+    this.planPreview = null;
+    this.planOptions = null;
+    this.previewing++;
     if (!this.selection) this.map?.setSelection(null);
     this.ui.emit();
   }

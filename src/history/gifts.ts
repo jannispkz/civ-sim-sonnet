@@ -318,10 +318,8 @@ export function previewSend(w: World, act: { cell: number; role?: Greatness }, p
   const p = provinceAt(w, act.cell);
   if (p < 0) return;
   const role = act.role;
-  const reach = reachOf(w, p);
   if (role === 'genius') {
     const ripe = ripeIdeas(w, p);
-    preview.notes.push(`Ideas ripen faster in ${reach.length} provinces, home and neighbours, for as long as they live (${GREATNESS.life} to ${GREATNESS.life + GREATNESS.lifeMore} years).`);
     preview.notes.push(ripe.length ? `${ripe.length} ${ripe.length === 1 ? 'idea is' : 'ideas are'} ripe to be thought of at ${preview.where} now: ${joined(ripe.slice(0, 4).map(art))}${ripe.length > 4 ? ` and ${ripe.length - 4} more` : ''}.` : `Nothing is ripe to be thought of at ${preview.where} yet. The genius pays off only as it grows.`);
   } else if (role === 'conqueror') {
     const pol = OWNER(w, p);
@@ -332,7 +330,7 @@ export function previewSend(w: World, act: { cell: number; role?: Greatness }, p
   } else if (role === 'prophet') {
     const here = w.faith[p];
     const meta = here ? w.s.faithMeta[here - 1] : undefined;
-    preview.notes.push(here && meta && meta.kind === 'prophetic' && meta.provinces > 0 ? `${w.s.faiths[here - 1].name} is the faith there: they take it up and preach it harder.` : 'They found a new faith there, and it presses on the neighbouring provinces while they live.');
+    preview.notes.push(here && meta && meta.kind === 'prophetic' && meta.provinces > 0 ? `${w.s.faiths[here - 1].name} is the faith there: they take it up and preach it harder.` : `They found a new faith there${here ? `, beside ${w.s.faiths[here - 1].name}` : ''}, and press it outward while they live.`);
   }
 }
 

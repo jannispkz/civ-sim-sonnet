@@ -341,5 +341,19 @@ describe('the same acts are the same history', () => {
     expect(wild.mode).toBe('wild');
     wild.advanceTo(-950);
     expect(wild.world.s.sent![0].told).toBe(true);
+
+    // An art the whole world forgot is offered as a lost art, and handed back as one.
+    const w = wild.world;
+    const p = w.geo.prov[w.geo.landOf[top.cell]];
+    const t = TECHS.find((tech) => tech.needs.length > 0 && w.has(p, tech.index) && w.s.techFirst[tech.index] !== null && TECHS.every((other) => !other.needs.includes(tech.index) || !w.has(p, other.index)))!.index;
+    for (let q = 0; q < w.geo.P; q++) if (w.has(q, t)) t < 32 ? (w.techLo[q] &= ~(1 << t)) : (w.techHi[q] &= ~(1 << (t - 32)));
+    w.s.wild!.lost[t] = w.s.year;
+    const lost = wild.teachable(top.cell).find((o) => o.tech === TECHS[t].name)!;
+    expect(lost.status).toBe('lost');
+    const back = wild.act({ kind: 'teach', cell: top.cell, tech: TECHS[t].name });
+    expect(back.ok).toBe(true);
+    if (back.ok) expect(back.summary).toContain('The world had forgotten');
+    expect(w.s.wild!.lost[t]).toBe(0);
+    expect(w.has(p, t)).toBe(true);
   }, 120_000);
 });
