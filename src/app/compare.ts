@@ -132,10 +132,19 @@ const years = (n: number): string => {
 
 const sameAct = (x: ActRecord, y: ActRecord): boolean => x.step === y.step && JSON.stringify(x.act) === JSON.stringify(y.act);
 
+/**
+ * An act's title inside a sentence: "a meteor on Fichurshik", "printing given to Divul". The titles
+ * of meddling begin with the name of a state ("Riru joined to Reda"), which keeps its capital.
+ */
+export function inSentence(record: ActRecord): string {
+  const named = record.act.kind === 'war' || record.act.kind === 'breakup' || record.act.kind === 'merge';
+  return named ? record.title : record.title.charAt(0).toLowerCase() + record.title.slice(1);
+}
+
 /** What the user did in a world, in a few words: "none", "one: a meteor on Fichurshik" or "3, the first a meteor on Fichurshik". */
 export function actsIn(list: readonly ActRecord[]): string {
   if (list.length === 0) return 'none';
-  const first = list[0].title.charAt(0).toLowerCase() + list[0].title.slice(1);
+  const first = inSentence(list[0]);
   return list.length === 1 ? `one: ${first}` : `${list.length}, the first ${first}`;
 }
 
@@ -159,7 +168,7 @@ export function verdict(c: Comparison): string {
   // Worlds that were not done the same things to: say so, with how far apart they are. No cause is claimed.
   const apart = onlyOne(c);
   if (apart) {
-    const title = apart.record.title.charAt(0).toLowerCase() + apart.record.title.slice(1);
+    const title = inSentence(apart.record);
     const gap = (b - a) / Math.max(a, b, 1);
     const people = Math.abs(gap) >= 0.02 ? `, and in ${formatYear(c.year)} the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people` : `, but in ${formatYear(c.year)} the two worlds are still close`;
     return `Only the ${apart.side} had ${title} (${formatYear(apart.record.year)})${people}.`;

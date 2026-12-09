@@ -59,7 +59,7 @@ export function Chronicle({ session }: { session: Session }) {
   for (let i = first; i < last; i++) {
     const event = list[shown - 1 - i];
     rows.push(
-      <button key={event.id} class={`event importance-${event.importance}${event.fork ? ' fork' : ''}${event.act ? ' act' : ''}`} style={{ top: `${i * ROW}px` }} onClick={() => session.visit(event)} disabled={event.cell < 0} title={event.cell < 0 ? undefined : 'Go there'}>
+      <button key={event.id} class={`event importance-${event.importance}${event.fork ? ' fork' : ''}${event.act ? ` act g-${event.group ?? 'wrath'}` : ''}`} style={{ top: `${i * ROW}px` }} onClick={() => session.visit(event)} disabled={event.cell < 0} title={event.cell < 0 ? undefined : 'Go there'}>
         <span class="event-head">
           <span class="event-year">{formatYear(event.year)}</span>
           <span class="event-kind">{KIND_NAMES[event.kind]}</span>

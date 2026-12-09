@@ -390,6 +390,8 @@ describe('the atlas interface', () => {
         },
         advanceTo: async () => {},
         act: async () => ({ ok: false, reason: 'not here' }),
+        preview: async () => ({ reason: 'not here', where: '', people: 0, states: [], notes: [] }),
+        teachable: async () => [],
         place: () => session().history.place(0),
         somewhere: async () => 0,
         save: async () => new Uint8Array(),
@@ -467,7 +469,7 @@ describe('the atlas interface', () => {
     expect(find('.powers')).toBeNull();
     await key('g');
     expect(find('.powers')).not.toBeNull();
-    expect(all('.powers-row button').map((b) => b.textContent)).toContain('Earthquake');
+    expect(all('.powers-group button').map((b) => b.textContent)).toContain('Earthquake');
 
     // Choosing a power asks for a place.
     await click('Earthquake');
@@ -527,6 +529,103 @@ describe('the atlas interface', () => {
     await click('Return to the present');
     await key('g');
     expect(find('.powers')).toBeNull();
+    await shell.leave();
+  }, 120_000);
+
+  test('groups the powers, aims at two states one after the other, and teaches from a list', async () => {
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    await page.frames(3);
+    await session().history.advanceTo(-1000);
+    await until(() => session().live.year >= -1000);
+    // Paused, so that every act below is done at one step.
+    session().setPace('paused');
+    await key('Escape');
+    await key('g');
+    // Three families, each with its own colour class, wrath first.
+    const groups = all('.powers-group');
+    expect(groups.map((g) => g.querySelector('.powers-kind')?.textContent)).toEqual(['Wrath', 'Gifts', 'Meddling']);
+    expect(groups.map((g) => g.className)).toEqual(['powers-group g-wrath', 'powers-group g-gifts', 'powers-group g-meddling']);
+    expect([...groups[1].querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Teach', 'Send someone great']);
+    expect([...groups[2].querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Start a war', 'Force a truce', 'Break up an empire', 'Merge two states']);
+
+    // Two states: a land cell of each of the two largest.
+    const live = session().live;
+    const [a, b] = live.polities.slice().sort((x, y) => y.population - x.population);
+    const cellOf = (id: number) => live.cells.polity.findIndex((owner) => owner === id);
+    const at = (cell: number, land = true) => ({ cell, lon: cellLon(cell), lat: cellLat(cell), land });
+    await click('Start a war');
+    expect(find('.aim-hint')?.textContent).toContain('Click the first state.');
+    // The sea is no state.
+    session().aimAt(at(0, false));
+    await page.frames(2);
+    expect(find('.aim-hint')?.textContent).toContain('No state holds that place');
+    session().aimAt(at(cellOf(a.id)));
+    await page.frames(2);
+    expect(session().plan).toBeNull();
+    expect(session().aimFirst?.cell).toBe(cellOf(a.id));
+    expect(find('.aim-hint')?.textContent).toContain(`${a.name}. Now click the second state.`);
+    // The same state again is not a second one.
+    session().aimAt(at(cellOf(a.id)));
+    await page.frames(2);
+    expect(find('.aim-hint')?.textContent).toContain('same state');
+    session().aimAt(at(cellOf(b.id)));
+    await until(() => session().planPreview !== null);
+    await page.frames(2);
+    expect(session().plan?.other).toBe(cellOf(b.id));
+    expect(find('.power-card')?.className).toContain('g-meddling');
+    expect(find('.power-about')?.textContent).toContain(a.name);
+    expect(find('.power-about')?.textContent).toContain(b.name);
+    expect(find('.power-about')?.textContent).toContain('provinces');
+    // Esc puts it all down, and the pace is left alone.
+    const pace = session().status.pace;
+    await key('Escape');
+    expect(session().plan).toBeNull();
+    expect(session().aimFirst).toBeNull();
+    expect(session().status.pace).toBe(pace);
+
+    // Teach: the card lists what the place lacks, and Do it waits for a choice.
+    const city = live.cities.filter((c) => !c.ruined).sort((x, y) => y.population - x.population)[0];
+    await click('Teach');
+    session().aimAt(at(city.cell));
+    await until(() => session().planOptions !== null);
+    await page.frames(2);
+    expect(find('.arts')).not.toBeNull();
+    expect((button('Do it') as HTMLButtonElement).disabled).toBe(true);
+    const art = all('.art-list button.art')[0];
+    art.click();
+    await until(() => session().planPreview !== null);
+    await page.frames(2);
+    expect((button('Do it') as HTMLButtonElement).disabled).toBe(false);
+    await click('Do it');
+    await until(() => session().acts.length === 1);
+    await page.frames(3);
+    expect(find('.herald.you')?.className).toContain('g-gifts');
+
+    // Then the war, done, in the meddling colour.
+    await click('Start a war');
+    session().aimAt(at(cellOf(a.id)));
+    session().aimAt(at(cellOf(b.id)));
+    await until(() => session().planPreview !== null);
+    await click('Do it');
+    await until(() => session().acts.length === 2);
+    await page.frames(3);
+    expect(find('.herald.you')?.className).toContain('g-meddling');
+    expect(session().turning.filter((e) => e.act).map((e) => e.group)).toEqual(['gifts', 'meddling']);
+    // The bar lists what was done, in each family's colour, with a way back from each, long before today.
+    await until(() => session().acts.every((a) => session().checkpoints.list.some((c) => c.step === a.step)) && !session().checkpoints.busy);
+    session().ui.emit();
+    await page.frames(2);
+    expect(all('.powers-done li').map((li) => li.className)).toEqual(['g-gifts', 'g-meddling']);
+    expect(all('.powers-done button.undo').length).toBe(2);
+    expect(find('.powers-done')?.textContent).toContain(session().acts[1].title);
+    // Both were done at one step, the world being paused. Undoing the war keeps the gift.
+    expect(session().acts[0].step).toBe(session().acts[1].step);
+    const before = session().id;
+    all('.powers-done button.undo')[1].click();
+    await until(() => session().id !== before, 120_000);
+    await page.frames(3);
+    expect(session().acts.map((a) => a.act.kind)).toEqual(['teach']);
     await shell.leave();
   }, 120_000);
 

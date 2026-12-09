@@ -6,7 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { ActRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, NotableRole } from '../shared/world.ts';
+import type { ActRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole } from '../shared/world.ts';
 import type { Future } from './future.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
@@ -63,6 +63,8 @@ export interface Polity {
   reach: number;
   far: number;
   foreign: number;
+  /** A conqueror sent by the user leads it: the factor on its strength, until they die. */
+  drive?: number;
 }
 
 export interface City {
@@ -174,6 +176,29 @@ export interface NotableRecord {
   deed: string;
 }
 
+/** A great person the user sent: who, where, and what has come of it. */
+export interface Sent {
+  /** Their notable. */
+  id: number;
+  role: Greatness;
+  /** What the place was called when they came. */
+  home: string;
+  /** The province they were born into, and the provinces their gift reaches (the first is home). */
+  province: number;
+  reach: number[];
+  /** The state a conqueror leads, 0 for the others. */
+  polity: number;
+  /** The faith a prophet preaches, 0 for the others. */
+  faith: number;
+  /** A conqueror's: provinces their state held when they came, and wars they have started since. */
+  start: number;
+  wars: number;
+  /** A genius's: what they have thought of. */
+  gave: string[];
+  /** Their death has been told in the chronicle. */
+  told: boolean;
+}
+
 export interface Named {
   seed: string;
   year: number;
@@ -227,6 +252,8 @@ export interface Named {
   wild?: Wild;
   // What the user has done (see gods.ts). All absent until the first act.
   acts?: ActRecord[];
+  /** The great people the user has sent, and what each has done so far. */
+  sent?: Sent[];
   /** No dying brings the world below `floor` people until `until`: a god can ruin it, not empty it. */
   mercy?: { floor: number; until: number };
   /** Metres the user has raised the sea, on top of what the climate has done. */

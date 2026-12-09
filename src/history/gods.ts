@@ -10,13 +10,15 @@
  *
  * Chance inside an act is keyed with `salt`, which carries the act's number.
  */
-import { DELUGE, EARTHQUAKE, METEOR, PLAGUE_KILLS, SEA_TOP, SUPERVOLCANO, type Blow } from '../shared/acts.ts';
+import { ACT_GROUPS, DELUGE, EARTHQUAKE, METEOR, PLAGUE_KILLS, SEA_TOP, SUPERVOLCANO, type Blow } from '../shared/acts.ts';
 import { Flag } from '../shared/earth.ts';
 import { CELLS, cellLat, cellLon } from '../shared/grid.ts';
-import type { Act, ActKind, ActRecord, ActResult } from '../shared/world.ts';
+import type { Act, ActKind, ActPreview, ActRecord, ActResult } from '../shared/world.ts';
 import { roomForPlague, sendPlague } from './disease.ts';
 import { cityLand, lowShare, refuge, retreat, seaLevel } from './future.ts';
+import { previewSend, previewTeach, send, sendRefusal, teach, teachRefusal } from './gifts.ts';
 import { SITES } from './geo.ts';
+import { breakup, breakupRefusal, merge, mergeRefusal, sizeOf, stateAt, truce, truceRefusal, war, warRefusal } from './meddling.ts';
 import { clamp, greatCircleKm, ramp } from './math.ts';
 import { fragment } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
@@ -55,7 +57,8 @@ type Powers = { [K in ActKind]: Power<Extract<Act, { kind: K }>> };
 export function applyAct(w: World, act: Act): ActResult {
   const power = POWERS[act.kind] as Power<Act> | undefined;
   if (!power) return { ok: false, reason: 'There is no such power.' };
-  if ('cell' in act && !(Number.isInteger(act.cell) && act.cell >= 0 && act.cell < CELLS)) return { ok: false, reason: 'That is not a place on Earth.' };
+  const bad = badCell(act);
+  if (bad) return { ok: false, reason: bad };
   const reason = power.refuse(w, act);
   if (reason !== null) return { ok: false, reason };
 
@@ -82,13 +85,61 @@ export function applyAct(w: World, act: Act): ActResult {
   const fallen = shake(w, before, salt + 15);
   const ruined = s.cities.filter((city) => city.ruined && stood.has(city.id)).sort((a, b) => b.peak - a.peak || a.id - b.id).map((city) => city.name);
 
-  const result = [toll(dead), ruins(ruined), fallen.length ? `${listed(fallen)} ${fallen.length > 1 ? 'fall' : 'falls'} apart.` : '', ...done.lasts].filter(Boolean).join(' ');
+  // A gift or a meddling kills nobody by itself; saying so would only be noise.
+  const told = dead < 1 && ACT_GROUPS[act.kind] !== 'wrath' ? '' : toll(dead);
+  const result = [told, ruins(ruined), fallen.length ? `${listed(fallen)} ${fallen.length > 1 ? 'fall' : 'falls'} apart.` : '', ...done.lasts].filter(Boolean).join(' ');
   event.text = `${done.deed} ${result}${first ? ' From now on nothing steers this world back towards the calendar of real history.' : ''}`;
   event.cell = done.cell;
   event.act = true;
+  event.group = ACT_GROUPS[act.kind];
   const record: ActRecord = { act: { ...act }, year: s.year, step: s.step, title: done.title, result, event: event.id };
   (s.acts ??= []).push(record);
   return { ok: true, summary: `${done.title}. ${result}`, record: { ...record, act: { ...act } }, dead: Math.round(dead), ruined };
+}
+
+/** A target that is not a cell of the grid, or null. */
+function badCell(act: Act): string | null {
+  const ok = (cell: number) => Number.isInteger(cell) && cell >= 0 && cell < CELLS;
+  if (('cell' in act && !ok(act.cell)) || ('other' in act && !ok(act.other))) return 'That is not a place on Earth.';
+  return null;
+}
+
+/** What the engine says about an act before it is done: its refusal, and in plain words who and what it concerns. Changes nothing. */
+export function previewAct(w: World, act: Act): ActPreview {
+  const power = POWERS[act.kind] as Power<Act> | undefined;
+  const none: ActPreview = { reason: null, where: '', people: 0, states: [], notes: [] };
+  if (!power) return { ...none, reason: 'There is no such power.' };
+  const bad = badCell(act);
+  if (bad) return { ...none, reason: bad };
+  const preview: ActPreview = { ...none, reason: power.refuse(w, act) };
+  if ('cell' in act) {
+    preview.where = spot(w, act.cell);
+    const p = w.geo.landOf[act.cell] >= 0 ? w.geo.prov[w.geo.landOf[act.cell]] : -1;
+    preview.people = p >= 0 ? Math.round(w.pPop[p]) : 0;
+  }
+  switch (act.kind) {
+    case 'teach':
+      previewTeach(w, act, preview);
+      break;
+    case 'send':
+      previewSend(w, act, preview);
+      break;
+    case 'war':
+    case 'merge':
+    case 'truce':
+    case 'breakup': {
+      for (const cell of 'other' in act ? [act.cell, act.other] : [act.cell]) {
+        const pol = stateAt(w, cell);
+        if (pol) preview.states.push(sizeOf(w, pol));
+      }
+      const first = stateAt(w, act.cell);
+      if (act.kind === 'truce' && first) preview.notes.push(first.wars.length ? `${first.name} is at war with ${first.wars.map((id) => w.s.polities[id - 1].name).join(', ')}.` : `${first.name} is at peace.`);
+      break;
+    }
+    default:
+      break;
+  }
+  return preview;
 }
 
 function people(w: World): number {
@@ -643,4 +694,53 @@ const smite: Power<Extract<Act, { kind: 'smite' }>> = {
   },
 };
 
-export const POWERS: Powers = { meteor, supervolcano, plague, earthquake, deluge, sea, smite };
+// ---------------------------------------------------------------- gifts
+
+const teachPower: Power<Extract<Act, { kind: 'teach' }>> = {
+  refuse: (w, act) => teachRefusal(w, act.cell, act.tech),
+  perform: (w, act) => teach(w, act, spot(w, act.cell)),
+};
+
+const sendPower: Power<Extract<Act, { kind: 'send' }>> = {
+  refuse: (w, act) => sendRefusal(w, act.cell, act.role),
+  perform: (w, act, salt) => send(w, act, salt, spot(w, act.cell)),
+};
+
+// ---------------------------------------------------------------- meddling
+
+/** The cell of a state's capital, to put its act on the map. */
+const capitalOf = (w: World, cell: number): number => {
+  const pol = stateAt(w, cell);
+  return pol ? w.cellOfProvince(pol.capital) : cell;
+};
+
+const warPower: Power<Extract<Act, { kind: 'war' }>> = {
+  refuse: (w, act) => warRefusal(w, act.cell, act.other),
+  perform: (w, act) => ({ ...war(w, act), cell: capitalOf(w, act.cell) }),
+};
+
+const truces: Power<Extract<Act, { kind: 'truce' }>> = {
+  refuse: (w, act) => truceRefusal(w, act.cell),
+  perform: (w, act) => {
+    const cell = capitalOf(w, act.cell);
+    return { ...truce(w, act), cell };
+  },
+};
+
+const breakups: Power<Extract<Act, { kind: 'breakup' }>> = {
+  refuse: (w, act) => breakupRefusal(w, act.cell),
+  perform: (w, act) => {
+    const cell = capitalOf(w, act.cell);
+    return { ...breakup(w, act), cell };
+  },
+};
+
+const merges: Power<Extract<Act, { kind: 'merge' }>> = {
+  refuse: (w, act) => mergeRefusal(w, act.cell, act.other),
+  perform: (w, act) => {
+    const cell = capitalOf(w, act.cell);
+    return { ...merge(w, act), cell };
+  },
+};
+
+export const POWERS: Powers = { meteor, supervolcano, plague, earthquake, deluge, sea, smite, teach: teachPower, send: sendPower, war: warPower, truce: truces, breakup: breakups, merge: merges };

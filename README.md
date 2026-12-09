@@ -107,12 +107,27 @@ Acting does, and says so (see the next section).
 
 ## God powers
 
-The **Powers** button (key `G`) opens a bar above the timeline with seven acts: a meteor (a
-city, a country, or an extinction), a supervolcano, a plague (you pick patient zero and how bad
-it is), an earthquake, a deluge, raising or lowering the sea, and fire from the sky on one city.
+The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,
+each in a colour of its own.
+
+- **Wrath** (coral): a meteor (a city, a country, or an extinction), a supervolcano, a plague
+  (you pick patient zero and how bad it is), an earthquake, a deluge, raising or lowering the
+  sea, and fire from the sky on one city.
+- **Gifts** (green): teach a people an invention, or hand back an art the world has lost. The
+  gift brings the arts under it that the place lacks, at most five in all, and then spreads as
+  any art does. Or send someone great, born grown where you click: a genius (the place and its
+  neighbours think of what they are ready for far sooner), a conqueror (who takes the state,
+  makes it stronger in war and marches), or a prophet (who founds or spreads a faith from
+  there). They are real people of the world, and the chronicle says at their death what they
+  left.
+- **Meddling** (blue): start a war between two states, force a truce, break up an empire of
+  four provinces or more, or merge two states that touch. A state is whoever owns the land you
+  click; a war and a merge take two clicks.
+
 Choose one, click where it falls (on the flat map or the planet; Esc cancels), read what it
-will do and who is in reach, and press Do it. The pace stays as it was. Acts are off while the
-timeline is dragged into the past and while a street is open.
+will do and who or what it concerns, and press Do it. The engine says why when it will not.
+The pace stays as it was. Acts are off while the timeline is dragged into the past and while a
+street is open.
 
 The golden rule changes with this. It used to be that watching never changes history. Now
 **the same seed, the same mode and the same acts at the same steps always give the same
@@ -132,7 +147,8 @@ A branch of a world with acts (see rewind and branch) does the acts that came be
 the steps they were done at, and none after it; an act at the very step of the branch moment is
 not done, since that step is what the branch is made from. A checkpoint is taken just before every
 act, so the world as it was before you did it is always cheap to go back to, and the Today card
-offers "Undo: branch from just before it". The engine of the powers is `src/history/gods.ts`; the numbers each power uses, which the
+offers "Undo: branch from just before it". The engine of the powers is `src/history/gods.ts`, with
+the rules of gifts and meddling in `gifts.ts` and `meddling.ts` beside it; the numbers each power uses, which the
 page quotes before you agree, are in `src/shared/acts.ts`.
 
 ## What it is not

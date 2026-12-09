@@ -166,6 +166,12 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         post({ type: 'answer', id: request.id, value: result }, []);
         break;
       }
+      case 'preview':
+        post({ type: 'answer', id: request.id, value: e.preview(request.act) }, []);
+        break;
+      case 'teachable':
+        post({ type: 'answer', id: request.id, value: e.teachable(request.cell) }, []);
+        break;
       case 'save': {
         const bytes = e.save();
         post({ type: 'answer', id: request.id, value: bytes }, [bytes.buffer as ArrayBuffer]);

@@ -2,7 +2,7 @@
 import { useState } from 'preact/hooks';
 import { TODAY, formatYear } from '../shared/time.ts';
 import type { ChronicleEvent, EventKind, Mode } from '../shared/world.ts';
-import { beforeAct, branchFromCheckpoint } from './branch.ts';
+import { ActList } from './ActList.tsx';
 import { inFamilies, worldTitle } from './branches.ts';
 import { tally } from './Chrome.tsx';
 import { ago, area, count, money, percent } from './format.ts';
@@ -194,7 +194,7 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
   const wild = world.wild;
   // The turns it has taken, with the chronicle's own telling of each so one can go and look.
   const turns = wild ? wild.forks.slice(-8).map((turn) => ({ ...turn, event: session.turning.find((e) => e.fork && e.year === turn.year) })) : [];
-  const acts = session.acts.slice(-8);
+  const acts = session.acts;
   const where = (event: ChronicleEvent): string => {
     if (event.cell < 0) return '';
     const state = session.polity(world.cells.polity[event.cell]);
@@ -244,40 +244,7 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
         {acts.length > 0 && (
           <section class="turns acts">
             <h3>What you did</h3>
-            <ul>
-              {acts.map((record) => {
-                const event = session.eventOf(record);
-                const before = beforeAct(session, record);
-                return (
-                  <li key={record.event}>
-                    <button
-                      class="link"
-                      disabled={!event || event.cell < 0}
-                      title={record.result}
-                      onClick={() => {
-                        close();
-                        session.visit(event!);
-                      }}
-                    >
-                      {record.title}
-                    </button>
-                    <span>{formatYear(record.year)}</span>
-                    {before && (
-                      <button
-                        class="link undo"
-                        title="Start a new world from the moment just before you did this, and leave this one as it is"
-                        onClick={() => {
-                          close();
-                          void branchFromCheckpoint(shell, before);
-                        }}
-                      >
-                        Undo: branch from just before it
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+            <ActList session={session} last={8} leave={close} />
           </section>
         )}
         <div class="numbers">

@@ -206,6 +206,8 @@ function tally(w: World): void {
     if (w.uses(cap, T.flight)) arms *= 1.25;
     if (w.uses(cap, T.robotics)) arms *= 1.4;
     pol.power = pow(Math.max(1, pol.pop), 0.85) * arms * (0.5 + pol.stability) * (0.75 + 0.5 * pol.martial) * Math.sqrt(pol.income / 600);
+    // A conqueror the user sent leads it (see gifts.ts).
+    if (pol.drive) pol.power *= pol.drive;
     if (w.uses(cap, T.nuclear) && pol.pop > 0.01 * s.worldPop) pol.nuclear = true;
     // How many days away a province can be and still be governed.
     let reach = 16;
@@ -566,6 +568,66 @@ function endWar(w: World, war: War): void {
   s.truces[truceKey(a.id, b.id)] = s.year + 15 + 20 * w.roll(SALT_DECLARE, war.id);
 }
 
+/** Whether two states hold land that meets, by land, river or a short hop along the coast. */
+export function touch(w: World, a: Polity, b: Polity): boolean {
+  const geo = w.geo;
+  for (let p = 0; p < geo.P; p++) {
+    if (w.owner[p] !== a.id) continue;
+    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) if (w.owner[geo.edgeTo[e]] === b.id && geo.edgeKind[e] <= EdgeKind.Coast) return true;
+  }
+  return false;
+}
+
+/**
+ * The weakest state next door that a state could fight: not its overlord, subject or kin, not
+ * already at war with it, and (if `truces`) not under a truce. Ties go to the older state.
+ */
+export function weakestNeighbour(w: World, pol: Polity, truces: boolean): Polity | undefined {
+  const geo = w.geo;
+  const s = w.s;
+  let best: Polity | undefined;
+  const seen = new Set<number>();
+  for (let p = 0; p < geo.P; p++) {
+    if (w.owner[p] !== pol.id) continue;
+    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
+      const id = w.owner[geo.edgeTo[e]];
+      if (!id || id === pol.id || seen.has(id) || geo.edgeKind[e] > EdgeKind.Coast) continue;
+      seen.add(id);
+      const them = s.polities[id - 1];
+      if (them.ended || them.government === 'colony' || related(pol, them) || atWar(pol, them)) continue;
+      const until = s.truces[truceKey(pol.id, id)];
+      if (truces && until !== undefined && until > s.year) continue;
+      if (!best || them.power < best.power || (them.power === best.power && them.id < best.id)) best = them;
+    }
+  }
+  return best;
+}
+
+/** Whether two states are bound together as one realm: one rules the other, or both have the same lord. */
+export function kin(a: Polity, b: Polity): boolean {
+  return related(a, b);
+}
+
+/** Whether two states are at war with each other. */
+export function fighting(a: Polity, b: Polity): boolean {
+  return atWar(a, b);
+}
+
+/** Ends every war a state is in, and rests it and those it fought. Says who it was at war with. */
+export function makePeace(w: World, pol: Polity): Polity[] {
+  const s = w.s;
+  const foes: Polity[] = [];
+  for (const war of s.wars.slice()) {
+    if (war.a !== pol.id && war.b !== pol.id) continue;
+    const foe = s.polities[(war.a === pol.id ? war.b : war.a) - 1];
+    if (!foes.includes(foe)) foes.push(foe);
+    endWar(w, war);
+  }
+  pol.exhaustion = 0;
+  for (const foe of foes) if (foe.wars.length === 0) foe.exhaustion = 0;
+  return foes;
+}
+
 function wars(w: World, dt: number): void {
   const s = w.s;
   for (const war of s.wars.slice()) {
@@ -783,10 +845,9 @@ function secede(w: World, pol: Polity, seed: number): void {
   w.log('state', born.pop >= 0.01 * s.worldPop ? 2 : 1, `The ${folk} of ${w.placeName(capital)} throw off the rule of ${pol.name}; ${born.ruler} founds ${born.name}.`, w.cellOfProvince(capital));
 }
 
-/** A state falls apart into successors around its largest towns. */
-export function fragment(w: World, pol: Polity): void {
+/** The towns a state would fall apart around: its capital first, then the largest far enough from the others. */
+export function fragmentSeeds(w: World, pol: Polity): number[] {
   const geo = w.geo;
-  const s = w.s;
   const mine: number[] = [];
   for (let p = 0; p < geo.P; p++) if (w.owner[p] === pol.id) mine.push(p);
   const size = (p: number) => w.cityShare[p] * w.pPop[p] + 0.01 * w.pPop[p];
@@ -797,9 +858,19 @@ export function fragment(w: World, pol: Polity): void {
     if (seeds.length >= want) break;
     if (seeds.every((other) => w.km(other, p) >= 250)) seeds.push(p);
   }
+  return seeds;
+}
+
+/** A state falls apart into successors around its largest towns. Gives back the successors. */
+export function fragment(w: World, pol: Polity): Polity[] {
+  const geo = w.geo;
+  const s = w.s;
+  const mine: number[] = [];
+  for (let p = 0; p < geo.P; p++) if (w.owner[p] === pol.id) mine.push(p);
+  const seeds = fragmentSeeds(w, pol);
   if (seeds.length < 2) {
     pol.stability = 0.4;
-    return;
+    return [];
   }
   // Each province goes with the seed it can be reached from soonest.
   const label = new Map<number, number>();
@@ -869,4 +940,5 @@ export function fragment(w: World, pol: Polity): void {
   const title = was === 'empire' ? `The ${pol.name} Empire` : pol.name;
   if (s.wild) ruinOfStates(w, pol, mine, before);
   w.log('collapse', great ? 3 : peak >= 1e6 && before >= 0.03 * s.worldPop ? 2 : 1, `${title} breaks apart. ${heirs.length} successor states rise from it, among them ${named}; ${pol.ruler} keeps only the lands around ${w.placeName(pol.capital)}.`, w.cellOfProvince(pol.capital));
+  return heirs;
 }

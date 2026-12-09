@@ -9,6 +9,13 @@
   --muted: #b5a993;
   --dim: #8a7f6c;
   --gold: #ffd66b;
+  /* The three families of the user's powers: wrath, gifts and meddling. */
+  --wrath: #ff7a59;
+  --gifts: #3fbf7f;
+  --meddling: #5b9bff;
+  --act: var(--wrath);
+  --act-soft: rgba(255, 122, 89, 0.14);
+  --act-text: #f3b7a8;
   --ink: #1f1b16;
   --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'P052', 'C059', 'Century Schoolbook', 'Noto Serif', Georgia, serif;
 }
@@ -390,16 +397,31 @@ button.link:hover:not(:disabled) {
   font-size: 15px;
   border-color: #e0a26a;
 }
+.g-wrath {
+  --act: var(--wrath);
+  --act-soft: rgba(255, 122, 89, 0.14);
+  --act-text: #f3b7a8;
+}
+.g-gifts {
+  --act: var(--gifts);
+  --act-soft: rgba(63, 191, 127, 0.15);
+  --act-text: #a9e3c4;
+}
+.g-meddling {
+  --act: var(--meddling);
+  --act-soft: rgba(91, 155, 255, 0.16);
+  --act-text: #b5cffb;
+}
 .herald.you {
   max-width: 560px;
   padding: 10px 18px 12px;
   font-size: 15px;
-  border-color: #ff7a59;
+  border-color: var(--act);
 }
 .herald.you .eyebrow {
   display: block;
   margin-bottom: 3px;
-  color: #ff7a59;
+  color: var(--act);
   font-style: normal;
 }
 .herald.fork .eyebrow {
@@ -412,7 +434,15 @@ button.link:hover:not(:disabled) {
   box-shadow: inset 3px 0 0 #e0a26a;
 }
 .event.act {
-  box-shadow: inset 3px 0 0 #ff7a59;
+  box-shadow: inset 3px 0 0 var(--act);
+}
+.turns.acts li::before {
+  content: '';
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--act);
 }
 .herald.dive {
   display: flex;
@@ -648,6 +678,10 @@ button.link:hover:not(:disabled) {
 }
 .foot > * {
   pointer-events: auto;
+}
+/* The card asking about an act takes the legend's place while it is up. */
+.foot:has(.power-card) .legend {
+  display: none;
 }
 .legend {
   display: flex;
@@ -1322,8 +1356,25 @@ kbd {
   cursor: crosshair;
 }
 .powers {
-  width: min(760px, 100%);
+  width: min(820px, 100%);
   padding: 6px 8px 7px;
+}
+.powers-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin-top: 2px;
+}
+.powers-kind {
+  min-width: 74px;
+  margin-right: 6px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: right;
+  color: var(--act);
 }
 .powers-row {
   display: flex;
@@ -1348,6 +1399,15 @@ kbd {
   color: #ff7a59;
   background: rgba(255, 122, 89, 0.14);
 }
+.powers-group button {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.powers-group button.on {
+  color: var(--act);
+  background: var(--act-soft);
+}
 .powers-hint {
   margin-top: 4px;
   font-size: 12.5px;
@@ -1361,13 +1421,44 @@ kbd {
 .powers-note {
   color: #f3b7a8;
 }
+/* The last few acts, on the bar, each with a way back. */
+.powers-done {
+  margin: 6px 4px 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--edge);
+}
+.powers-done h3 {
+  margin: 0 0 3px;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.powers-done ul {
+  flex-direction: column;
+  gap: 1px;
+}
+.powers-done li {
+  font-size: 13px;
+}
+.powers-done button.link {
+  font-size: 13px;
+}
+.turns button.link.undo {
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration-color: rgba(181, 169, 147, 0.35);
+}
 .power-card {
-  width: min(460px, 100%);
+  width: min(500px, 100%);
+  max-height: calc(100vh - 340px);
+  overflow-y: auto;
   padding: 13px 16px 14px;
-  border-color: rgba(255, 122, 89, 0.55);
+  border-color: var(--act);
 }
 .power-card .eyebrow {
-  color: #ff7a59;
+  color: var(--act);
   margin-bottom: 6px;
 }
 .power-card .choice {
@@ -1393,7 +1484,57 @@ kbd {
   height: 5px;
   margin: 0 8px 1px 0;
   border-radius: 50%;
-  background: rgba(255, 122, 89, 0.8);
+  background: var(--act);
+  opacity: 0.8;
+}
+.power-about {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--edge);
+  color: var(--text);
+}
+.power-about li::before {
+  background: var(--gold);
+}
+.arts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.art-title {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.art-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.art-list button.art {
+  padding: 2px 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+}
+.art-list button.art.on {
+  color: var(--ink);
+  background: var(--act);
+  border-color: var(--act);
+}
+.arts .out {
+  color: var(--dim);
+  font-size: 12px;
+  font-style: italic;
+}
+.art-also {
+  opacity: 0.7;
+  font-size: 11px;
 }
 .power-reach {
   margin-top: 8px;
@@ -1405,7 +1546,7 @@ kbd {
 }
 .power-error {
   margin-top: 8px;
-  color: #f3b7a8;
+  color: var(--act-text);
   font-size: 13px;
 }
 .power-actions {
@@ -1415,11 +1556,14 @@ kbd {
   margin-top: 12px;
 }
 .power-actions button.primary {
-  background: #ff7a59;
+  background: var(--act);
   color: #1f1b16;
 }
 .power-actions button.primary:hover:not(:disabled) {
-  background: #ff9378;
+  filter: brightness(1.12);
+}
+.power-actions button.primary:disabled {
+  opacity: 0.45;
 }
 
 /* Rewind and branch */
