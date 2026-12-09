@@ -218,6 +218,24 @@ export function ripeIdeas(w: World, p: number): number[] {
 
 const SALT_GENIUS = 503;
 
+/** The fewest and the most years over which a gifted age of print comes to those nobody rules. */
+const PRINT_SOONEST = 50;
+const PRINT_SLOWEST = 200;
+
+/**
+ * Call just before a hand of the user's gives the world its first printing. How far the idea
+ * still was from ripening by itself is how long its age takes to arrive, so that a gift long
+ * before its time does not remake the world in a generation, and one just before it holds
+ * nothing back.
+ */
+export function printGiven(w: World): void {
+  const s = w.s;
+  const t = T.printing;
+  let ripest = 0;
+  for (let g = 0; g < w.geo.groups; g++) ripest = Math.max(ripest, s.techRipe[t * w.geo.groups + g]);
+  s.printGift = { year: s.year, over: clamp(TECHS[t].wait - ripest, PRINT_SOONEST, PRINT_SLOWEST) };
+}
+
 /**
  * Geniuses the user has sent think of what their provinces are ready for, on top of the usual
  * way: at home one idea in about `geniusYears` years, next door less often. Each time it is the
@@ -241,6 +259,7 @@ function inspire(w: World, dt: number, live: number[]): void {
       refreshUse(w, p);
       const tech = TECHS[t];
       const first = s.techFirst[t] === null;
+      if (first && t === T.printing) printGiven(w);
       if (first) s.techFirst[t] = s.year;
       if (s.wild?.lost[t]) s.wild.lost[t] = 0;
       const name = tech.name.replace(/-/g, ' ');

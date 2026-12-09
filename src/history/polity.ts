@@ -253,6 +253,10 @@ function found(w: World, dt: number): void {
   const geo = w.geo;
   const s = w.s;
   const late = s.techFirst[T.printing] !== null;
+  // A world given its press by the user comes to its age of print slowly at first (see `printGiven`).
+  const given = s.printGift;
+  const come = given ? ramp(s.year - given.year, 0, given.over) : 1;
+  const print = come * come;
   for (let p = 0; p < geo.P; p++) {
     if (w.owner[p] || w.pPop[p] < 2000 || w.movedAt[p] === s.step) continue;
     const city = w.cityOf(p);
@@ -265,7 +269,7 @@ function found(w: World, dt: number): void {
     const biome = geo.pBiome[p];
     // Horsemen become a power only once there is iron to arm them and towns rich enough to raid.
     const riders = s.techFirst[T.iron] !== null && w.uses(p, T.riding) && w.pPop[p] >= 3000 && (biome === Biome.Steppe || biome === Biome.Desert || biome === Biome.Grassland);
-    let hazard = town ? (dt / 150) * size * (0.25 + 0.75 * ramp(density, FOUND_DENSITY, 2.5 * FOUND_DENSITY)) : riders ? dt / 250 : late && w.pPop[p] >= 1000 ? dt / 100 : 0;
+    let hazard = town ? (dt / 150) * size * (0.25 + 0.75 * ramp(density, FOUND_DENSITY, 2.5 * FOUND_DENSITY)) : riders ? dt / 250 : late && w.pPop[p] >= 1000 ? (dt / 100) * print : 0;
     if (hazard === 0) continue;
     // Next door to a state, a town is more likely to be drawn into it than to found its own.
     for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
