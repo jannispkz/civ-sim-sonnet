@@ -6,7 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, NotableRole } from '../shared/world.ts';
+import type { ActRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, NotableRole } from '../shared/world.ts';
 import type { Future } from './future.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
@@ -87,8 +87,12 @@ export interface City {
   at?: number;
   /** Under water: nobody comes back. */
   lost?: boolean;
-  /** Wild worlds only: year an atomic bomb fell on it. */
+  /** Wild worlds only: year an atomic bomb, or fire from the sky, fell on it. */
   scorched?: number;
+  /** The fire was the user's, not a bomb. */
+  struck?: boolean;
+  /** Flattened by something the user did: it stays a ruin, and without walls, until this year. */
+  razed?: number;
 }
 
 export interface War {
@@ -136,6 +140,8 @@ export interface Disease {
   modern?: boolean;
   /** Wild worlds only: one of the great dyings. */
   great?: boolean;
+  /** The user sent it. */
+  act?: boolean;
 }
 
 export interface Wave {
@@ -219,6 +225,14 @@ export interface Named {
   future?: Future;
   /** Present only in a world where anything can happen. Saves from before it are real history. */
   wild?: Wild;
+  // What the user has done (see gods.ts). All absent until the first act.
+  acts?: ActRecord[];
+  /** No dying brings the world below `floor` people until `until`: a god can ruin it, not empty it. */
+  mercy?: { floor: number; until: number };
+  /** Metres the user has raised the sea, on top of what the climate has done. */
+  tide?: number;
+  /** Floods that have not drained yet: pairs of land index and 0 to 255 under water. */
+  deluges?: { start: number; until: number; water: number[] }[];
 }
 
 type TypedArray = Float32Array | Uint8Array | Uint16Array | Uint32Array | Int32Array | Int16Array;

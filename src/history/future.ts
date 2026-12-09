@@ -271,10 +271,15 @@ function climate(w: World, dt: number): void {
   }
 }
 
+/** Metres the sea stands above where it was: what the climate has done, and what the user has. */
+export function seaLevel(w: World): number {
+  return (w.s.future?.sea ?? 0) + (w.s.tide ?? 0);
+}
+
 /** Share of a land cell the sea would take with no wall in the way. */
-function lowShare(w: World, l: number): number {
+export function lowShare(w: World, l: number): number {
   const geo = w.geo;
-  const rise = w.s.future!.sea - 0.1;
+  const rise = seaLevel(w) - 0.1;
   if (rise <= 0 || !geo.coastal[l]) return 0;
   const height = Math.max(0, w.earth.elevation[geo.cellOf[l]]);
   return Math.min(0.92, (rise / (height + 2.5)) * 0.9 * (0.5 + w.fixed(SALT_LOW, l)));
@@ -289,14 +294,15 @@ function flood(w: World): void {
   const s = w.s;
   const geo = w.geo;
   const f = s.future!;
-  if (f.sea < 0.2) return;
+  const level = seaLevel(w);
+  if (level < 0.2) return;
   const held = new Set<number>();
   for (const city of s.cities) {
     if (city.ruined || city.pop < 15000) continue;
     const l = cityLand(w, city);
     if (city.wall !== undefined && city.wall > 0) defend(w, city, l);
     else if (!city.afloat && lowShare(w, l) >= 0.12) answerTheSea(w, city, l);
-    if ((city.wall ?? 0) > f.sea) held.add(cityLand(w, city));
+    if ((city.wall ?? 0) > level) held.add(cityLand(w, city));
   }
   let moved = 0;
   for (let l = 0; l < geo.n; l++) {
@@ -321,7 +327,7 @@ function flood(w: World): void {
 }
 
 /** The dryest ground next to a cell, or failing that the highest of its province. */
-function refuge(w: World, l: number): number {
+export function refuge(w: World, l: number): number {
   const geo = w.geo;
   let best = -1;
   let height = -Infinity;
@@ -353,8 +359,6 @@ function weight(w: World, city: City, first: string): 1 | 2 | 3 {
 }
 
 function answerTheSea(w: World, city: City, l: number): void {
-  const s = w.s;
-  const f = s.future!;
   const p = (city.site / SITES) | 0;
   const income = w.income[p];
   const r = w.roll(SALT_CITY, city.id);
@@ -365,7 +369,7 @@ function answerTheSea(w: World, city: City, l: number): void {
     w.log('climate', level, `${city.name} does not retreat from the sea: it unmoors. Whole districts of ${round(city.pop)} people now ride the water on floating foundations.`, cell);
   } else if (income > 7000 && r < 0.8) {
     const level = weight(w, city, 'seawall');
-    city.wall = f.sea + 0.8 + 1.8 * w.roll(SALT_CITY, city.id, 1);
+    city.wall = seaLevel(w) + 0.8 + 1.8 * w.roll(SALT_CITY, city.id, 1);
     w.log('climate', level, `${city.name} shuts out the sea behind a great wall. The ${round(city.pop)} people inside now live below the tide.`, cell);
   } else if (r < 0.9 || lowShare(w, l) > 0.35) {
     retreat(w, city, l);
@@ -373,12 +377,12 @@ function answerTheSea(w: World, city: City, l: number): void {
 }
 
 function defend(w: World, city: City, l: number): void {
-  const f = w.s.future!;
+  const level = seaLevel(w);
   const p = (city.site / SITES) | 0;
-  if (city.wall! > f.sea) return;
+  if (city.wall! > level) return;
   const cell = w.geo.cellOf[l];
   if (w.income[p] > 12000 && w.roll(SALT_CITY, city.id, 2) < 0.65) {
-    city.wall = f.sea + 1.2 + 2 * w.roll(SALT_CITY, city.id, 3);
+    city.wall = level + 1.2 + 2 * w.roll(SALT_CITY, city.id, 3);
     if (city.pop >= 2.5e6) w.log('climate', 1, `${city.name} raises its sea wall again, higher than the towers of old cathedrals.`, cell);
     return;
   }
@@ -390,8 +394,8 @@ function defend(w: World, city: City, l: number): void {
   retreat(w, city, l);
 }
 
-/** A city gives up its shore: to higher ground in its own province, or for good. */
-function retreat(w: World, city: City, l: number): void {
+/** A city gives up its shore: to higher ground in its own province, or for good. `quiet` leaves the telling to the caller. */
+export function retreat(w: World, city: City, l: number, quiet = false): void {
   const geo = w.geo;
   const p = (city.site / SITES) | 0;
   let best = -1;
@@ -410,19 +414,19 @@ function retreat(w: World, city: City, l: number): void {
   const size = city.pop;
   const old = city.name;
   if (best < 0) {
-    const level = weight(w, city, 'drownedCity');
+    const level = quiet ? 1 : weight(w, city, 'drownedCity');
     city.lost = true;
     city.ruined = true;
     city.pop = 0;
     city.spaceport = false;
-    w.log('climate', level, `${old}, home to ${round(size)}, is given up to the sea. There is no higher ground to carry it to.`, cell);
+    if (!quiet) w.log('climate', level, `${old}, home to ${round(size)}, is given up to the sea. There is no higher ground to carry it to.`, cell);
     return;
   }
-  const level = weight(w, city, 'retreat');
+  const level = quiet ? 1 : weight(w, city, 'retreat');
   city.at = best;
   city.vigor = Math.max(0.2, city.vigor * 0.75);
   if (!city.name.startsWith('New ')) city.name = `New ${city.name}`;
-  w.log('climate', level, `${old} is moving inland, street by street. Its ${round(size)} people call the new town ${city.name}.`, geo.cellOf[best]);
+  if (!quiet) w.log('climate', level, `${old} is moving inland, street by street. Its ${round(size)} people call the new town ${city.name}.`, geo.cellOf[best]);
 }
 
 function taken(w: World, p: number, l: number): boolean {
@@ -751,11 +755,11 @@ function ageName(w: World): string {
   const s = w.s;
   const f = s.future!;
   if (f.mars > 1e6) return f.marsFree ? 'The age of two worlds' : 'The Martian age';
-  if (f.sea > 4) return 'The drowned coasts';
+  if (seaLevel(w) > 4) return 'The drowned coasts';
   if (f.share.neural > 0.4) return 'The linked age';
   if (f.share.fusion > 0.4) return 'The age of fusion';
   if (f.mars > 0) return 'The first Martians';
-  if (f.sea > 1.5) return 'The rising seas';
+  if (seaLevel(w) > 1.5) return 'The rising seas';
   if (s.warming > 2.2) return 'The hot century';
   if (f.share.robotics > 0.35) return 'The age of machines';
   if (f.moonBase) return 'The space age';
@@ -766,7 +770,7 @@ export function futureInfo(w: World): FutureInfo {
   const f = w.s.future!;
   return {
     age: ageName(w),
-    seaRise: f.sea,
+    seaRise: seaLevel(w),
     displaced: Math.round(f.displaced),
     orbit: Math.round(f.orbit),
     moon: Math.round(f.moon),

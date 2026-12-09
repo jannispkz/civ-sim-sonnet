@@ -134,6 +134,13 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
       case 'somewhere':
         post({ type: 'answer', id: request.id, value: e.somewhere(request.salt) }, []);
         break;
+      case 'act': {
+        const result = e.act(request.act);
+        // The page sees what it did at once, and the answer comes after the snapshot that shows it.
+        if (result.ok) send(true);
+        post({ type: 'answer', id: request.id, value: result }, []);
+        break;
+      }
       case 'save': {
         const bytes = e.save();
         post({ type: 'answer', id: request.id, value: bytes }, [bytes.buffer as ArrayBuffer]);

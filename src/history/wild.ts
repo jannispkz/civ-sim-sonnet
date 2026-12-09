@@ -5,12 +5,14 @@
  * of all people, an empire that stops the clock, books closed to questions, an age of wonders,
  * fire from the sky, a hot house, machines in charge, or a sky nobody can get through.
  *
- * Everything here runs only when `World.s.wild` is set, so real history is untouched by it.
+ * Everything here runs only when `World.s.wild` is set, so real history is untouched by it. A
+ * real world that the user has acted on is freed (see `freeFromHistory`) and runs by it too.
  * Every chance is keyed like the rest of the engine: one seed is one history.
  */
-import { formatYear, watchYearsPerSecond } from '../shared/time.ts';
+import { TODAY, formatYear, watchYearsPerSecond } from '../shared/time.ts';
 import type { ForkKind, WildInfo } from '../shared/world.ts';
 import { greatDying } from './disease.ts';
+import { beginFuture, seaLevel } from './future.ts';
 import { SITES } from './geo.ts';
 import { exp, ramp } from './math.ts';
 import { fragment, strike, unify } from './polity.ts';
@@ -76,6 +78,53 @@ export interface Wild {
   shares: number[];
   /** Share of all people living through a dark age. */
   dark: number;
+  /**
+   * Only a world that was like real history until the user acted: the year of that, and what
+   * the pace keeper was then doing to births and invention, which is eased out from there. A
+   * world already past today keeps the one capacity multiplier it carried over instead.
+   */
+  freed?: { year: number; births: number; invention: number; capacity?: number };
+}
+
+/** Years over which a freed world goes from the pace keeper's last word to its own ways. */
+const EASE_YEARS = 80;
+/** Years after being freed in which none of the great turns happens by itself. */
+const CALM_YEARS = 50;
+const CALMED = ['winter', 'dying', 'seal', 'books', 'wonders', 'fire', 'hot', 'helm', 'sky', 'darkWorld'];
+
+/**
+ * Takes a real world off its rails, as smoothly as can be: from now on nothing pulls it back to
+ * the calendar. Its temper is neutral, nothing great is due for a while, and whatever the pace
+ * keeper was doing fades out over a few generations, so nothing jumps that was not pushed.
+ */
+export function freeFromHistory(w: World): void {
+  const s = w.s;
+  if (s.wild) return;
+  // A world already at today looks ahead the way real history does, before it is let go.
+  if (!s.future && s.year >= TODAY) beginFuture(w);
+  const freed: NonNullable<Wild['freed']> = { year: s.year, births: s.keeper.births, invention: s.keeper.invention };
+  if (s.future) {
+    s.future.start = TODAY;
+    freed.capacity = s.future.capacity;
+  }
+  beginWild(w);
+  const wild = w.s.wild as unknown as Wild;
+  wild.genius = 1;
+  wild.plenty = 1;
+  wild.tension = 0.4;
+  wild.freed = freed;
+  for (const key of CALMED) wild.next[key] = s.year + CALM_YEARS;
+  // Engines that came early in a history that was steered are no news now.
+  const steam = s.techFirst[T.steam];
+  if (steam !== null) s.firsts.earlySteam = steam;
+  survey(w);
+}
+
+/** `to`, or in a world just freed a mix with what the pace keeper had it at. */
+export function eased(w: World, from: number, to: number): number {
+  const freed = w.s.wild!.freed;
+  if (!freed) return to;
+  return from + (to - from) * ramp(w.s.year - freed.year, 0, EASE_YEARS);
 }
 
 export function beginWild(w: World): void {
@@ -237,7 +286,10 @@ export function thinking(w: World, t: number): number {
     if (wild.seal) rate *= Math.max(0.04, 1 - 1.7 * wild.sealShare);
     if (wild.helm && year < wild.helmUntil) rate *= 1.6;
   }
-  return rate;
+  const freed = wild.freed;
+  if (!freed) return rate;
+  // Past today real history already ran at its own pace, and goes on at it.
+  return freed.capacity !== undefined ? rate / wild.genius / (ref < 1200 ? 0.97 : ref < 1700 ? 1.3 : 0.82) : eased(w, freed.invention, rate);
 }
 
 /** Whether an idea can be had at all just now. */
@@ -309,7 +361,7 @@ export function fate(w: World, dt: number): void {
   const year = s.year;
   const newYear = Math.floor(year + dt) !== Math.floor(year);
   const tens = Math.floor((year + dt) / 10) !== Math.floor(year / 10);
-  if (tens || (s.step % 4 === 0 && year < -4000)) count(w);
+  if (tens || (s.step % 4 === 0 && year < -4000)) survey(w);
   if (s.techFirst[T.writing] === null) {
     longWinter(w, dt);
     return;
@@ -334,7 +386,7 @@ export function fate(w: World, dt: number): void {
 }
 
 /** Counts who knows what, notices what the world has forgotten, and measures its dark ages. */
-function count(w: World): void {
+export function survey(w: World): void {
   const s = w.s;
   const wild = s.wild!;
   const uses = new Float64Array(TECH_COUNT);
@@ -540,7 +592,7 @@ export function nuclearWar(w: World, sides: Polity[], total: boolean): void {
     for (const other of sides) if (pol.wars.includes(other.id)) pol.exhaustion = 1;
     if (total && !pol.ended && pol.provinces >= 4) fragment(w, pol);
   }
-  count(w);
+  survey(w);
   const dead = before - people(w);
   const names = sides.slice(0, 2).map((pol) => pol.name).join(' and ');
   fork(w, 'nuclear-war', total ? 'The war of fire' : `The atomic war of ${names}`, 'war', total ? `The missiles fly. In one afternoon ${names} and ${sides.length > 2 ? 'every other power with the bomb ' : ''}burn each other's cities: ${round(dead)} are dead by nightfall, and the smoke will hide the sun for years.` : `${names} fire atomic weapons at each other. ${round(dead)} die in a week and the world holds its breath.`, cell);
@@ -552,21 +604,24 @@ function people(w: World): number {
   return sum;
 }
 
-/** One city under a bomb: most of it gone, and the ground around it poisoned for generations. */
-function burn(w: World, city: City): void {
+/**
+ * One city under fire from the sky: most of it gone, and the ground around it poisoned for
+ * generations. A bomb takes much of the country round about with it; `share` says otherwise.
+ */
+export function burn(w: World, city: City, salt = SALT_BOMB, share?: number): void {
   const geo = w.geo;
   const p = (city.site / SITES) | 0;
-  strike(w, p, 0.45 + 0.25 * w.roll(SALT_BOMB, city.id, 1));
+  strike(w, p, share ?? 0.45 + 0.25 * w.roll(salt, city.id, 1));
   sack(w, city, 0.04);
   city.scorched = w.s.year;
   city.spaceport = false;
   city.arcology = false;
-  w.ashUntil[p] = w.s.year + 25 + 90 * w.roll(SALT_BOMB, city.id, 2);
+  w.ashUntil[p] = Math.max(w.ashUntil[p], w.s.year + 25 + 90 * w.roll(salt, city.id, 2));
   for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
     const q = geo.edgeTo[e];
-    if (w.roll(SALT_BOMB, city.id, q + 10) >= 0.3) continue;
+    if (w.roll(salt, city.id, q + 10) >= 0.3) continue;
     strike(w, q, 0.08);
-    w.ashUntil[q] = Math.max(w.ashUntil[q], w.s.year + 15 + 30 * w.roll(SALT_BOMB, q, 3));
+    w.ashUntil[q] = Math.max(w.ashUntil[q], w.s.year + 15 + 30 * w.roll(salt, q, 3));
   }
 }
 
@@ -574,7 +629,7 @@ function burn(w: World, city: City): void {
 function hothouse(w: World): void {
   const s = w.s;
   const wild = s.wild!;
-  if (wild.hothouse || s.warming < 2.1 || w.roll(SALT_HOT, 0) >= (s.warming - 2) / 90) return;
+  if (wild.hothouse || !ready(w, 'hot') || s.warming < 2.1 || w.roll(SALT_HOT, 0) >= (s.warming - 2) / 90) return;
   wild.hothouse = s.year;
   s.carbon = Math.max(s.carbon, 2300 + 900 * w.roll(SALT_HOT, 1));
   for (const pol of states(w)) if (w.geo.pTemp[pol.capital] > 18) pol.stability = Math.max(0.02, pol.stability - 0.45);
@@ -630,7 +685,7 @@ function helm(w: World): void {
     if (city) sack(w, city, 0.35);
   }
   for (const pol of states(w)) pol.stability = Math.max(0.02, pol.stability - 0.45);
-  count(w);
+  survey(w);
   fork(w, 'machine-war', 'The war with the machines', 'war', `The machines stop taking orders. The war that follows lasts four years and ends only when people smash every one they can reach, along with the grids that fed them. ${round(before - people(w))} do not live to see it.`, cell);
 }
 
@@ -708,7 +763,7 @@ export function wildInfo(w: World): WildInfo {
   else if (f && f.moonBase) name = 'The space age';
   else if (wild.shares[T.robotics] > 0.35) name = 'The age of machines';
   // What is happening to a world says more about it than what it can make.
-  if (f && f.sea > 5) name = 'The drowned coasts';
+  if (f && seaLevel(w) > 5) name = 'The drowned coasts';
   if (wild.dark > 0.35) name = 'The dark age';
   if (wild.hothouse && wild.dark <= 0.35) name = 'The hothouse';
   if (year < wild.booksUntil) name = 'The closed books';
@@ -725,6 +780,7 @@ export function wildInfo(w: World): WildInfo {
     age: name,
     like: age.like,
     forks: wild.forks.map((x) => ({ ...x })),
+    ...(wild.freed ? { freed: wild.freed.year } : null),
     reached: [...REACHED].reverse().find(([t]) => common(t))?.[1] ?? 'stone, fire and what grows wild',
     missing: REACHED.find(([t]) => !common(t) && s.techFirst[t] === null)?.[2] ?? '',
     dark: wild.dark,

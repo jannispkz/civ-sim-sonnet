@@ -1,5 +1,5 @@
 /** Messages between the page (client.ts) and the worker that runs the history (host.ts). */
-import type { ChronicleEvent, HistoryStatus, Mode, Pace, PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import type { Act, ActResult, ChronicleEvent, HistoryStatus, Mode, Pace, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 
 export type Request =
   | { type: 'start'; seed: string; mode?: Mode; saved?: Uint8Array }
@@ -7,12 +7,13 @@ export type Request =
   | { type: 'advance'; id: number; year: number }
   | { type: 'place'; id: number; cell: number }
   | { type: 'somewhere'; id: number; salt: number }
-  | { type: 'save'; id: number };
+  | { type: 'save'; id: number }
+  | { type: 'act'; id: number; act: Act };
 
 export type Reply =
   /** The world moved on, or its pace changed. The first one after `start` always carries a snapshot. */
   | { type: 'update'; status: HistoryStatus; snapshot?: WorldSnapshot; events?: ChronicleEvent[] }
-  | { type: 'answer'; id: number; value: PlaceContext | number | Uint8Array | null }
+  | { type: 'answer'; id: number; value: PlaceContext | ActResult | number | Uint8Array | null }
   /** `id` is absent when the worker could not start at all. */
   | { type: 'failed'; id?: number; message: string };
 

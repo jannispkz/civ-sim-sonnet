@@ -35,6 +35,7 @@ export const KIND_NAMES: Record<EventKind, string> = {
   milestone: 'Milestone',
   climate: 'Climate',
   space: 'Space',
+  act: 'You',
 };
 
 export function Chronicle({ session }: { session: Session }) {

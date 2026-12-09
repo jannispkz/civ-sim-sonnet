@@ -3,15 +3,17 @@
  * or cameras; `host.ts` runs it in a worker, and tests and scripts run it directly.
  *
  * Reading (snapshots, places, the hash) never changes it, and every chance in it is keyed to
- * what it decides, so one seed is one history.
+ * what it decides, so one seed is one history. The one way to change it is `act`, which the world
+ * writes down: one seed, one mode and the same acts at the same steps are one history.
  */
 import type { Earth } from '../shared/earth.ts';
 import { Flag } from '../shared/earth.ts';
 import { TODAY } from '../shared/time.ts';
-import type { ChronicleEvent, Mode, PlaceContext, WorldSnapshot, WorldStats } from '../shared/world.ts';
+import type { Act, ActRecord, ActResult, ChronicleEvent, Mode, PlaceContext, WorldSnapshot, WorldStats } from '../shared/world.ts';
 import { colour } from './chronicle.ts';
 import { faiths, firstPeoples, peoples } from './culture.ts';
 import { harvests, plagues } from './disease.ts';
+import { applyAct } from './gods.ts';
 import { grow, migrate, recomputeCapacity, refreshUse, spreadFarming } from './field.ts';
 import { beginFuture, beginModern, future } from './future.ts';
 import { discover, keepPace, spread } from './knowledge.ts';
@@ -31,6 +33,7 @@ const SALT_START = 1;
 
 export interface Engine {
   readonly seed: string;
+  /** 'wild' for a world where anything can happen from the start; one that began like real history stays 'real', even once the user has freed it. */
   readonly mode: Mode;
   readonly world: World;
   /** Milliseconds spent in each part of the step so far, for tuning. */
@@ -43,6 +46,8 @@ export interface Engine {
   step(): void;
   /** Steps until the year is reached; it may pass today. */
   advanceTo(year: number): void;
+  /** Does something to the world, between two steps. A refused act changes nothing. */
+  act(act: Act): ActResult;
   snapshot(): WorldSnapshot;
   stats(): WorldStats;
   place(cell: number): PlaceContext;
@@ -152,7 +157,9 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
 
   return {
     seed,
-    mode: w.s.wild ? 'wild' : 'real',
+    get mode(): Mode {
+      return w.s.wild && !w.s.wild.freed ? 'wild' : 'real';
+    },
     world: w,
     timings,
     get year() {
@@ -168,6 +175,7 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
     advanceTo(year: number) {
       while (w.s.year < year) step();
     },
+    act: (act: Act) => applyAct(w, act),
     snapshot: () => snapshot(w),
     stats: () => worldStats(w),
     place: (cell: number) => place(w, cell),
@@ -205,7 +213,7 @@ function hashWorld(w: World): number {
   };
   for (const [name, array] of w.arrays()) {
     // Nothing is under the sea before today, and leaving that out keeps the fingerprints of the past as they were.
-    if (name === 'drowned' && !w.s.future) continue;
+    if (name === 'drowned' && !w.s.future && !w.s.acts) continue;
     if ((name === 'darkUntil' || name === 'ashUntil') && !w.s.wild) continue;
     // Whole words where the array allows it (all of them are allocated on word boundaries), then the tail.
     const words = new Uint32Array(array.buffer, array.byteOffset, array.byteLength >> 2);
@@ -225,5 +233,24 @@ function hashWorld(w: World): number {
     eat(pol.capital);
     eat(Math.round(pol.stability * 1e6));
   }
+  // What the user has done, when there is anything: each act with its place in the history.
+  for (const record of s.acts ?? []) {
+    eat(record.step);
+    for (const ch of JSON.stringify(record.act)) eat(ch.charCodeAt(0));
+  }
   return h >>> 0;
+}
+
+/**
+ * Does to a fresh engine what was done to another: runs it to each act's step and applies the
+ * act there. The two worlds are then the same world. Stops with the last act, at its step.
+ * Throws if an act is refused, which can only happen if the engine is not the one that did them.
+ */
+export function replayActs(engine: Engine, records: readonly ActRecord[]): void {
+  for (const record of records) {
+    while (engine.world.s.step < record.step) engine.step();
+    if (engine.world.s.step !== record.step) throw new Error(`the world is already past step ${record.step}`);
+    const result = engine.act(record.act);
+    if (!result.ok) throw new Error(`cannot do the act at step ${record.step} again: ${result.reason}`);
+  }
 }

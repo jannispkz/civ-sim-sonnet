@@ -387,6 +387,7 @@ describe('the atlas interface', () => {
           client.status = { ...client.status, pace };
         },
         advanceTo: async () => {},
+        act: async () => ({ ok: false, reason: 'not here' }),
         place: () => session().history.place(0),
         somewhere: async () => 0,
         save: async () => new Uint8Array(),

@@ -163,6 +163,9 @@ export function exampleHistory(index: number, seed = 'hearth-street'): HistoryCl
       snapshot.year = year;
       for (const f of listeners) f({ status, snapshot });
     },
+    async act() {
+      return { ok: false as const, reason: 'These examples are not a world to change.' };
+    },
     async place(cell) {
       const p = examplePlace(index, status.year, cell, seed);
       if (cell !== examples[index].cell) {

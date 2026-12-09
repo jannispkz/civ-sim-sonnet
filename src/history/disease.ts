@@ -4,6 +4,7 @@
  * in spells a few years long over regions about a thousand kilometres across, and now and then
  * a distant eruption cools the whole world.
  */
+import type { PlagueSeverity } from '../shared/world.ts';
 import { MAX_DISEASES } from './world.ts';
 import type { Disease, Wave, World } from './world.ts';
 import { clamp, ramp } from './math.ts';
@@ -143,6 +144,38 @@ export function greatDying(w: World): boolean {
   return true;
 }
 
+/** What the user's sickness is like by how hard it was asked to be: the share it kills of those who never met it. */
+const SENT: Record<PlagueSeverity, { virgin: number; seasoned: number; shaken: number }> = {
+  mild: { virgin: 0.07, seasoned: 0.012, shaken: 0.04 },
+  bad: { virgin: 0.24, seasoned: 0.03, shaken: 0.12 },
+  terrible: { virgin: 0.55, seasoned: 0.05, shaken: 0.22 },
+};
+
+/** Whether another sickness can be let loose just now. */
+export function roomForPlague(w: World): boolean {
+  const s = w.s;
+  return s.diseases.length < MAX_DISEASES || s.diseases.some((d) => !s.waves.some((wave) => wave.disease === d.id));
+}
+
+/**
+ * A sickness the user sends: it begins where they say and from there travels like any other.
+ * `salt` tells it apart from every other. Gives back its name.
+ */
+export function sendPlague(w: World, origin: number, severity: PlagueSeverity, salt: number): string {
+  const s = w.s;
+  const kind = SENT[severity];
+  const id = freeSlot(w);
+  const rng = w.rng(SALT_NAME, salt);
+  const city = w.cityOf(origin);
+  const home = city ? city.name : (s.cultures[w.culture[origin] - 1]?.name ?? 'Strange');
+  const name = severity === 'mild' ? `the ${home} ${KINDS[rng.int(KINDS.length)]}` : GREAT_NAMES[rng.int(GREAT_NAMES.length)];
+  const disease: Disease = { id, name, born: s.year, virgin: kind.virgin, seasoned: kind.seasoned, lastWave: s.year, modern: true, act: true, ...(severity === 'mild' ? null : { great: true }) };
+  s.diseases[id] = disease;
+  for (const pid of s.alive) s.polities[pid - 1].stability = Math.max(0.02, s.polities[pid - 1].stability - kind.shaken);
+  startWave(w, disease, origin, 1);
+  return name;
+}
+
 /** Known diseases flare up again, a generation or more apart. */
 function outbreaks(w: World, dt: number): void {
   const s = w.s;
@@ -238,6 +271,11 @@ function closeWave(w: World, wave: Wave): void {
   const share = wave.deaths / Math.max(1, s.worldPop + wave.deaths);
   const cell = w.cellOfProvince(wave.origin);
   const from = w.placeName(wave.origin);
+  // What the user began is told to its end, however small it turned out.
+  if (disease.act && s.year - disease.born < 30) {
+    w.log('plague', 3, `${cap(disease.name)}, which you set loose at ${from}, has run its course through ${wave.reached} ${wave.reached === 1 ? 'province' : 'provinces'}: about ${round(wave.deaths)} died of it.`, cell);
+    return;
+  }
   if (wave.crossed && wave.fresh > 0.3 * wave.deaths && wave.fresh > 20000) {
     const first = s.firsts.virginSoil === undefined;
     if (first) s.firsts.virginSoil = s.year;
