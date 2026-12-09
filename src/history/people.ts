@@ -72,7 +72,7 @@ function reign(w: World, record: NotableRecord) {
  */
 export function lengthen(w: World, id: number, years: number, oldest: number): number {
   const record = w.s.notables[id - 1];
-  if (!record || record.died >= 0) return 0;
+  if (!record || record.died !== -1) return 0;
   const later = Math.max(record.dies, Math.min(record.dies + years, record.born + oldest));
   const added = later - record.dies;
   record.dies = later;
@@ -85,7 +85,7 @@ export function lengthen(w: World, id: number, years: number, oldest: number): n
 /** Takes back the years `lengthen` gave; one who has outlived the years they had before dies by `soon`. */
 export function shorten(w: World, id: number, soon: number): void {
   const record = w.s.notables[id - 1];
-  if (!record || record.died >= 0 || !record.granted) return;
+  if (!record || record.died !== -1 || !record.granted) return;
   const was = record.dies - record.granted;
   record.dies = Math.min(record.dies, was > w.s.year ? was : soon);
   record.granted = undefined;
@@ -99,7 +99,7 @@ export function shorten(w: World, id: number, soon: number): void {
  */
 export function hasten(w: World, id: number, when: number): boolean {
   const record = w.s.notables[id - 1];
-  if (!record || record.died >= 0 || record.dies <= when) return false;
+  if (!record || record.died !== -1 || record.dies <= when) return false;
   record.reprieve = record.dies;
   record.dies = when;
   record.doomed = true;
@@ -111,7 +111,7 @@ export function hasten(w: World, id: number, when: number): boolean {
 /** Lifts what `hasten` did: they die when they were going to before it. */
 export function spare(w: World, id: number): void {
   const record = w.s.notables[id - 1];
-  if (!record || record.died >= 0 || !record.doomed || record.reprieve === undefined) return;
+  if (!record || record.died !== -1 || !record.doomed || record.reprieve === undefined) return;
   record.dies = Math.max(record.dies, record.reprieve);
   record.doomed = undefined;
   record.reprieve = undefined;

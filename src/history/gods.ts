@@ -682,7 +682,8 @@ const fate: Power<Extract<Act, { kind: 'fate' }>> = {
     if (act.notable !== undefined) {
       const n = w.s.notables[act.notable - 1];
       if (!n || n.name !== act.name) return 'That is not who they are.';
-      if (n.died >= 0 || n.dies <= w.s.year) return `${n.name} is dead.`;
+      // One whose death is due but not yet told is still alive to the page, and a long life can still save them.
+      if (n.died !== -1) return `${n.name} is dead.`;
     }
     return null;
   },

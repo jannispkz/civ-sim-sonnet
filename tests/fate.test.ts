@@ -275,7 +275,10 @@ describe('a fate as an act of the history', () => {
     expect(cursed.ok).toBe(true);
     expect(two.dies).toBeLessThanOrEqual(year + EARLY_DEATH_SOONEST + EARLY_DEATH_WITHIN);
     e.advanceTo(year + 6);
+    // Years before the common era are negative: -1 alone means alive.
+    expect(two.died).not.toBe(-1);
     expect(two.died).toBeGreaterThanOrEqual(Math.floor(year));
+    expect(two.died).toBeLessThanOrEqual(year + EARLY_DEATH_SOONEST + EARLY_DEATH_WITHIN);
     expect(e.events.some((x) => x.text === `${two.name} dies, as you willed.`)).toBe(true);
     expect(e.notable(two.id)?.died).toBe(two.died);
     expect(one.died).toBe(-1);
