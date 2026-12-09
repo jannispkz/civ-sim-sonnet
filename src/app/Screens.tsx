@@ -2,15 +2,23 @@
 import { useState } from 'preact/hooks';
 import { TODAY, formatYear } from '../shared/time.ts';
 import type { ChronicleEvent, EventKind, Mode } from '../shared/world.ts';
+import { inFamilies, worldTitle } from './branches.ts';
 import { tally } from './Chrome.tsx';
 import { ago, area, count, money, percent } from './format.ts';
 import { useStore } from './hooks.ts';
 import type { Session, Shell } from './session.ts';
+import type { WorldMeta } from './storage.ts';
 
 export const MODES: { mode: Mode; title: string; text: string }[] = [
   { mode: 'wild', title: 'Anything can happen', text: 'Nobody steers. Knowledge can be lost, wars can go atomic, and 2026 may still ride horses.' },
   { mode: 'real', title: 'Like real history', text: 'People and inventions keep close to the real dates. Names, states and wars are new.' },
 ];
+
+/** The five most recent worlds with their branches under them. */
+function listed(worlds: readonly WorldMeta[]) {
+  let roots = 0;
+  return inFamilies(worlds).filter((row) => (roots += row.depth === 0 ? 1 : 0) <= 5);
+}
 
 const SEEDS = ['hearth', 'ember', 'saltmarsh', 'loom', 'kiln', 'granary', 'ford', 'meridian', 'lantern', 'harvest', 'obsidian', 'monsoon', 'caravan', 'estuary', 'threshing', 'solstice'];
 
@@ -74,10 +82,10 @@ export function StartScreen({ shell }: { shell: Shell }) {
           <section class="saved">
             <h3>Continue a saved world</h3>
             <ul>
-              {shell.worlds.slice(0, 5).map((world) => (
-                <li key={world.id}>
+              {listed(shell.worlds).map(({ world, depth }) => (
+                <li key={world.id} class={depth > 0 ? 'branch' : ''} style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 18}px` } : undefined}>
                   <button class="world" onClick={() => void shell.resume(world.id)} disabled={busy}>
-                    <strong>{world.seed}</strong>
+                    <strong>{world.parent ? (depth > 0 ? `Branch from ${formatYear(world.parent.year)}` : worldTitle(world)) : world.seed}</strong>
                     <span>
                       {world.finished && world.year < TODAY + 1 ? 'Reached today' : formatYear(world.year)}, {count(world.population)} people
                     </span>

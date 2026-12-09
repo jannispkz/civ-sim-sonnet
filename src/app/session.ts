@@ -10,10 +10,11 @@ import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
 import type { ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
+import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
-import type { SavedWorld, Vault, WorldMeta } from './storage.ts';
+import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import { createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
@@ -29,7 +30,7 @@ export class Store {
 }
 
 export type CardKind = 'state' | 'faith' | 'culture';
-export type Sheet = 'stats' | 'people' | 'help' | 'menu';
+export type Sheet = 'stats' | 'people' | 'help' | 'menu' | 'compare';
 export type Importance = 1 | 2 | 3;
 
 export interface Selection {
@@ -70,6 +71,14 @@ export class Session {
   readonly seed: string;
   readonly keyframes: Keyframes;
   readonly series: Series;
+  /** Engine saves along the way, for going back (see `branch.ts`). */
+  readonly checkpoints: Checkpoints;
+  /** Set on a branch: the world it was made from, and the year. */
+  readonly parent?: { id: string; year: number };
+  /** The banner of a branch just made is up. */
+  fresh = false;
+  /** The past is being run again to make checkpoints for a world saved without them (see `rebuild.ts`). */
+  rebuilding: { year: number; target: number } | { error: string } | null = null;
   status: HistoryStatus;
   /** The present. */
   live: WorldSnapshot;
@@ -100,6 +109,9 @@ export class Session {
   private lastPace: Pace = 'watch';
   private paceBeforeReplay: Pace = 'paused';
   private savedYear = NaN;
+  private saveRun: Promise<void> | null = null;
+  /** The latest year of the checkpoints handed over so far. */
+  private handedUpTo = -Infinity;
   private placeAskedAt = 0;
   private replayWanted: Keyframe | null = null;
   private replayBusy = false;
@@ -115,6 +127,7 @@ export class Session {
     cultures: new Map(),
   };
   private readonly unsubscribe: () => void;
+  private readonly unhand: () => void;
   private readonly unregister: () => void;
   private closed = false;
 
@@ -130,6 +143,22 @@ export class Session {
     this.live = this.shown = history.snapshot;
     this.keyframes = new Keyframes(shell.earth, shell.codec);
     this.series = new Series(saved?.data.series);
+    this.parent = saved?.meta.parent;
+    // A checkpoint taken after the saved state belongs to a future that may not happen again.
+    this.checkpoints = new Checkpoints(
+      shell.codec,
+      saved?.checkpoints?.filter((c) => c.year <= history.status.year),
+      () => {
+        this.savedYear = NaN;
+        this.ui.emit();
+      },
+    );
+    // Those loaded with the world were handed over long ago, and a save must keep them.
+    this.handedUpTo = this.checkpoints.list.at(-1)?.year ?? -Infinity;
+    this.unhand = history.checkpoints((checkpoint) => {
+      this.handedUpTo = Math.max(this.handedUpTo, checkpoint.year);
+      this.checkpoints.add(checkpoint);
+    });
     if (saved) {
       this.keyframes.frames = saved.frames.slice().sort((a, b) => a.year - b.year);
       for (const [key, bytes] of saved.routes) this.keyframes.routes.set(key, bytes);
@@ -661,32 +690,55 @@ export class Session {
   // ---------------------------------------------------------------- saving
 
   get meta(): WorldMeta {
-    return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now() };
+    return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now(), ...(this.parent ? { parent: this.parent } : null) };
   }
 
-  /** Writes the world to the vault if anything changed since the last time. */
+  /** Everything about the world as it is now is in the vault. */
+  get stored(): boolean {
+    return this.savedYear === this.live.year;
+  }
+
+  /** Writes the world to the vault if anything changed since the last time. Waits for a save already under way. */
   async save(force = false): Promise<void> {
-    if (this.saving || this.closed) return;
-    if (!force && this.savedYear === this.live.year) return;
+    while (this.saveRun) await this.saveRun;
+    if (this.closed || (!force && this.savedYear === this.live.year)) return;
     this.saving = true;
     this.ui.emit();
+    this.saveRun = this.write().finally(() => {
+      this.saving = false;
+      this.saveRun = null;
+      this.ui.emit();
+    });
+    await this.saveRun;
+  }
+
+  private async write(): Promise<void> {
     try {
       const year = this.live.year;
       const history = await this.history.save();
+      // Everything handed over before the answer is part of what was saved, and nothing after it.
+      const limit = this.handedUpTo;
+      await this.checkpoints.settled();
       const meta = this.meta;
-      await this.shell.vault.save({
+      const world = {
         meta,
         data: { id: this.id, history, register: this.register.serialize(), series: this.series.data, view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
-      });
+      };
+      // With no room for it all, the oldest checkpoints go and the world is kept.
+      for (;;) {
+        try {
+          await this.shell.vault.save({ ...world, checkpoints: this.checkpoints.upTo(limit) });
+          break;
+        } catch (error) {
+          if (!noRoom(error) || !this.checkpoints.trim()) throw error;
+        }
+      }
       this.savedYear = year;
       this.savedAt = meta.savedAt;
     } catch (error) {
       console.warn('The world could not be saved.', error);
-    } finally {
-      this.saving = false;
-      this.ui.emit();
     }
   }
 
@@ -697,6 +749,7 @@ export class Session {
     clearTimeout(this.heraldTimer);
     clearTimeout(this.diveTimer);
     this.unsubscribe();
+    this.unhand();
     this.unregister();
     this.history.dispose();
     const map = this.map;
@@ -716,13 +769,17 @@ export class Shell {
   worlds: WorldMeta[] = [];
   /** What the start screen is waiting for, in words. */
   busy: string | null = null;
+  /** A world is being made from another (see `branch.ts`): what it is doing, and how far it has got, 0 to 1. */
+  progress: { text: string; share: number; failed?: boolean } | null = null;
+  /** Changes to `progress`. */
+  readonly work = new Store();
   error: string | null = null;
 
   constructor(
     readonly earth: Earth,
     readonly vault: Vault,
     /** Where histories and registers come from. Tests pass their own; the page uses the wiring. */
-    private readonly sources: { createHistoryClient: CreateHistoryClient; createRegister: CreateRegister } = { createHistoryClient, createRegister },
+    readonly sources: { createHistoryClient: CreateHistoryClient; createRegister: CreateRegister } = { createHistoryClient, createRegister },
     /** What packs the keyframes. The page passes one that works in a worker. */
     readonly codec: Codec = inPlace,
   ) {}
@@ -780,6 +837,21 @@ export class Shell {
     this.busy = null;
     this.store.emit();
     return this.session;
+  }
+
+  /** Puts a world just made in the place of the one being watched, which has been saved already. */
+  replace(make: () => Session): Session {
+    this.session?.close();
+    const session = (this.session = make());
+    session.applyInsets();
+    this.store.emit();
+    return session;
+  }
+
+  /** Saves the world being watched and opens another saved one. */
+  async switchTo(id: string): Promise<Session | null> {
+    await this.leave();
+    return this.session ? null : this.resume(id);
   }
 
   /** Saves the world being watched and goes back to the start screen. */
