@@ -3,7 +3,7 @@ import { mix } from '../shared/rng.ts';
 import type { PlaceContext } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
 import { deadAt, Families, type Life, livesAt } from './lives.ts';
-import { conditions, Ground, type Weather, yearDays } from './place.ts';
+import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
 
 export class Stage {
@@ -18,9 +18,15 @@ export class Stage {
   weather: Weather;
   private choice = 0;
 
-  constructor(readonly place: PlaceContext, readonly earth: Earth, readonly register: StreetRegister, follow?: string) {
-    this.ground = new Ground(place, earth);
-    this.families = new Families(place.seed, earth);
+  constructor(
+    readonly place: PlaceContext,
+    readonly earth: Earth,
+    readonly register: StreetRegister,
+    follow?: string,
+    kept: { past?: Past; families?: Families } = {},
+  ) {
+    this.ground = new Ground(place, earth, kept.past);
+    this.families = kept.families ?? new Families(place.seed, earth);
     this.weather = conditions(place, earth);
     register.observe(place);
     const count = Math.max(0, Math.min(this.ground.capacity, Math.round(place.population)));
@@ -38,6 +44,17 @@ export class Stage {
       const p = register.get(follow) ?? this.people.get(follow)?.p;
       if (p) this.select(p);
     }
+  }
+  /** The date on show, in years. It can sit a little before or after the year history has reached. */
+  get date() {
+    return this.place.year + this.day / yearDays(this.place.year);
+  }
+  set date(year: number) {
+    this.day = Math.round((year - this.place.year) * yearDays(this.place.year));
+  }
+  /** Brings the sky up to the date on show. */
+  look() {
+    this.weather = conditions(this.place, this.earth, this.day);
   }
   select(p: Life) {
     this.selected = this.register.get(p.id) ?? p;
@@ -82,15 +99,9 @@ export class Stage {
     if (!this.rate) return false;
     this.minute += seconds * this.rate;
     if (this.minute < 1440) return false;
-    const days = yearDays(this.place.year);
-    if (Math.floor((this.place.year - Math.floor(this.place.year)) * days) + this.day + 1 >= days) {
-      this.minute = 1439.99;
-      this.rate = 0;
-      return false;
-    }
+    this.day += Math.floor(this.minute / 1440);
     this.minute %= 1440;
-    this.day++;
-    this.weather = conditions(this.place, this.earth, this.day);
+    this.look();
     for (const w of this.walkers) planDay(w, this.ground, this.weather);
     return true;
   }
