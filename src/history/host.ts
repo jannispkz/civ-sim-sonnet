@@ -7,6 +7,7 @@ import type { Earth } from '../shared/earth.ts';
 import { TODAY, watchYearsPerSecond } from '../shared/time.ts';
 import type { HistoryStatus, Pace, WorldSnapshot } from '../shared/world.ts';
 import { createEngine, stepLength, type Engine } from './engine.ts';
+import { wildPace } from './wild.ts';
 import type { Reply, Request } from './protocol.ts';
 
 /** Milliseconds between snapshots while the world is moving. */
@@ -88,7 +89,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
       if (pace === 'max') {
         while (e.year < limit && performance.now() - began < SLICE) e.step();
       } else {
-        const rate = watchYearsPerSecond(e.year) * (pace === 'fast' ? FAST : 1);
+        const rate = (e.mode === 'wild' ? wildPace(e.world) : watchYearsPerSecond(e.year)) * (pace === 'fast' ? FAST : 1);
         // After a long pause of the thread (a hidden tab) do not try to catch up all at once.
         owed = Math.min(owed + ((began - last) / 1000) * rate, rate);
         while (e.year < limit && owed >= stepLength(e.year) && performance.now() - began < SLICE) {
@@ -157,7 +158,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         if (engine) return;
         void (async () => {
           try {
-            engine = createEngine(await loadEarth(), request.seed, request.saved);
+            engine = createEngine(await loadEarth(), request.seed, request.saved, request.mode);
             send(true);
             for (const waiting of early.splice(0)) guarded(waiting);
           } catch (error) {

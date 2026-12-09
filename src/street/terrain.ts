@@ -177,8 +177,10 @@ export function paintGround(g: Ground, weather: Weather, land: HTMLCanvasElement
   if (layout.step) paintTerraces(c, g);
   if (town) {
     const paving = g.modern && g.paved && !g.ruined;
-    const road = g.ruined ? blend(ground, '#b3a888', .55) : paving ? blend('#7c807c', style.road, .18) : style.road;
-    const edge = g.ruined ? blend(ground, '#7c7458', .4) : paving ? '#c6c1ac' : style.edge;
+    // Streets nobody mends: grass comes up through them.
+    const worn = (color: string) => (g.dark ? blend(ground, color, .5) : color);
+    const road = g.ruined ? blend(ground, '#b3a888', .55) : worn(paving ? blend('#7c807c', style.road, .18) : style.road);
+    const edge = g.ruined ? blend(ground, '#7c7458', .4) : worn(paving ? '#c6c1ac' : style.edge);
     const narrow = g.paved ? 1 : .75;
     // The roads out of town are only worn tracks.
     stroke(c, g, within(layout.streets.filter((s) => s.major && !s.bridge), EXTENT).map((s) => s.run), 5, blend(ground, style.road, .55));
@@ -233,6 +235,7 @@ export function paintGround(g: Ground, weather: Weather, land: HTMLCanvasElement
       c.lineWidth = 1.4;
       c.stroke();
     }
+    if (g.scorch) paintAsh(c, g);
     if (g.rise) paintFlood(c, g, weather);
     if (g.place.transport.rail && !g.ruined) paintRail(c, g);
     paintGangways(c, g);
@@ -311,6 +314,22 @@ function paintRail(c: Brush, g: Ground) {
     stroke(c, g, [run.at.map((t) => g.layout.at(t, 4.82))], 1.5, '#d8d2bc');
     if (run.wet) c.translate(0, 4);
   }
+}
+
+/** The black ground of a bombed town: darkest in the middle, with drifts further out. */
+function paintAsh(c: Brush, g: Ground) {
+  const middle = g.project(0, 0);
+  const wide = Math.max(160, g.project(g.radius, -g.radius).x - middle.x);
+  c.save();
+  c.translate(middle.x, middle.y);
+  c.scale(1, 0.5);
+  const shade = c.createRadialGradient(0, 0, 0, 0, 0, wide);
+  shade.addColorStop(0, `rgba(28, 22, 19, ${0.72 * g.scorch})`);
+  shade.addColorStop(0.45, `rgba(40, 33, 28, ${0.5 * g.scorch})`);
+  shade.addColorStop(1, 'rgba(40, 33, 28, 0)');
+  c.fillStyle = shade;
+  c.fillRect(-wide, -wide, wide * 2, wide * 2);
+  c.restore();
 }
 
 /** The sea where it has no business: clear enough to show the streets it took. */

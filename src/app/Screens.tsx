@@ -1,17 +1,23 @@
 /** The screens that stand in front of the map: the start, the guided tour and "Today". */
 import { useState } from 'preact/hooks';
 import { TODAY, formatYear } from '../shared/time.ts';
-import type { ChronicleEvent, EventKind } from '../shared/world.ts';
+import type { ChronicleEvent, EventKind, Mode } from '../shared/world.ts';
 import { tally } from './Chrome.tsx';
 import { ago, area, count, money, percent } from './format.ts';
 import { useStore } from './hooks.ts';
 import type { Session, Shell } from './session.ts';
+
+export const MODES: { mode: Mode; title: string; text: string }[] = [
+  { mode: 'wild', title: 'Anything can happen', text: 'Nobody steers. Knowledge can be lost, wars can go atomic, and 2026 may still ride horses.' },
+  { mode: 'real', title: 'Like real history', text: 'People and inventions keep close to the real dates. Names, states and wars are new.' },
+];
 
 const SEEDS = ['hearth', 'ember', 'saltmarsh', 'loom', 'kiln', 'granary', 'ford', 'meridian', 'lantern', 'harvest', 'obsidian', 'monsoon', 'caravan', 'estuary', 'threshing', 'solstice'];
 
 export function StartScreen({ shell }: { shell: Shell }) {
   useStore(shell.store);
   const [seed, setSeed] = useState('hearth');
+  const [mode, setMode] = useState<Mode>('wild');
   const busy = shell.busy !== null;
   const another = () => setSeed(`${SEEDS[Math.floor(Math.random() * SEEDS.length)]} ${Math.floor(Math.random() * 900 + 100)}`);
   return (
@@ -24,7 +30,7 @@ export function StartScreen({ shell }: { shell: Shell }) {
           class="seed"
           onSubmit={(e) => {
             e.preventDefault();
-            void shell.begin(seed).then((session) => {
+            void shell.begin(seed, mode).then((session) => {
               if (!session) return;
               session.setPace('watch');
               let toured = false;
@@ -48,7 +54,17 @@ export function StartScreen({ shell }: { shell: Shell }) {
               Another
             </button>
           </div>
-          <p class="hint">The same seed always gives the same history.</p>
+          <p class="hint">The same seed and choice always give the same history.</p>
+          <fieldset class="modes" disabled={busy}>
+            <legend>What kind of history</legend>
+            {MODES.map((option) => (
+              <label key={option.mode} class={mode === option.mode ? 'on' : ''}>
+                <input type="radio" name="mode" value={option.mode} checked={mode === option.mode} onChange={() => setMode(option.mode)} />
+                <strong>{option.title}</strong>
+                <span>{option.text}</span>
+              </label>
+            ))}
+          </fieldset>
           <button type="submit" class="primary large" disabled={busy}>
             {shell.busy ?? 'Begin in 10,000 BCE'}
           </button>
@@ -65,7 +81,9 @@ export function StartScreen({ shell }: { shell: Shell }) {
                     <span>
                       {world.finished && world.year < TODAY + 1 ? 'Reached today' : formatYear(world.year)}, {count(world.population)} people
                     </span>
-                    <span class="minor">Saved {ago(world.savedAt)}</span>
+                    <span class="minor">
+                      {MODES.find((m) => m.mode === (world.mode ?? 'real'))!.title}. Saved {ago(world.savedAt)}
+                    </span>
                   </button>
                   <button class="quiet small" onClick={() => void shell.remove(world.id)} disabled={busy} aria-label={`Delete the saved world ${world.seed}`}>
                     Delete
@@ -164,6 +182,9 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
     session.today = false;
     session.ui.emit();
   };
+  const wild = world.wild;
+  // The turns it has taken, with the chronicle's own telling of each so one can go and look.
+  const turns = wild ? wild.forks.slice(-8).map((turn) => ({ ...turn, event: session.turning.find((e) => e.fork && e.year === turn.year) })) : [];
   const where = (event: ChronicleEvent): string => {
     if (event.cell < 0) return '';
     const state = session.polity(world.cells.polity[event.cell]);
@@ -175,8 +196,36 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
         <p class="eyebrow">History has reached</p>
         <h1>Today</h1>
         <p class="lede">
-          Twelve thousand years after the ice, the world of "{session.seed}" holds {count(stats.population)} people in {stats.states} states.
+          Twelve thousand years after the ice, the world of "{session.seed}" holds {count(stats.population)} people in {stats.states} {stats.states === 1 ? 'state' : 'states'}.
         </p>
+        {wild && (
+          <p class="lede kind">
+            <strong>{wild.age}.</strong> The most it has in common use is {wild.reached}. {wild.missing}
+          </p>
+        )}
+        {turns.length > 0 && (
+          <section class="turns">
+            <h3>What changed its course</h3>
+            <ul>
+              {turns.map((turn) => (
+                <li key={`${turn.kind}${turn.year}`}>
+                  <button
+                    class="link"
+                    disabled={!turn.event || turn.event.cell < 0}
+                    title={turn.event?.text}
+                    onClick={() => {
+                      close();
+                      session.visit(turn.event!);
+                    }}
+                  >
+                    {turn.title}
+                  </button>
+                  <span>{formatYear(turn.year)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <div class="numbers">
           <div>
             <strong>{percent(stats.urbanShare)}</strong>
@@ -194,17 +243,21 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
             <strong>{money(stats.incomePerHead)}</strong>
             <span>income a head</span>
           </div>
-          <div>
-            <strong>{percent(stats.internetShare)}</strong>
-            <span>are online</span>
-          </div>
-          <div>
-            <strong>
-              {stats.warming >= 0 ? '+' : ''}
-              {stats.warming.toFixed(1)} °C
-            </strong>
-            <span>warmer than before industry</span>
-          </div>
+          {(!wild || stats.internetShare >= 0.005) && (
+            <div>
+              <strong>{percent(stats.internetShare)}</strong>
+              <span>are online</span>
+            </div>
+          )}
+          {(!wild || Math.abs(stats.warming) >= 0.05) && (
+            <div>
+              <strong>
+                {stats.warming >= 0 ? '+' : ''}
+                {stats.warming.toFixed(1)} °C
+              </strong>
+              <span>warmer than before industry</span>
+            </div>
+          )}
         </div>
         <div class="today-columns">
           <section>

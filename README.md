@@ -44,6 +44,23 @@ move inland or are lost; states join, split and fight; there are plagues, rare d
 people on the Moon and Mars. Watching speed is two years a second there. History up to today is
 the same as before, and the future has been run to the year 2500.
 
+## Two kinds of history
+
+A new world is begun as one of two. **Like real history** is steered towards the real calendar:
+people and inventions keep close to the real dates, and everything above is as described.
+**Anything can happen** (the preselected one) has no steering. Births and invention follow only
+what the world knows: medicine, engines and cheap bread fill and empty cradles, and the real
+dates mean nothing. Knowledge can be lost when states collapse, in sacks, great plagues and long
+wars, giving dark ages, and be found again later. A few times a world may take a turn that is
+told as a turning point: a winter that lasts a generation, a great dying, an empire that stops the
+clock, closed books, an age of wonders, engines centuries early, atomic war, a hothouse, machines
+that take charge or go to war, a sky nobody can get through. The catch is that these worlds do not
+match real dates, and some will still be riding horses in 2026. The header names each age from what
+the world has, not from its date, and the map and streets follow. The choice is saved with the
+world (old saves are like real history) and can be set in the address as `?seed=hearth&mode=wild`
+or `mode=real`. `bun scripts/history-spread.ts` runs twenty seeds side by side and prints how far
+apart they end up.
+
 ## How it holds billions
 
 - **The field** counts people, land use, culture, faith, knowledge and states across a grid of

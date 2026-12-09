@@ -11,6 +11,7 @@ import { EdgeKind, SITES } from './geo.ts';
 import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
 import { childMortality } from './society.ts';
 import { T } from './techs.ts';
+import { wildInfo } from './wild.ts';
 import type { City, Polity, World } from './world.ts';
 
 /** `CellLayers.wealth` runs from 200 dollars a head at 0 to 100,000 at 255, on a log scale. */
@@ -22,6 +23,13 @@ const LIGHT_UNIT = 150000;
 
 export function wealthByte(income: number): number {
   return Math.round(clamp(ln(Math.max(WEALTH_FLOOR, income) / WEALTH_FLOOR) / WEALTH_SPAN, 0, 1) * 255);
+}
+
+/** Years a bombed town still shows it. */
+const SCARRED = 400;
+
+function scarred(w: World, city: City): boolean {
+  return city.scorched !== undefined && w.s.year - city.scorched < SCARRED;
 }
 
 const cache = new WeakMap<World, { step: number; shown: Float32Array; built: Float32Array }>();
@@ -132,6 +140,7 @@ function cityInfo(w: World, city: City): CityInfo {
     port: geo.coastal[at] === 1 && w.uses(p, T.boats),
     walled: city.walled,
     ruined: city.ruined,
+    ...(scarred(w, city) ? { scorched: true } : null),
     ...(w.s.future && !city.ruined ? { seawall: (city.wall ?? 0) > 0, afloat: city.afloat === true, arcology: city.arcology === true, spaceport: city.spaceport === true } : null),
   };
 }
@@ -211,6 +220,7 @@ export function snapshot(w: World): WorldSnapshot {
     // Cheap power turns up every lamp.
     const glow = elec > 0 ? elec * w.income[p] * (later && w.uses(p, T.fusion) ? 1.6 : 1) : 0;
     const empty = w.pPop[p] < 1;
+    const ash = s.wild !== undefined && w.ashUntil[p] > year;
     for (let i = geo.provStart[p]; i < geo.provStart[p + 1]; i++) {
       const l = geo.provCells[i];
       const c = geo.cellOf[l];
@@ -229,6 +239,12 @@ export function snapshot(w: World): WorldSnapshot {
       // Night light: lit homes per square kilometre, on a log scale. Country that is thinly
       // peopled or poor stays dark from above even where every house has a lamp.
       if (glow > 0) cells.light[c] = Math.round(clamp(log10(1 + ((people[l] / geo.area[l]) * glow) / LIGHT_UNIT) / 2.6, 0, 1) * 255);
+      // Poisoned country: grey fields, bare woods and hardly a lamp.
+      if (ash) {
+        cells.farmed[c] = Math.round(cells.farmed[c] * 0.2);
+        cells.forest[c] = Math.round(cells.forest[c] * 0.25);
+        cells.light[c] = Math.round(cells.light[c] * 0.15);
+      }
     }
   }
   // Forest that nobody lives in still stands.
@@ -239,7 +255,8 @@ export function snapshot(w: World): WorldSnapshot {
 
   const cities = s.cities
     .filter((city) => city.pop > 0 || city.ruined)
-    .sort((a, b) => b.pop - a.pop || a.id - b.id)
+    // Bombed towns are never the ones left off, however little is left of them.
+    .sort((a, b) => Number(scarred(w, b)) - Number(scarred(w, a)) || b.pop - a.pop || a.id - b.id)
     .slice(0, 6000)
     .map((city) => cityInfo(w, city));
   return {
@@ -252,6 +269,7 @@ export function snapshot(w: World): WorldSnapshot {
     routes: later ? [...routes(w), ...futureRoutes(w)] : routes(w),
     stats: worldStats(w),
     ...(later ? { future: futureInfo(w) } : null),
+    ...(s.wild ? { wild: wildInfo(w) } : null),
   };
 }
 
@@ -533,6 +551,16 @@ export function place(w: World, cell: number): PlaceContext {
     keeps,
     notables,
     ...(s.future ? { future: { seaRise: s.future.sea, flooded: onLand ? w.drowned[l] / 255 : 0, warming: s.warming } } : null),
+    ...(s.wild
+      ? {
+          wild: {
+            burnt: here && scarred(w, here) ? year - here.scorched! : -1,
+            fallout: onLand && w.ashUntil[p] > year,
+            dark: onLand && w.darkUntil[p] > year,
+            peak: here ? Math.round(here.peak) : 0,
+          },
+        }
+      : null),
   };
 }
 

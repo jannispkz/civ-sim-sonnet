@@ -3,7 +3,7 @@
  * what life there is like, from what that place really knows, eats and suffers. These entries
  * are importance 1 and change nothing: they read the world and write one line.
  */
-import { futureColour } from './future.ts';
+import { futureColour, modern } from './future.ts';
 import { round } from './settlements.ts';
 import { T } from './techs.ts';
 import type { World } from './world.ts';
@@ -31,7 +31,7 @@ export function colour(w: World): void {
   }
   if (p < 0) return;
   // After today the new ways crowd out most of the old talk.
-  const later = s.future ? futureColour(w, p) : [];
+  const later = modern(w) ? futureColour(w, p) : [];
   const lines = later.length ? later : say(w, p);
   if (lines.length === 0) return;
   const text = lines[Math.floor(w.roll(SALT_COLOUR, p, 1) * lines.length)];
@@ -50,6 +50,10 @@ function say(w: World, p: number): string[] {
   const lines: string[] = [];
   const pol = w.polity(w.owner[p]);
 
+  if (s.wild) {
+    if (w.ashUntil[p] > year) return [`Nothing grows right at ${place}${where}. Children are told not to drink from the old wells.`];
+    if (w.darkUntil[p] > year && w.uses(p, T.farming)) lines.push(`At ${place}${where} people quarry the great old buildings for stone to pen their goats.`, `The ${folk} of ${place} still sing of what their forebears could do, and few of them believe it.`);
+  }
   if (w.famineUntil[p] > year) lines.push(`Hunger at ${place}${where}: the ${folk} eat their seed corn and bury their old.`);
   if (w.plagueUntil[p] > year) lines.push(`Sickness is in ${place}${where}. Those who can leave have left.`);
   if (w.warUntil[p] > year) lines.push(`Armies have crossed ${place}${where} again, and the ${folk} hide what grain they have.`);

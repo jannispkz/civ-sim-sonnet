@@ -105,7 +105,7 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
     worker.addEventListener('error', (event) => fail(new Error(event.message || 'the history worker stopped')));
 
     // The save is copied, not handed over: the caller may well want to keep it.
-    send({ type: 'start', seed: options.seed, saved: options.saved });
+    send({ type: 'start', seed: options.seed, mode: options.mode, saved: options.saved });
   });
 }
 

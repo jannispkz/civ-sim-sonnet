@@ -4,6 +4,7 @@
  * and from then on grows and shrinks with the province. Names and ids are never reused.
  */
 import { placeName } from '../shared/names.ts';
+import { modern } from './future.ts';
 import { SITES } from './geo.ts';
 import { T } from './techs.ts';
 import type { City, World } from './world.ts';
@@ -88,7 +89,7 @@ function settleProvince(w: World, p: number, dt: number): number {
     const due = weights > 0 ? (gathered * SHARE[k]) / (city.ruined ? weights + SHARE[k] : weights) : 0;
     if (city.ruined) {
       // People drift back to a good site in the end.
-      if (!city.lost && due >= Math.max(400, 0.2 * city.peak)) {
+      if (!city.lost && due >= Math.max(400, 0.2 * city.peak) && !(s.wild && w.ashUntil[p] > s.year)) {
         city.ruined = false;
         city.vigor = 0.5;
         city.peak = due * 0.5;
@@ -105,12 +106,12 @@ function settleProvince(w: World, p: number, dt: number): number {
       const was = city.peak;
       city.peak = now;
       if (was < 5000 && now >= 5000) firstCity(w, city, p);
-      else if (!s.future && was < 100000 && now >= 100000 && now >= 0.0004 * s.worldPop) w.log('city', 1, `${city.name} now holds a hundred thousand people.`, w.cityCell(city));
-      else if (was < 1e6 && now >= 1e6 && !s.future) {
+      else if (!modern(w) && was < 100000 && now >= 100000 && now >= 0.0004 * s.worldPop) w.log('city', 1, `${city.name} now holds a hundred thousand people.`, w.cityCell(city));
+      else if (was < 1e6 && now >= 1e6 && !modern(w)) {
         const first = s.firsts.million === undefined;
         if (first) s.firsts.million = s.year;
         w.log('city', first ? 3 : 1, first ? `${city.name} is the first city of a million people.` : `${city.name} passes a million people.`, w.cityCell(city));
-      } else if (was < 1e7 && now >= 1e7) w.log('city', s.future ? 1 : 2, `${city.name} has grown into a city of ten million.`, w.cityCell(city));
+      } else if (was < 1e7 && now >= 1e7) w.log('city', modern(w) ? 1 : 2, `${city.name} has grown into a city of ten million.`, w.cityCell(city));
     } else if (city.peak >= 2500 && now < 0.1 * city.peak && before > 0) {
       city.ruined = true;
       city.pop = 0;

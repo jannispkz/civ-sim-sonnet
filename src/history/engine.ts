@@ -8,12 +8,12 @@
 import type { Earth } from '../shared/earth.ts';
 import { Flag } from '../shared/earth.ts';
 import { TODAY } from '../shared/time.ts';
-import type { ChronicleEvent, PlaceContext, WorldSnapshot, WorldStats } from '../shared/world.ts';
+import type { ChronicleEvent, Mode, PlaceContext, WorldSnapshot, WorldStats } from '../shared/world.ts';
 import { colour } from './chronicle.ts';
 import { faiths, firstPeoples, peoples } from './culture.ts';
 import { harvests, plagues } from './disease.ts';
 import { grow, migrate, recomputeCapacity, refreshUse, spreadFarming } from './field.ts';
-import { beginFuture, future } from './future.ts';
+import { beginFuture, beginModern, future } from './future.ts';
 import { discover, keepPace, spread } from './knowledge.ts';
 import { network } from './network.ts';
 import { mourn } from './people.ts';
@@ -21,14 +21,17 @@ import { politics } from './polity.ts';
 import { load, save } from './save.ts';
 import { settle } from './settlements.ts';
 import { census, refresh, society } from './society.ts';
+import { T } from './techs.ts';
 import { place, snapshot, somewhere, worldStats } from './view.ts';
 import { voyages } from './voyages.ts';
+import { beginWild, fate } from './wild.ts';
 import { World } from './world.ts';
 
 const SALT_START = 1;
 
 export interface Engine {
   readonly seed: string;
+  readonly mode: Mode;
   readonly world: World;
   /** Milliseconds spent in each part of the step so far, for tuning. */
   readonly timings: Record<string, number>;
@@ -67,10 +70,14 @@ function colourRate(year: number): number {
   return 2.2;
 }
 
-export function createEngine(earth: Earth, seed: string, saved?: Uint8Array): Engine {
+export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mode: Mode = 'real'): Engine {
   const w = new World(earth, seed);
+  // A save carries its own mode; the argument only matters for a new world.
   if (saved) load(w, saved);
-  else begin(w);
+  else {
+    if (mode === 'wild') beginWild(w);
+    begin(w);
+  }
 
   const timings: Record<string, number> = {};
   const step = (): void => {
@@ -86,7 +93,10 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array): En
       timings[name] = (timings[name] ?? 0) + now - t;
       t = now;
     };
-    if (s.year >= TODAY && !s.future) beginFuture(w);
+    // Real history looks ahead from today. A wild world reckons with the air and the sea from
+    // its first engine, and with the rest from its first thinking machine, whenever those come.
+    if (!s.future && (s.wild ? s.techFirst[T.steam] !== null : s.year >= TODAY)) beginFuture(w);
+    if (s.wild && s.future && !s.future.start && s.techFirst[T.ai] !== null) beginModern(w);
     keepPace(w);
     // With short steps the slow passes need not do everything every step. The passes over
     // provinces see to a share of them each step, the others take turns, and each covers the
@@ -132,12 +142,17 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array): En
       future(w, dt);
       lap('future');
     }
+    if (s.wild) {
+      fate(w, dt);
+      lap('fate');
+    }
     s.year += dt;
     s.step++;
   };
 
   return {
     seed,
+    mode: w.s.wild ? 'wild' : 'real',
     world: w,
     timings,
     get year() {
@@ -191,6 +206,7 @@ function hashWorld(w: World): number {
   for (const [name, array] of w.arrays()) {
     // Nothing is under the sea before today, and leaving that out keeps the fingerprints of the past as they were.
     if (name === 'drowned' && !w.s.future) continue;
+    if ((name === 'darkUntil' || name === 'ashUntil') && !w.s.wild) continue;
     // Whole words where the array allows it (all of them are allocated on word boundaries), then the tail.
     const words = new Uint32Array(array.buffer, array.byteOffset, array.byteLength >> 2);
     for (let i = 0; i < words.length; i++) h = Math.imul(h ^ words[i], 16777619);

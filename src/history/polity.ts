@@ -8,11 +8,13 @@ import { Biome } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
 import type { Government } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
+import { modern } from './future.ts';
 import { Heap } from './heap.ts';
 import { clamp, pow, ramp } from './math.ts';
 import { addNotable } from './people.ts';
 import { round, sack } from './settlements.ts';
 import { T } from './techs.ts';
+import { forget, ruinOfStates } from './wild.ts';
 import type { Polity, War, World } from './world.ts';
 
 const SALT_FOUND = 61;
@@ -196,6 +198,9 @@ function tally(w: World): void {
     if (w.uses(cap, T.iron)) arms *= 1.35;
     if (w.uses(cap, T.gunpowder)) arms *= 1.7;
     arms *= 1 + 2.5 * w.ind[cap];
+    // Wild worlds: an empire that has stopped the clock, or one run by machines, has no equal.
+    const unrivalled = s.wild !== undefined && (s.wild.seal === pol.id || s.wild.helm === pol.id);
+    if (unrivalled) arms *= 3;
     if (w.uses(cap, T.railways)) arms *= 1.2;
     if (w.uses(cap, T.automobile)) arms *= 1.3;
     if (w.uses(cap, T.flight)) arms *= 1.25;
@@ -214,7 +219,7 @@ function tally(w: World): void {
     if (w.uses(cap, T.gunpowder)) reach += 8;
     if (w.uses(cap, T.telegraph)) reach += 120;
     if (w.uses(cap, T.radio)) reach += 200;
-    pol.reach = reach * (0.75 + 0.5 * pol.admin);
+    pol.reach = reach * (0.75 + 0.5 * pol.admin) * (unrivalled ? 3.5 : 1);
   }
   s.alive.length = kept;
   for (const id of s.alive) {
@@ -358,7 +363,7 @@ function act(w: World, dt: number): void {
     }
     if (unite(w, pol, them, dt, p, q)) continue;
     // Pick a quarrel only when stronger here, rested, and not bound by a truce.
-    if (pol.wars.length >= 2 || pol.exhaustion > 0.5 || pol.government === 'colony') continue;
+    if (pol.wars.length >= 2 || pol.exhaustion > 0.5 || pol.government === 'colony' || pol.government === 'stewardship') continue;
     const edge = mine / (theirs + 1e-9);
     if (edge < 0.8) continue;
     let hazard = dt * 0.012 * (0.3 + 1.4 * pol.martial) * Math.min(1.2, (edge - 0.8) / 1.2 + 0.1);
@@ -368,6 +373,7 @@ function act(w: World, dt: number): void {
     if (them.stability < 0.35) hazard *= 2;
     if (pol.nuclear && them.nuclear) hazard *= 0.02;
     if (uses(w, pol, T.television)) hazard *= 0.25;
+    if (s.wild && s.wild.seal === id) hazard *= 5;
     if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
     const until = s.truces[truceKey(id, other)];
     if (until !== undefined && until > s.year) continue;
@@ -464,9 +470,12 @@ function conquer(w: World, q: number, holder: Polity, winner: Polity, loser: Pol
   if (city && w.roll(SALT_SACK, q) < 0.35) {
     const size = city.pop;
     sack(w, city, 0.35 + 0.35 * w.roll(SALT_SACK, q, 1));
-    if (size >= 20000) w.log('war', size >= (w.s.future ? 5e6 : 300000) ? 2 : 1, `${city.name} is sacked by the armies of ${winner.name}.`, w.cityCell(city));
+    if (s.wild && size >= 40000) forget(w, q, 0.14);
+    if (size >= 20000) w.log('war', size >= (modern(w) ? 5e6 : 300000) ? 2 : 1, `${city.name} is sacked by the armies of ${winner.name}.`, w.cityCell(city));
   }
   const wasCapital = loser.capital === q;
+  // A war that goes on for a generation wears away more than walls.
+  if (s.wild && war && s.year - war.start > 12 && w.roll(SALT_SACK, q, 2) < 0.2) forget(w, q, 0.1);
   take(w, q, holder, days);
   if (war) {
     war.deaths += dead;
@@ -628,11 +637,15 @@ function order(w: World, dt: number): void {
     if (w.plagueUntil[cap] > year || w.famineUntil[cap] > year) goal -= 0.1;
     if (w.faith[cap] === pol.faith) goal += 0.05;
     goal += 0.1 * ramp(pol.income, 5000, 25000);
+    const unrivalled = s.wild !== undefined && (s.wild.seal === pol.id || s.wild.helm === pol.id);
+    if (unrivalled) goal = 0.95;
     pol.stability += (goal - pol.stability) * Math.min(1, dt * 0.06) + (w.roll(SALT_SHOCK, pol.id) - 0.5) * 0.06 * Math.sqrt(dt);
     pol.stability = clamp(pol.stability, 0.02, 1);
     pol.exhaustion = Math.max(0, pol.exhaustion - dt * 0.04);
 
     rename(w, pol);
+
+    if (unrivalled) continue;
 
     if (pol.government === 'colony') {
       const lord = w.polity(pol.overlord);
@@ -848,5 +861,6 @@ export function fragment(w: World, pol: Polity): void {
     .map((h) => h.name)
     .join(' and ');
   const title = was === 'empire' ? `The ${pol.name} Empire` : pol.name;
+  if (s.wild) ruinOfStates(w, pol, mine, before);
   w.log('collapse', great ? 3 : peak >= 1e6 && before >= 0.03 * s.worldPop ? 2 : 1, `${title} breaks apart. ${heirs.length} successor states rise from it, among them ${named}; ${pol.ruler} keeps only the lands around ${w.placeName(pol.capital)}.`, w.cellOfProvince(pol.capital));
 }

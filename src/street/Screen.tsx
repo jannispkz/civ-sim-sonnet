@@ -409,7 +409,8 @@ function Street(
           <h1>{title}</h1>
           <p>
             {[
-              city?.kind || BIOME_NAMES[ground.biome],
+              // A wild world says what has happened to a town.
+              ground.scorch > 0.5 ? 'Bombed' : place.wild && city?.ruined ? 'Ruins' : city?.kind || BIOME_NAMES[ground.biome],
               people >= 1 ? Math.round(people).toLocaleString('en-US') + ' people' : 'nobody',
               place.polity?.name || place.culture.name,
               ...known,

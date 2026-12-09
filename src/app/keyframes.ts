@@ -84,7 +84,7 @@ export class Keyframes {
   /** Packs the cells of a snapshot, a slice at a time. */
   async pack(snapshot: WorldSnapshot): Promise<Uint8Array> {
     const { cells } = snapshot;
-    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future }));
+    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild }));
     const land = this.land;
     const n = land.length;
     const { flood, advanced } = cells;

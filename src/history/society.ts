@@ -3,11 +3,11 @@
  * they earn, how long they live, what they own. Slow quantities that follow what the province
  * knows and trades, each with its own lag.
  */
-import { TODAY } from '../shared/time.ts';
 import { gardens, recomputeCapacity, refreshUse } from './field.ts';
-import { catchUp, increase, longevity, prosperity, wantedBirths } from './future.ts';
+import { catchUp, increase, longevity, modern as isModern, prosperity, since, wantedBirths } from './future.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
 import { COAL, OIL, T } from './techs.ts';
+import { wildHarvest, wildLand } from './wild.ts';
 import type { World } from './world.ts';
 
 const SALT_INSTITUTIONS = 97;
@@ -95,6 +95,7 @@ export function society(w: World, dt: number, turn: number, every: number): void
   let capacityPace = pow(births, 0.75) * cool * (1 - 0.04 * ramp(s.warming, 1, 4));
   // After today the pace keeper has let go, and a hot enough world feeds fewer.
   if (s.future) capacityPace = s.future.capacity * cool * (1 - 0.04 * ramp(s.warming, 1, 4) - 0.16 * ramp(s.warming, 2.2, 6));
+  if (s.wild) capacityPace = pow(births, 0.75) * cool * (1 - 0.04 * ramp(s.warming, 1, 4) - 0.16 * ramp(s.warming, 2.2, 6)) * wildHarvest(w);
   for (let p = turn; p < geo.P; p += every) province(w, p, dt, s.year, births, capacityPace);
 }
 
@@ -114,13 +115,14 @@ export function census(w: World, dt: number): void {
     s.stats.childDeaths = childMortality(s.stats.lifeExpectancy);
   }
   // After today the air and the sea are looked after in future.ts.
-  if (s.future) {
-    if (!s.future.emit0) s.future.emit0 = sums[6] * CARBON_PER_DOLLAR;
+  if (isModern(w)) {
+    if (!s.future!.emit0) s.future!.emit0 = sums[6] * CARBON_PER_DOLLAR;
     return;
   }
-  // Burning coal and oil warms the world in step with what has been burnt in all.
-  s.carbon += dt * sums[6] * CARBON_PER_DOLLAR;
-  s.warming = s.carbon * 0.002;
+  // Burning coal and oil warms the world in step with what has been burnt in all. In a wild
+  // world that never moves on, the easy seams run out long before the sky is full.
+  s.carbon += dt * sums[6] * CARBON_PER_DOLLAR * (s.wild ? Math.max(0, 1 - s.carbon / 2800) : 1);
+  if (!s.future) s.warming = s.carbon * 0.002;
 }
 
 function count(w: World, p: number): void {
@@ -167,7 +169,9 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   const density = pop / geo.pArea[p];
   const market = clamp((log10(w.access[p] + 1) - 2.5) / 4, 0, 1);
   const atWar = w.warUntil[p] > year;
-  const later = w.s.future !== undefined;
+  const wild = w.s.wild;
+  const later = isModern(w);
+  const dark = wild !== undefined && w.darkUntil[p] > year;
 
   // Food brought in: a capital is fed by its realm, a trading town by its trade.
   // Steamships, rails and boxes let a great market eat from far further off than carts ever could.
@@ -176,6 +180,7 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   const localK = w.pK[p] / Math.max(1e-6, w.kmul[p]);
   const fed = Math.min(10 + 40 * w.integ[p], imports / Math.max(1, localK));
   w.kmul[p] = capacityPace * harvest * (1 + fed);
+  if (wild) w.kmul[p] *= wildLand(w, p);
 
   // Industry takes generations to build up, and knowing of factories is not having them. They
   // are learnt from works already running, at the market town or the seat of government, and
@@ -195,7 +200,7 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     // Each age of cheaper carriage and talk brings the example closer.
     const rate = dt * 0.08 * (1 + w.integ[p]) * (atWar ? 0.3 : 1);
     ind += goal > ind ? rate * (ind + 0.004 + 0.1 * shown * open) * (goal - ind) : rate * 0.3 * (goal - ind);
-  } else ind -= ind * near(dt, 0.01);
+  } else ind -= ind * near(dt, wild ? 0.05 : 0.01);
   // With machines to build the machines, the countries left behind catch up in the end.
   if (later && u(lo, hi, K_FACTORIES)) ind += (1 - ind) * near(dt, 0.004 * stable);
   w.ind[p] = ind = clamp(ind, 0, 1);
@@ -208,7 +213,8 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     town += 0.8 * (fed / (1 + fed));
     town += 0.62 * ind + 0.16 * ramp(income, 6000, 30000);
     if (town > 0.93) town = 0.93;
-    if (later) town = Math.min(0.96, town + 0.12 * ramp(year, TODAY, TODAY + 80) + (w.uses(p, K_ARCOLOGIES) ? 0.05 : 0));
+    if (later) town = Math.min(0.96, town + 0.12 * ramp(year, since(w), since(w) + 80) + (w.uses(p, K_ARCOLOGIES) ? 0.05 : 0));
+    if (dark) town *= 0.45;
   }
   w.urb[p] += (town - w.urb[p]) * near(dt, 0.02);
 
@@ -219,11 +225,13 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   const modern = 1 + ind * (0.15 + 0.85 * ind) * (5.8 + 1.5 * u(lo, hi, K_RAILWAYS) + 3 * u(lo, hi, K_ELECTRICITY) + 1.5 * u(lo, hi, K_AUTOMOBILE) + 3.5 * u(lo, hi, K_COMPUTING) + 1.5 * u(lo, hi, K_CONTAINERS) + 2.5 * w.net[p] + 2 * u(lo, hi, K_AI));
   let goalIncome = base * modern * (geo.pRes[p] & OIL && u(lo, hi, K_OIL) ? 1.3 : 1) * (atWar ? 0.8 : 1);
   if (later) goalIncome = Math.min(220000, goalIncome * prosperity(w, p) + catchUp(w, p, stable));
+  if (dark) goalIncome *= 0.7;
   w.income[p] = income + (goalIncome - income) * near(dt, goalIncome > income ? 0.03 : 0.06);
 
   let lit = clamp(0.01 * u(lo, hi, K_WRITING) + 0.03 * u(lo, hi, K_PAPER) + 0.1 * u(lo, hi, K_PRINTING) + 0.06 * u(lo, hi, K_SCIENCE) + 0.45 * ind + 0.3 * ramp(income, 1500, 12000) + 0.1 * w.elec[p], 0, 0.99);
   // A patient teacher in every pocket finishes the job the schools began.
-  if (later) lit = Math.min(0.99, lit + 0.4 * w.net[p] * ramp(year, TODAY, TODAY + 90));
+  if (later) lit = Math.min(0.99, lit + 0.4 * w.net[p] * ramp(year, since(w), since(w) + 90));
+  if (dark) lit *= 0.4;
   w.literacy[p] += (lit - w.literacy[p]) * near(dt, 0.02);
 
   const germ = u(lo, hi, K_GERM_THEORY) ? 0.4 + 0.6 * Math.max(ind, w.literacy[p]) : 0;
@@ -242,12 +250,17 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     7 * w.elec[p] * ramp(income, 3000, 20000) +
     4 * u(lo, hi, K_COMPUTING);
   if (later) life = Math.min(99, life + longevity(w, p));
+  if (wild && w.ashUntil[p] > year) life -= 14;
   w.e0[p] += (life - w.e0[p]) * near(dt, 0.04);
   const e0 = w.e0[p];
 
   const dying = childMortality(e0);
   let wanted = farms ? 1.45 + 4.6 * clamp(0.08 + 2.4 * dying + 0.25 * (1 - w.literacy[p]) - 0.2 * ramp(income, 6000, 30000), 0, 1) : 5.5;
   if (later) wanted = wantedBirths(w, p);
+  // With nobody steering, families still shrink once children can be counted on to live: a
+  // generation or two after medicine arrives.
+  else if (wild && u(lo, hi, K_ANTIBIOTICS)) wanted = Math.max(2.05, wanted - 2.4 * ramp(year - (w.s.techFirst[K_ANTIBIOTICS] ?? year), 30, 170));
+  if (wild?.helm) wanted = Math.min(wanted, 1.95);
   w.tfr[p] += (wanted - w.tfr[p]) * near(dt, 0.03);
 
   // Crude rates: a young population dies less per head than its life expectancy suggests.
@@ -266,6 +279,16 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   if (u(lo, hi, K_AUTOMOBILE)) w.car[p] = adopt(w.car[p], clamp((income - 1500) / 45000, 0, 0.9), 0.08, dt);
   if (u(lo, hi, K_TELEPHONE)) w.phone[p] = adopt(w.phone[p], u(lo, hi, K_MOBILE_PHONES) ? clamp(income / 2500, 0.05, 0.98) : clamp(income / 15000, 0, 0.95), u(lo, hi, K_MOBILE_PHONES) ? 0.22 : 0.07, dt);
   if (u(lo, hi, K_INTERNET)) w.net[p] = adopt(w.net[p], clamp(0.92 * ramp(log10(income), u(lo, hi, K_MOBILE_PHONES) ? 2.7 : 3.3, 4.35), 0.03, 0.92), 0.3, dt);
+  // What nobody here can make or mend any more wears out.
+  if (wild) {
+    const wear = near(dt, 0.12);
+    if (!u(lo, hi, K_ELECTRICITY)) w.elec[p] -= w.elec[p] * wear;
+    if (!u(lo, hi, K_AUTOMOBILE)) w.car[p] -= w.car[p] * wear;
+    if (!u(lo, hi, K_TELEPHONE)) w.phone[p] -= w.phone[p] * wear;
+    if (!u(lo, hi, K_INTERNET)) w.net[p] -= w.net[p] * wear;
+    if (!u(lo, hi, K_RAILWAYS)) w.rail[p] -= w.rail[p] * near(dt, 0.02);
+    if (!u(lo, hi, K_ROADS)) w.road[p] -= w.road[p] * near(dt, 0.01);
+  }
 
   // Roads and rails are laid by states where there are people or trade to carry.
   const busy = density > 3 || w.flow[p] > 20000;

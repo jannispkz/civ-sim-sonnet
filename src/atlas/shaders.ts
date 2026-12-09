@@ -669,7 +669,7 @@ void main() {
   // The map symbol, for when the place is too small on screen to show its streets.
   vec4 symbol;
   {
-    float s = vRadius - ((flags & 240) != 0 ? 3.0 * u : 0.0);
+    float s = vRadius - ((flags & 496) != 0 ? 3.0 * u : 0.0);
     if (vGrown > 0.0) s = min(s, 7.0 * u);
     float d = r - (s - 1.0 * u);
     float a;
@@ -787,6 +787,13 @@ void main() {
       mixed = mix(mixed, vec4(1.0, 0.76, 0.22, 1.0), fill(d));
       mixed = mix(mixed, vec4(1.0, 0.98, 0.9, 1.0), fill(r - 1.6 * u));
     }
+  }
+  if ((flags & 256) != 0) {
+    // A bombed town: black ground with a ragged edge and a burnt orange rim.
+    float turn = atan(vLocal.y, vLocal.x);
+    float reach = (vRadius - 1.6 * u) * (0.86 + 0.14 * sin(turn * 9.0 + vLook.z * 50.0));
+    mixed = mix(mixed, vec4(0.10, 0.08, 0.07, 1.0), fill(r - reach) * 0.82);
+    mixed = mix(mixed, vec4(0.93, 0.45, 0.14, 1.0), ring(r - reach, 1.5 * u));
   }
   outColor = vec4(mixed.rgb, 1.0) * (mixed.a * vAlpha);
 }`;

@@ -4,7 +4,7 @@
  * farming neighbour shows them how. This is the only authority on how many people there are.
  */
 import { Biome } from '../shared/earth.ts';
-import { TODAY } from '../shared/time.ts';
+import { modern, since } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
 import { pow, ramp } from './math.ts';
 import { CROP_YIELD, DRAFT_BEASTS, HERD_BEASTS, T, TECHS } from './techs.ts';
@@ -146,7 +146,7 @@ export function grow(w: World, dt: number): void {
   const { geo, pop, K, crowd } = w;
   const worldCrowd = Math.min(1.5, w.s.worldPop / Math.max(1, w.s.worldK));
   // Beyond today people no longer fill empty land just because it is there.
-  const room = w.s.future ? ROOM * (1 - ramp(w.s.year, TODAY, TODAY + 30)) : ROOM;
+  const room = modern(w) ? ROOM * (1 - ramp(w.s.year, since(w), since(w) + 30)) : ROOM;
   let total = 0;
   let totalK = 0;
   for (let p = 0; p < geo.P; p++) {

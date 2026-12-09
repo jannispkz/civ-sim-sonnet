@@ -353,13 +353,13 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     return;
   }
   if (k === 'ruin') {
-    const stone = tone(blend(style.wall.front, '#8f8676', 0.5));
-    top(c, '#7c705a', 0, 2, w, d);
+    const stone = tone(p.charred ? '#4d4642' : blend(style.wall.front, '#8f8676', 0.5));
+    top(c, p.charred ? '#2f2a27' : '#7c705a', 0, 2, w, d);
     block(c, 0, 0, w, 3, 3 + key % 4, stone.front, stone.side, stone.top);
     block(c, -w + 3, -w / 2, 3, 4, 6 + key % 9, stone.front, stone.side, stone.top);
     if (key % 3 === 0) block(c, d - 4, -d / 2, 4, 3, 5 + key % 6, stone.front, stone.side, stone.top);
     for (let i = 0; i < 6; i++) rect(c, stone.top, -8 + ((key >>> i) % 18), -2 - ((key >>> (i + 4)) % 9), 2.5, 1.5);
-    if (key % 2) rect(c, '#6f8a45', -4, -3, 5, 3);
+    if (key % 2 && !p.charred) rect(c, '#6f8a45', -4, -3, 5, 3);
     return;
   }
   // The public buildings of the machine age.

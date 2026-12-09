@@ -14,7 +14,7 @@ import { QuadBuffer, Shader, Texture, type GL } from './gl.ts';
 import { FLAT, SUN } from './globe.ts';
 import { Labels } from './labels.ts';
 import { LAYERS, RAMPS, type Layer, type Rgb } from './layers.ts';
-import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
+import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, lookYear, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
 import {
   BLIT_FRAGMENT,
   FULLSCREEN_VERTEX,
@@ -385,7 +385,7 @@ export class AtlasMap {
         this.groundDirty = true;
         return true;
       case 2: {
-        this.placed = placeCities(next.cities, next.year, this.onLand);
+        this.placed = placeCities(next.cities, lookYear(next), this.onLand);
         if (this.spriteData.length < this.placed.length * 12) this.spriteData = new Float32Array(this.placed.length * 24);
         this.spriteBuffer.set(this.spriteData, citySprites(this.placed, this.spriteData));
         this.labels.setCities(this.placed);
@@ -460,7 +460,7 @@ export class AtlasMap {
     const s = this.ground.use();
     this.common(s, width, height, (width / target.width) * this.dpr);
     s.f('uPx', this.camera.px).f('uQuality', (width / target.width) * this.dpr).f('uSky', this.sky.x, this.sky.y);
-    s.i('uLayer', LAYERS.indexOf(this.layer)).f('uEra', eraOf(this.world?.year ?? -9999));
+    s.i('uLayer', LAYERS.indexOf(this.layer)).f('uEra', eraOf(this.world ? lookYear(this.world) : -9999));
     const ramp = this.layer === 'wealth' ? RAMPS.wealth : RAMPS.population;
     s.fv(
       'uRamp',
@@ -604,7 +604,7 @@ export class AtlasMap {
     if (this.spriteBuffer.count > 0 && !(this.mute & 2)) {
       const s = this.sprites.use();
       this.common(s, target.width, target.height, this.dpr);
-      s.f('uPx', px).f('uDpr', this.dpr).f('uEra', eraOf(this.world?.year ?? -9999)).f('uGlow', night ? 1 : 0);
+      s.f('uPx', px).f('uDpr', this.dpr).f('uEra', eraOf(this.world ? lookYear(this.world) : -9999)).f('uGlow', night ? 1 : 0);
       gl.bindVertexArray(this.spriteVao);
       this.spriteBuffer.draw();
     }

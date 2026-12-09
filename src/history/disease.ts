@@ -8,8 +8,9 @@ import { MAX_DISEASES } from './world.ts';
 import type { Disease, Wave, World } from './world.ts';
 import { clamp, ramp } from './math.ts';
 import { strike } from './polity.ts';
-import { round } from './settlements.ts';
+import { round, sack } from './settlements.ts';
 import { PLAGUE_BEASTS, T } from './techs.ts';
+import { darken, forget, fork } from './wild.ts';
 
 const SALT_EMERGE = 81;
 const SALT_NAME = 82;
@@ -92,17 +93,8 @@ export function modernPlague(w: World): void {
   const s = w.s;
   const origin = pick(w, (p) => townsfolk(w, p), w.roll(SALT_PICK, 99));
   if (origin < 0) return;
-  let id = s.diseases.length;
-  if (id >= MAX_DISEASES) {
-    // The longest quiet sickness is forgotten to make room.
-    const quiet = s.diseases.filter((d) => !s.waves.some((wave) => wave.disease === d.id)).sort((a, b) => a.lastWave - b.lastWave || a.id - b.id)[0];
-    if (!quiet) return;
-    id = quiet.id;
-    for (let p = 0; p < w.geo.P; p++) {
-      w.everHit[p] &= ~(1 << id);
-      w.lastHit[p * MAX_DISEASES + id] = -32000;
-    }
-  }
+  const id = freeSlot(w);
+  if (id < 0) return;
   const rng = w.rng(SALT_NAME, MAX_DISEASES + s.nextWave);
   const city = w.cityOf(origin);
   const r = rng.next();
@@ -118,6 +110,37 @@ export function modernPlague(w: World): void {
   s.diseases[id] = disease;
   w.log('plague', 2, `A sickness nobody has seen before breaks out in ${w.placeName(origin)} and is on every continent within weeks. It is named ${disease.name}.`, w.cellOfProvince(origin));
   startWave(w, disease, origin, 1);
+}
+
+/** The number a new sickness can take, forgetting the longest quiet one if all are in use; -1 if none can go. */
+function freeSlot(w: World): number {
+  const s = w.s;
+  if (s.diseases.length < MAX_DISEASES) return s.diseases.length;
+  const quiet = s.diseases.filter((d) => !s.waves.some((wave) => wave.disease === d.id)).sort((a, b) => a.lastWave - b.lastWave || a.id - b.id)[0];
+  if (!quiet) return -1;
+  for (let p = 0; p < w.geo.P; p++) {
+    w.everHit[p] &= ~(1 << quiet.id);
+    w.lastHit[p * MAX_DISEASES + quiet.id] = -32000;
+  }
+  return quiet.id;
+}
+
+const GREAT_NAMES = ['the Grey Death', 'the Silent Fever', 'the Black Cough', 'the Long Sleep', 'the Red Wasting', 'the White Sweat'];
+
+/** Wild worlds only: a death that takes a third or half of everyone it reaches. */
+export function greatDying(w: World): boolean {
+  const s = w.s;
+  const origin = pick(w, (p) => townsfolk(w, p), w.roll(SALT_PICK, 98));
+  if (origin < 0) return false;
+  const id = freeSlot(w);
+  if (id < 0) return false;
+  const rng = w.rng(SALT_NAME, MAX_DISEASES * 2 + s.nextWave);
+  const disease: Disease = { id, name: GREAT_NAMES[rng.int(GREAT_NAMES.length)], born: s.year, virgin: 0.36 + 0.22 * rng.next(), seasoned: 0.05, lastWave: s.year, modern: true, great: true };
+  s.diseases[id] = disease;
+  for (const pid of s.alive) s.polities[pid - 1].stability = Math.max(0.02, s.polities[pid - 1].stability - 0.2);
+  fork(w, 'great-dying', cap(disease.name), 'plague', `A sickness starts in the lanes of ${w.placeName(origin)} that is like nothing before it: of every five who catch it, two or three die. They will call it ${disease.name}.`, w.cellOfProvince(origin));
+  startWave(w, disease, origin, 1);
+  return true;
 }
 
 /** Known diseases flare up again, a generation or more apart. */
@@ -153,7 +176,10 @@ function infect(w: World, wave: Wave, p: number): void {
   let toll: number;
   if (met) toll = disease.seasoned * wave.power * ramp(s.year - w.lastHit[slot], 8, 90);
   else toll = disease.virgin * clamp(0.6 + 0.4 * wave.power, 0.6, 1.4);
-  if (disease.modern) {
+  if (disease.great) {
+    if (w.uses(p, T['germ-theory'])) toll *= 0.8;
+    if (w.uses(p, T['gene-medicine'])) toll *= 0.4;
+  } else if (disease.modern) {
     // Masks and clean water help a little, the old drugs not at all, medicine written into genes a lot.
     if (w.uses(p, T['germ-theory'])) toll *= 0.75;
     if (w.uses(p, T['gene-medicine'])) toll *= 0.25;
@@ -169,6 +195,12 @@ function infect(w: World, wave: Wave, p: number): void {
   if (!met) {
     wave.fresh += dead;
     if (geo.pGroup[p] !== geo.pGroup[wave.origin] && s.firsts.crossing !== undefined) wave.crossed = true;
+  }
+  // Where death is on this scale, whole crafts die with the people who had them.
+  if (s.wild && toll > 0.18 && forget(w, p, (toll - 0.12) * 1.4) > 0) darken(w, p, 30 + 150 * toll * w.roll(SALT_CATCH, p, 1));
+  if (s.wild && disease.great) {
+    const city = w.cityOf(p);
+    if (city) sack(w, city, 0.6);
   }
   w.everHit[p] |= bit;
   w.lastHit[slot] = Math.round(s.year);

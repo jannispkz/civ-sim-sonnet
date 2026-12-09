@@ -68,6 +68,9 @@ export const TECHNIQUES = [
 ] as const;
 export type Technique = (typeof TECHNIQUES)[number];
 
+/** 'real' keeps history near the real calendar; 'wild' lets anything happen. */
+export type Mode = 'real' | 'wild';
+
 export type Government =
   | 'tribe'
   | 'chiefdom'
@@ -80,7 +83,9 @@ export type Government =
   | 'democracy'
   | 'dictatorship'
   | 'one-party state'
-  | 'federation';
+  | 'federation'
+  /** Only in a world where anything can happen: machines govern. */
+  | 'stewardship';
 
 export interface PolityInfo {
   /** Ids start at 1 and are never reused; 0 in a cell means no state. */
@@ -114,6 +119,8 @@ export interface CityInfo {
   walled: boolean;
   /** Abandoned or destroyed. */
   ruined: boolean;
+  /** Wild worlds only: an atomic bomb has fallen here within living memory or two. */
+  scorched?: boolean;
   // The future only. Absent before today.
   /** A wall holds back the risen sea. */
   seawall?: boolean;
@@ -194,6 +201,8 @@ export interface ChronicleEvent {
   cell: number;
   /** 3 is a turning point, 1 is local colour. */
   importance: 1 | 2 | 3;
+  /** Wild worlds only: this turned the course of the whole world. */
+  fork?: boolean;
 }
 
 export type NotableRole = 'ruler' | 'inventor' | 'prophet' | 'founder' | 'general' | 'scholar' | 'explorer';
@@ -229,6 +238,25 @@ export interface WorldStats {
 }
 
 export const Strife = { War: 1, Plague: 2, Famine: 4 } as const;
+
+/** The great turns a wild world can take. */
+export type ForkKind = 'dark-age' | 'long-winter' | 'great-dying' | 'world-empire' | 'closed-books' | 'age-of-wonders' | 'early-industry' | 'nuclear-war' | 'climate-ruin' | 'machine-rule' | 'machine-war' | 'sky-closed';
+
+/** What a world where anything can happen says of itself, since the calendar cannot say it. */
+export interface WildInfo {
+  /** A name for the age, from what people actually have and what is happening to them. */
+  age: string;
+  /** The year of real history this world's towns and lamps most resemble. */
+  like: number;
+  /** The turns it has taken, oldest first. */
+  forks: { kind: ForkKind; year: number; title: string }[];
+  /** The most advanced thing in common use, in words. */
+  reached: string;
+  /** The next great thing nobody has, as a sentence; empty if there is none. */
+  missing: string;
+  /** Share of people living through a dark age. */
+  dark: number;
+}
 
 /** One value per grid cell (see grid.ts). */
 export interface CellLayers {
@@ -278,8 +306,10 @@ export interface WorldSnapshot {
   faiths: FaithInfo[];
   routes: Route[];
   stats: WorldStats;
-  /** Present once history has run past today. */
+  /** Present once history has run past today, or in a wild world once engines run. */
   future?: FutureInfo;
+  /** Present in a world where anything can happen. */
+  wild?: WildInfo;
 }
 
 /** Everything needed to build a street in one cell at one moment. */
@@ -330,6 +360,17 @@ export interface PlaceContext {
     /** Degrees Celsius above the pre-industrial world. */
     warming: number;
   };
+  /** Wild worlds only: what this place has been through. */
+  wild?: {
+    /** Years since a bomb fell on this town, or -1. */
+    burnt: number;
+    /** The ground is still poisoned. */
+    fallout: boolean;
+    /** It is living through a dark age. */
+    dark: boolean;
+    /** The most people its town has ever held, 0 without a town. */
+    peak: number;
+  };
 }
 
 export type Pace = 'paused' | 'watch' | 'fast' | 'max';
@@ -374,6 +415,8 @@ export interface HistoryClient {
 
 export interface HistoryOptions {
   seed: string;
+  /** For a new world; a saved one keeps its own. Real history if left out. */
+  mode?: Mode;
   /** Continue from `HistoryClient.save()` output. */
   saved?: Uint8Array;
 }

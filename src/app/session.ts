@@ -9,7 +9,7 @@ import type { Earth } from '../shared/earth.ts';
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
+import type { ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
@@ -161,6 +161,11 @@ export class Session {
 
   // ---------------------------------------------------------------- history
 
+  /** What the world was begun as. */
+  get mode(): Mode {
+    return this.live.wild ? 'wild' : 'real';
+  }
+
   private onUpdate(update: HistoryUpdate): void {
     this.status = { ...update.status };
     if (update.snapshot) {
@@ -205,7 +210,8 @@ export class Session {
       if (event.importance >= 2) this.notable.push(event);
       if (event.importance >= 3) {
         this.turning.push(event);
-        herald = event;
+        // A turn of the whole world is not pushed aside by a lesser one that came with it.
+        if (!herald?.fork || event.fork) herald = event;
       }
       // At speed a great many things happen at once; a handful of ripples says enough.
       if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
@@ -213,13 +219,16 @@ export class Session {
         this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS[event.kind] ?? GOLD);
       }
     }
-    if (fresh && herald && !this.replay) {
+    if (fresh && herald && !this.replay && (!this.herald?.fork || herald.fork)) {
       this.herald = herald;
       clearTimeout(this.heraldTimer);
-      this.heraldTimer = setTimeout(() => {
-        this.herald = null;
-        this.ui.emit();
-      }, 9000);
+      this.heraldTimer = setTimeout(
+        () => {
+          this.herald = null;
+          this.ui.emit();
+        },
+        herald.fork ? 20000 : 9000,
+      );
       this.ui.emit();
     }
   }
@@ -652,7 +661,7 @@ export class Session {
   // ---------------------------------------------------------------- saving
 
   get meta(): WorldMeta {
-    return { id: this.id, seed: this.seed, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now() };
+    return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now() };
   }
 
   /** Writes the world to the vault if anything changed since the last time. */
@@ -738,10 +747,10 @@ export class Shell {
     }
   }
 
-  async begin(seed: string): Promise<Session | null> {
+  async begin(seed: string, mode: Mode = 'wild'): Promise<Session | null> {
     return this.open('Laying out the world', async () => {
       const name = seed.trim() || 'hearth';
-      const history = await this.sources.createHistoryClient({ seed: name });
+      const history = await this.sources.createHistoryClient({ seed: name, mode });
       const session = new Session(this, history, this.sources.createRegister(name), null);
       this.map?.camera.flyTo(18, 22, this.map.camera.minScale * 1.02, 0);
       return session;
