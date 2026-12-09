@@ -538,6 +538,8 @@ describe('the atlas interface', () => {
     await page.frames(3);
     await session().history.advanceTo(-1000);
     await until(() => session().live.year >= -1000);
+    // Paused, so that every act below is done at one step.
+    session().setPace('paused');
     await key('Escape');
     await key('g');
     // Three families, each with its own colour class, wrath first.
