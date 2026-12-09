@@ -369,6 +369,12 @@ export interface WorldStats {
   warming: number;
 }
 
+/** The statistics of the world as it stood in one year. */
+export interface StatsSample {
+  year: number;
+  stats: WorldStats;
+}
+
 export const Strife = { War: 1, Plague: 2, Famine: 4 } as const;
 
 /** The great turns a wild world can take. */
@@ -568,6 +574,12 @@ export interface HistoryClient {
    * taken first. Only one listener is served; the checkpoints are given away, not copied.
    */
   checkpoints(listener: (checkpoint: Checkpoint) => void): () => void;
+  /**
+   * The world's statistics after every step of the engine, and again after an act, which changes
+   * them without a step. Those that arrived before anyone asked are given to the first who does.
+   * Absent from stand-ins that run no engine.
+   */
+  samples?(listener: (sample: StatsSample) => void): () => void;
   dispose(): void;
 }
 

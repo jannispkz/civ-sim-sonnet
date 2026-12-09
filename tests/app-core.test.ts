@@ -137,30 +137,38 @@ describe('the timeline past today', () => {
 });
 
 describe('statistics over time', () => {
-  test('are sampled evenly along the timeline', () => {
+  test('keep one sample a year, in the order of the years', () => {
     const series = new Series();
-    let taken = 0;
-    for (let year = -9999; year < -9000; year += 5) if (series.add(year, stats(year + 20000))) taken++;
-    // Two seconds of watching between samples, at a speed of fifty years a second or so.
-    expect(taken).toBeGreaterThan(5);
-    expect(taken).toBeLessThan(40);
-    expect(series.years.length).toBe(taken);
-    expect(series.values.population.length).toBe(taken);
+    for (let year = -9999; year < -8999; year += 5) series.put(year, stats(year + 20000));
+    expect(series.years.length).toBe(200);
+    expect(series.values.population.length).toBe(200);
     const i = series.indexAt(-9500);
     expect(series.years[i]).toBeLessThanOrEqual(-9500);
     expect(series.years[i + 1]).toBeGreaterThan(-9500);
     expect(series.indexAt(-20000)).toBe(0);
-    expect(series.indexAt(5000)).toBe(taken - 1);
+    expect(series.indexAt(5000)).toBe(199);
+    // A year sampled again gives way (an act changes the world without a step), and one between two goes there.
+    series.put(-9499, stats(7));
+    series.put(-9497, stats(8));
+    expect(series.years.length).toBe(201);
+    expect(series.values.population[series.indexAt(-9499)]).toBe(7);
+    expect(series.values.population[series.indexAt(-9497)]).toBe(8);
+    expect([...series.years].sort((a, b) => a - b)).toEqual(series.years);
+    series.cutAfter(-9497);
+    expect(series.years.at(-1)).toBe(-9497);
+    expect(series.values.warming.length).toBe(series.years.length);
   });
 
-  test('carry on from saved data', () => {
+  test('carry on from saved data, without writing into it', () => {
     const first = new Series();
-    first.add(-9999, stats(1));
-    first.add(-9000, stats(2));
-    const again = new Series(JSON.parse(JSON.stringify(first.data)));
-    expect(again.add(-9000, stats(3))).toBe(false);
-    expect(again.add(-8000, stats(4))).toBe(true);
+    first.put(-9999, stats(1));
+    first.put(-9000, stats(2));
+    const saved = first.copy();
+    const again = new Series(saved);
+    again.put(-8000, stats(4));
     expect(again.values.population).toEqual([1, 2, 4]);
+    expect(saved.years).toEqual([-9999, -9000]);
+    expect(first.years).toEqual([-9999, -9000]);
   });
 });
 

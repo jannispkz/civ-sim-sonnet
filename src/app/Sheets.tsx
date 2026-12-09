@@ -59,8 +59,15 @@ function Chart({ session, chart }: { session: Session; chart: (typeof CHARTS)[nu
   if (!(high > low)) high = low + 1;
   const x = (year: number) => positionOf(year, end) * W;
   const y = (v: number) => H - 3 - ((scale(v) - low) / (high - low)) * (H - 8);
+  // There is a sample for every step of history, far more than the chart has room for.
   let line = '';
-  for (let i = 0; i < years.length; i++) line += `${i ? 'L' : 'M'}${x(years[i]).toFixed(1)} ${y(data[i]).toFixed(1)}`;
+  let drawn = -1;
+  for (let i = 0; i < years.length; i++) {
+    const px = x(years[i]);
+    if (px - drawn < 0.5 && i < years.length - 1) continue;
+    drawn = px;
+    line += `${line ? 'L' : 'M'}${px.toFixed(1)} ${y(data[i]).toFixed(1)}`;
+  }
   const at = years.length ? session.series.indexAt(session.year) : -1;
   const now = at >= 0 ? data[at] : session.shown.stats[chart.key];
   return (

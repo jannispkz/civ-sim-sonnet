@@ -11,9 +11,7 @@ import { formatYear } from '../shared/time.ts';
 import { TECHNIQUES, type ActRecord } from '../shared/world.ts';
 import { count, money } from './format.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { withPresent, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
-
-export { withPresent };
+import { sampledAs, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
 import type { Session, Shell } from './session.ts';
 
 /** One world, as the comparison sees it. */
@@ -83,8 +81,8 @@ const techName = (i: number): string => {
 export const commonYear = (original: Side, branch: Side): number => Math.min(original.present, branch.present);
 
 export async function compare(original: Side, branch: Side, year: number): Promise<Comparison> {
-  const at = (side: Side, key: SeriesKey): number => seriesAt(side.series, key, year);
-  const pair = (key: SeriesKey): [number, number] => [at(original, key), at(branch, key)];
+  const [first, second] = [sampledAs(original.series, branch.series), sampledAs(branch.series, original.series)];
+  const pair = (key: SeriesKey): [number, number] => [seriesAt(first, key, year), seriesAt(second, key, year)];
   const lacks: TechRow[] = [];
   const both: TechRow[] = [];
   for (let i = 0; i < TECHNIQUES.length; i++) {
@@ -212,7 +210,7 @@ function difference(c: Comparison): string | null {
   if (found && (!people || found.weight / 100 > Math.abs(share) / 0.1)) return found.sentence;
   if (people || Math.abs(share) >= 0.02) return `The branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people in ${when}.`;
   if (found) return found.sentence;
-  // States come and go every few years and the two worlds were sampled at different moments, so only a clear gap counts.
+  // States come and go every few years, so only a clear gap counts.
   const [before, after] = [Math.round(c.states[0]), Math.round(c.states[1])];
   const gap = Math.abs(after - before);
   if (gap >= Math.max(6, 0.12 * Math.max(before, after))) return `The branch has ${gap} ${after < before ? 'fewer' : 'more'} states in ${when}.`;
@@ -253,7 +251,7 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
   const branch: Side = {
     name: 'The branch',
     present: session.live.year,
-    series: withPresent(session.series.data, session.live.year, session.live.stats),
+    series: session.series.copy(),
     techFirst: peek(bytes).techFirst,
     acts: session.acts,
     millionCities: millions(session.keyframes),
@@ -265,7 +263,7 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
   const original: Side = {
     name: 'The original',
     present: parent.meta.year,
-    // Samples are years apart: without this one a short comparison has to guess across the branch.
+    // An original saved with the old samples has them years apart: without this one a short comparison has to guess across the branch.
     series: withSampleOf(parent.data.series, branch.series, session.parent!.year),
     techFirst: peek(parent.data.history).techFirst,
     acts: peek(parent.data.history).acts,

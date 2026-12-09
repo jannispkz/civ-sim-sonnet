@@ -24,10 +24,15 @@ function PeopleChart({ pair, at }: { pair: Pair; at: number }) {
   const y = (people: number) => H - 2 - (people / top) * (H - 8);
   const line = (side: Side, from: number): string => {
     let d = '';
+    let drawn = -Infinity;
     const { years, values } = side.series;
     for (let i = 0; i < years.length; i++) {
       if (years[i] < from || years[i] > end) continue;
-      d += `${d ? 'L' : 'M'}${x(years[i]).toFixed(1)} ${y(values.population[i]).toFixed(1)}`;
+      const px = x(years[i]);
+      // A sample for every step is more than the chart has room for: the last one is always drawn.
+      if (px - drawn < 0.5 && i < years.length - 1 && years[i + 1] <= end) continue;
+      drawn = px;
+      d += `${d ? 'L' : 'M'}${px.toFixed(1)} ${y(values.population[i]).toFixed(1)}`;
     }
     return d;
   };

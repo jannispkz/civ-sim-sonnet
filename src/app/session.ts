@@ -14,7 +14,7 @@ import type { ActPreview, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClie
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
-import { Series, withPresent } from './series.ts';
+import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import { alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
@@ -150,6 +150,7 @@ export class Session {
   };
   private readonly unsubscribe: () => void;
   private readonly unhand: () => void;
+  private readonly uncount: (() => void) | undefined;
   private readonly unregister: () => void;
   private closed = false;
 
@@ -165,6 +166,8 @@ export class Session {
     this.live = this.shown = history.snapshot;
     this.keyframes = new Keyframes(shell.earth, shell.codec);
     this.series = new Series(saved?.data.series);
+    this.series.cutAfter(history.status.year);
+    this.uncount = history.samples?.((sample) => this.series.put(sample.year, sample.stats));
     this.parent = saved?.meta.parent;
     // A checkpoint taken after the saved state belongs to a future that may not happen again.
     this.checkpoints = new Checkpoints(
@@ -192,7 +195,6 @@ export class Session {
     this.absorb(history.events, false);
     // The followed lives this world was given (a branch gets its parent's) are what its acts make them.
     this.alignPeople();
-    this.series.add(this.live.year, this.live.stats);
     if (this.keyframes.due(this.live.year)) this.keepFrame();
     this.unsubscribe = history.subscribe((update) => this.onUpdate(update));
     this.unregister = register.subscribe(() => {
@@ -242,7 +244,6 @@ export class Session {
     if (update.snapshot) {
       this.live = update.snapshot;
       if ((this.live.acts?.length ?? 0) !== this.alignedActs) this.alignPeople();
-      this.series.add(this.live.year, this.live.stats);
       if (this.keyframes.due(this.live.year)) this.keepFrame();
       if (this.sheet === 'people') this.datePeople();
       if (!this.replay) {
@@ -971,13 +972,15 @@ export class Session {
     try {
       const year = this.live.year;
       const history = await this.history.save();
+      // The samples as they stand with the answer: later ones are not part of what was saved.
+      const series = this.series.copy();
       // Everything handed over before the answer is part of what was saved, and nothing after it.
       const limit = this.handedUpTo;
       await this.checkpoints.settled();
       const meta = this.meta;
       const world = {
         meta,
-        data: { id: this.id, history, register: this.register.serialize(), series: withPresent(this.series.data, this.live.year, this.live.stats), view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
+        data: { id: this.id, history, register: this.register.serialize(), series, view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
       };
@@ -1012,6 +1015,7 @@ export class Session {
     clearTimeout(this.diveTimer);
     this.unsubscribe();
     this.unhand();
+    this.uncount?.();
     this.unregister();
     this.history.dispose();
     const map = this.map;

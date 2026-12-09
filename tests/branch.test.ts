@@ -7,7 +7,7 @@ import { inFamilies, worldTitle } from '../src/app/branches.ts';
 import { Checkpoints } from '../src/app/checkpoints.ts';
 import { actsIn, compare, commonYear, roughly, seriesAt, verdict, type Side } from '../src/app/compare.ts';
 import type { Codec } from '../src/app/squeeze.ts';
-import { Series, SERIES_KEYS, withSampleOf } from '../src/app/series.ts';
+import { Series, SERIES_KEYS, sampledAs, withSampleOf } from '../src/app/series.ts';
 import { memoryVault, type CheckpointRef, type SavedWorld, type WorldMeta } from '../src/app/storage.ts';
 import { TECHS } from '../src/history/techs.ts';
 import { nextCheckpoint } from '../src/history/checkpoints.ts';
@@ -151,7 +151,7 @@ describe('listing a world with its branches', () => {
 describe('comparing two worlds', () => {
   const sampled = (people: (year: number) => number, from: number, to: number, step: number, states: (year: number) => number = () => 10) => {
     const series = new Series();
-    for (let year = from; year <= to; year += step) series.add(year, { population: people(year), urbanShare: 0.1, lifeExpectancy: 30, literacy: 0.1, incomePerHead: 800, states: states(year), largestStateKm2: 1e6, farmingOrigins: 2, internetShare: 0, warming: 0 });
+    for (let year = from; year <= to; year += step) series.put(year, { population: people(year), urbanShare: 0.1, lifeExpectancy: 30, literacy: 0.1, incomePerHead: 800, states: states(year), largestStateKm2: 1e6, farmingOrigins: 2, internetShare: 0, warming: 0 });
     return series.data;
   };
   const side = (name: string, present: number, people: (y: number) => number, techFirst: (number | null)[] = [], states?: (y: number) => number): Side => ({
@@ -181,6 +181,24 @@ describe('comparing two worlds', () => {
     // Nothing is put over a sample it has, or made up where the other has none.
     expect(withSampleOf(both, branch, 130)).toBe(both);
     expect(withSampleOf(original, branch, 150)).toBe(original);
+  });
+
+  test('reads an original saved with the old samples as it reads the branch, where the two are the same', async () => {
+    // States that come and go every few years: the old samples, years apart, miss what the new ones see.
+    const states = (y: number) => 200 + (y % 7) * 9;
+    const old: Side = { ...side('original', 495, () => 5e6), series: sampled(() => 5e6, 3, 495, 12, states) };
+    const stepped: Side = { ...side('branch', 600, () => 5e6), series: sampled(() => 5e6, 0, 600, 1, states) };
+    for (const year of [100, 251, 380, 495]) {
+      const c = await compare(old, stepped, year);
+      expect(c.states[1]).toBe(c.states[0]);
+      expect((await compare(stepped, old, year)).states[0]).toBe(c.states[1]);
+    }
+    // A branch that has not got as far as the original's next sample is read where it stands, as it is.
+    const behind: Side = { ...stepped, present: 250, series: sampled(() => 5e6, 0, 250, 1, states) };
+    expect((await compare(old, behind, 250)).states[1]).toBe(states(250));
+    // Two old series with years of their own are each read from their own samples, as before.
+    const other = sampled(() => 5e6, 8, 495, 12, states);
+    expect(sampledAs(other, old.series)).toBe(other);
   });
 
   test('compares at the latest year both have reached', async () => {
