@@ -211,7 +211,12 @@ export interface ChronicleEvent {
   fork?: boolean;
   /** The user did this. */
   act?: boolean;
+  /** Which kind of act it was, for acts. */
+  group?: ActGroup;
 }
+
+/** The three families of what the user can do: harm, gifts and meddling in states. */
+export type ActGroup = 'wrath' | 'gifts' | 'meddling';
 
 export type MeteorSize = 'city' | 'country' | 'extinction';
 export type PlagueSeverity = 'mild' | 'bad' | 'terrible';
@@ -230,7 +235,54 @@ export type Act =
   /** The sea of the whole world goes up (or back down) by so many metres. */
   | { kind: 'sea'; metres: number }
   /** Fire from the sky on the largest town in or beside the cell. */
-  | { kind: 'smite'; cell: number };
+  | { kind: 'smite'; cell: number }
+  /** The people of the place learn a technique now, and the arts it rests on that they lack. */
+  | { kind: 'teach'; cell: number; tech: Technique }
+  /** Someone great is born, grown, at the place. */
+  | { kind: 'send'; cell: number; role: Greatness }
+  /** The state at `cell` goes to war with the state at `other`. */
+  | { kind: 'war'; cell: number; other: number }
+  /** Every war the state at `cell` is in ends. */
+  | { kind: 'truce'; cell: number }
+  /** The state at `cell` falls apart the way an empire does. */
+  | { kind: 'breakup'; cell: number }
+  /** The state at `cell` takes in the state at `other`. */
+  | { kind: 'merge'; cell: number; other: number };
+
+/** The kinds of great person that can be sent. */
+export type Greatness = 'genius' | 'conqueror' | 'prophet';
+
+/** One state as the confirm card names it. */
+export interface PreviewState {
+  name: string;
+  provinces: number;
+  people: number;
+}
+
+/** What the engine says about an act before it is done: nothing changes. */
+export interface ActPreview {
+  /** Why it cannot be done, or null. */
+  reason: string | null;
+  /** The place at the first target: a town, a river or a region. */
+  where: string;
+  /** People living at that place. */
+  people: number;
+  /** The states the act is about, in the order they were aimed at. */
+  states: PreviewState[];
+  /** Plain sentences on what this particular act would do, from the world as it stands. */
+  notes: string[];
+}
+
+/** One technique the people of a place could be taught, with what it takes. */
+export interface TeachOption {
+  tech: Technique;
+  /** A lost art the world once had, one the world has never made, or one known somewhere else. */
+  status: 'lost' | 'never' | 'known';
+  /** The arts the place lacks that it rests on, in the order they would be taught. The gift itself is not in the list. */
+  also: Technique[];
+  /** Why this gift cannot be given there, or null. */
+  reason: string | null;
+}
 
 export type ActKind = Act['kind'];
 
@@ -475,6 +527,10 @@ export interface HistoryClient {
    * an act it cannot do comes back with a reason and changes nothing.
    */
   act(act: Act): Promise<ActResult>;
+  /** What the engine says about an act before it is done. Changes nothing. */
+  preview(act: Act): Promise<ActPreview>;
+  /** The techniques the people at a cell could be taught, lost arts first. */
+  teachable(cell: number): Promise<TeachOption[]>;
   /** A cell with people in it, chosen by population, for "follow anyone on Earth". */
   somewhere(salt: number): Promise<number>;
   /** A compact save of the whole run. */

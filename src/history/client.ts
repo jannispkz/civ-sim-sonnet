@@ -2,7 +2,7 @@
  * The page's handle on a history running in a worker (see `HistoryClient` in the contract).
  * The page never touches the engine: it reads the latest snapshot and asks questions.
  */
-import type { ActResult, ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Pace, PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import type { ActPreview, ActResult, ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Pace, PlaceContext, TeachOption, WorldSnapshot } from '../shared/world.ts';
 import type { Reply, Request, WorkerLike } from './protocol.ts';
 
 interface Waiting {
@@ -68,6 +68,8 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
       somewhere: (salt) => ask<number>((id) => ({ type: 'somewhere', id, salt })),
       save: () => ask<Uint8Array>((id) => ({ type: 'save', id })),
       act: (act) => ask<ActResult>((id) => ({ type: 'act', id, act })),
+      preview: (act) => ask<ActPreview>((id) => ({ type: 'preview', id, act })),
+      teachable: (cell) => ask<TeachOption[]>((id) => ({ type: 'teachable', id, cell })),
       dispose() {
         if (disposed) return;
         fail(new Error('this history has been disposed of'));

@@ -9,11 +9,12 @@
 import type { Earth } from '../shared/earth.ts';
 import { Flag } from '../shared/earth.ts';
 import { TODAY } from '../shared/time.ts';
-import type { Act, ActRecord, ActResult, ChronicleEvent, Mode, PlaceContext, WorldSnapshot, WorldStats } from '../shared/world.ts';
+import type { Act, ActPreview, ActRecord, ActResult, ChronicleEvent, Mode, PlaceContext, TeachOption, WorldSnapshot, WorldStats } from '../shared/world.ts';
 import { colour } from './chronicle.ts';
 import { faiths, firstPeoples, peoples } from './culture.ts';
 import { harvests, plagues } from './disease.ts';
-import { applyAct } from './gods.ts';
+import { applyAct, previewAct } from './gods.ts';
+import { greats, teachOptions } from './gifts.ts';
 import { grow, migrate, recomputeCapacity, refreshUse, spreadFarming } from './field.ts';
 import { beginFuture, beginModern, future } from './future.ts';
 import { discover, keepPace, spread } from './knowledge.ts';
@@ -48,6 +49,10 @@ export interface Engine {
   advanceTo(year: number): void;
   /** Does something to the world, between two steps. A refused act changes nothing. */
   act(act: Act): ActResult;
+  /** What the engine would say to an act, without doing it: its refusal and who it concerns. */
+  preview(act: Act): ActPreview;
+  /** The techniques the people at a cell could be taught. */
+  teachable(cell: number): TeachOption[];
   snapshot(): WorldSnapshot;
   stats(): WorldStats;
   place(cell: number): PlaceContext;
@@ -141,6 +146,7 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
     voyages(w, dt);
     lap('voyages');
     mourn(w);
+    if (s.sent) greats(w, dt);
     colour(w);
     lap('other');
     if (s.future) {
@@ -176,6 +182,8 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
       while (w.s.year < year) step();
     },
     act: (act: Act) => applyAct(w, act),
+    preview: (act: Act) => previewAct(w, act),
+    teachable: (cell: number) => teachOptions(w, cell),
     snapshot: () => snapshot(w),
     stats: () => worldStats(w),
     place: (cell: number) => place(w, cell),

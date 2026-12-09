@@ -166,6 +166,12 @@ export function exampleHistory(index: number, seed = 'hearth-street'): HistoryCl
     async act() {
       return { ok: false as const, reason: 'These examples are not a world to change.' };
     },
+    async preview() {
+      return { reason: 'These examples are not a world to change.', where: '', people: 0, states: [], notes: [] };
+    },
+    async teachable() {
+      return [];
+    },
     async place(cell) {
       const p = examplePlace(index, status.year, cell, seed);
       if (cell !== examples[index].cell) {

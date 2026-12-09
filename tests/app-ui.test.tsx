@@ -389,6 +389,8 @@ describe('the atlas interface', () => {
         },
         advanceTo: async () => {},
         act: async () => ({ ok: false, reason: 'not here' }),
+        preview: async () => ({ reason: 'not here', where: '', people: 0, states: [], notes: [] }),
+        teachable: async () => [],
         place: () => session().history.place(0),
         somewhere: async () => 0,
         save: async () => new Uint8Array(),

@@ -3,7 +3,7 @@
  * this (src/history/gods.ts) and the page says it before the user agrees to it, so the numbers
  * live in one place.
  */
-import type { Act, ActKind, MeteorSize, PlagueSeverity } from './world.ts';
+import type { Act, ActGroup, ActKind, Greatness, MeteorSize, PlagueSeverity } from './world.ts';
 
 export interface Blow {
   /** Kilometres within which nearly everyone dies, and at which the dying has faded out. */
@@ -64,4 +64,53 @@ export const ACT_NAMES: Record<ActKind, string> = {
   deluge: 'Deluge',
   sea: 'Move the sea',
   smite: 'Smite a city',
+  teach: 'Teach',
+  send: 'Send someone great',
+  war: 'Start a war',
+  truce: 'Force a truce',
+  breakup: 'Break up an empire',
+  merge: 'Merge two states',
 };
+
+export const ACT_GROUPS: Record<ActKind, ActGroup> = {
+  meteor: 'wrath',
+  supervolcano: 'wrath',
+  plague: 'wrath',
+  earthquake: 'wrath',
+  deluge: 'wrath',
+  sea: 'wrath',
+  smite: 'wrath',
+  teach: 'gifts',
+  send: 'gifts',
+  war: 'meddling',
+  truce: 'meddling',
+  breakup: 'meddling',
+  merge: 'meddling',
+};
+
+export const GROUP_NAMES: Record<ActGroup, string> = { wrath: 'Wrath', gifts: 'Gifts', meddling: 'Meddling' };
+
+/** The most arts one gift may teach, the gift itself and the arts under it together. */
+export const TEACH_ARTS = 5;
+
+/** What the great people sent do, as the page quotes it and the engine does it. */
+export const GREATNESS = {
+  /** A genius thinks of one idea the place is ready for in about this many years at home; next door at this share of that pace. */
+  geniusYears: 10,
+  geniusNeighbourShare: 0.25,
+  /** A conqueror makes the state this much stronger in war, for as long as they live. */
+  conquerorPower: 1.45,
+  /** A prophet's faith presses on each province next to one that holds it, as a share of the province a year. */
+  prophetPush: 0.08,
+  /** Kilometres from where the prophet was born that their own preaching reaches. */
+  prophetKm: 900,
+  /** Someone great sent lives at least this many years, and up to `lifeMore` more. */
+  life: 25,
+  lifeMore: 20,
+};
+
+/** A state needs at least this many provinces to be broken up. */
+export const BREAKUP_PROVINCES = 4;
+
+export const GREAT_NAMES: Record<Greatness, string> = { genius: 'A genius', conqueror: 'A conqueror', prophet: 'A prophet' };
+export const GREATNESS_LIST: Greatness[] = ['genius', 'conqueror', 'prophet'];
