@@ -8,11 +8,14 @@ import { ACT_NAMES, DELUGE, EARTHQUAKE, METEOR, PLAGUE_KILLS, SEA_TOP, SUPERVOLC
 import type { Act, ActKind, MeteorSize, PlagueSeverity, WorldSnapshot } from '../shared/world.ts';
 import { count, list } from './format.ts';
 
+/** The powers of the bar: the ones aimed at a place. Fate is done from the street, on one person. */
+export type Wrath = Exclude<ActKind, 'fate'>;
+
 /** Where a power may be aimed. */
 export type Target = 'anywhere' | 'land' | 'town' | 'coast' | 'none';
 
 export interface PowerInfo {
-  kind: ActKind;
+  kind: Wrath;
   name: string;
   /** One short line on the bar. */
   blurb: string;
@@ -31,7 +34,7 @@ export const POWERS: PowerInfo[] = [
 
 /** An act being prepared: the place it is aimed at and the choices that go with it. */
 export interface Plan {
-  kind: ActKind;
+  kind: Wrath;
   cell: number;
   lon: number;
   lat: number;
@@ -42,7 +45,7 @@ export interface Plan {
   error: string | null;
 }
 
-export function toAct(plan: Plan): Act {
+export function toAct(plan: Plan): Exclude<Act, { kind: 'fate' }> {
   switch (plan.kind) {
     case 'meteor':
       return { kind: 'meteor', cell: plan.cell, size: plan.size };

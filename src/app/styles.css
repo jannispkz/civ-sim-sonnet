@@ -414,6 +414,19 @@ button.link:hover:not(:disabled) {
 .event.act {
   box-shadow: inset 3px 0 0 #ff7a59;
 }
+/* A blessing or a curse on one person. */
+.event.act.fate {
+  box-shadow: inset 3px 0 0 #b89cff;
+}
+.herald.you.fate {
+  border-color: #b89cff;
+}
+.herald.you.fate .eyebrow {
+  color: #b89cff;
+}
+.turns.acts li.fate .link {
+  color: #c9b4ff;
+}
 .herald.dive {
   display: flex;
   align-items: center;

@@ -527,6 +527,76 @@ describe('the atlas interface', () => {
     await shell.leave();
   }, 120_000);
 
+  test('blesses the person followed in the street, and the world keeps it', async () => {
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    await page.frames(3);
+    await session().history.advanceTo(-3000);
+    await until(() => session().live.year >= -3000);
+    await key('Escape');
+    const city = session().live.cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    session().enterStreet(city.cell, undefined, true);
+    await until(() => find('.hs-dossier'));
+    const dossier = () => find('.hs-dossier')!;
+    const name = dossier().querySelector('h2')!.textContent!;
+    const first = name.split(' ')[0];
+    const before = Number(dossier().dataset.death);
+
+    // The Fate action offers blessings and curses.
+    await click('Fate');
+    expect(find('.hs-fate-card')?.getAttribute('aria-label')).toBe(`The fate of ${name}`);
+    const groups = all('.hs-fate-group').map((g) => [g.querySelector('h4')!.textContent, [...g.querySelectorAll('button')].map((b) => b.textContent)]);
+    expect(groups).toEqual([
+      ['Bless', ['A long life', 'Many children', 'Good health']],
+      ['Curse', ['An early death', 'No children', 'A sickly life']],
+    ]);
+    // It asks first, and Back changes nothing.
+    await click('A long life');
+    expect(find('.hs-fate-card h4')?.textContent).toBe(`Bless ${first} with a long life?`);
+    expect(find('.hs-fate-card')?.textContent).toContain('about 25 years later');
+    await click('Back');
+    expect(session().acts.length).toBe(0);
+    await click('A long life');
+    await click('Do it');
+    await until(() => find('.hs-fate-card.done'));
+    expect(find('.hs-fate-card.done')?.textContent).toContain(`You blessed ${first} with a long life in`);
+
+    // The act is the world's: recorded, told as something the user did, in its own colour.
+    expect(session().acts.length).toBe(1);
+    expect(session().acts[0].act).toEqual(expect.objectContaining({ kind: 'fate', fate: 'long-life', name }));
+    const event = session().history.events.find((e) => e.fate)!;
+    expect(event.act).toBe(true);
+    expect(event.text).toContain(`You blessed ${name}`);
+    expect(event.text).toContain('with a long life.');
+    // The life has changed for real, and says so.
+    const after = Number(dossier().dataset.death);
+    expect(after - before).toBeGreaterThan(21.9);
+    expect(after - before).toBeLessThan(28.1);
+    expect(find('.hs-fate-mark.bless')?.textContent).toContain('Blessed by you with a long life');
+    await click('Life');
+    expect(find('.hs-life')?.textContent).toContain('Blessed by you with a long life.');
+    // The same blessing again is not offered.
+    await click('Close');
+    await click('Fate');
+    expect((button('A long life') as HTMLButtonElement).disabled).toBe(true);
+    expect(button('A long life').title).toContain('already blessed with a long life');
+    await click('Cancel');
+    // The register keeps the changed life.
+    const kept = JSON.parse(session().register.serialize());
+    expect(kept.version).toBe(2);
+    expect(kept.people.some((row: unknown[]) => row[4] === name && Array.isArray(row[15]) && (row[15] as { fate: string }[])[0].fate === 'long-life')).toBe(true);
+
+    find('.hs-back')!.click();
+    await page.frames(3);
+    await click('Chronicle');
+    expect(find('.event.act.fate')).not.toBeNull();
+    await click('Chronicle');
+    const { paintTimeline } = await import('../src/app/Timeline.tsx');
+    const canvas = find('.timeline canvas') as HTMLCanvasElement;
+    if (canvas.getContext('2d')) expect(paintTimeline(canvas, session(), 800).some((p) => p.event.fate)).toBe(true);
+    await shell.leave();
+  }, 120_000);
+
   test('raised no errors on the way', () => {
     expect(errors).toEqual([]);
   });

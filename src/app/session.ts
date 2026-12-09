@@ -10,9 +10,9 @@ import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ActKind, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
+import type { ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { POWERS, inRange, townAt, toAct, type Plan, type Range } from './powers.ts';
+import { POWERS, inRange, townAt, toAct, type Plan, type Range, type Wrath } from './powers.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import type { SavedWorld, Vault, WorldMeta } from './storage.ts';
@@ -43,6 +43,8 @@ export interface Selection {
 }
 
 /** The colour of the ripple an event sends over the map. */
+/** A blessing or a curse on one person. */
+const FATE_RGB: Rgb = [184, 156, 255];
 const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   war: [226, 92, 72],
   collapse: [226, 92, 72],
@@ -102,7 +104,7 @@ export class Session {
   /** The power bar is open. */
   powersOpen = false;
   /** A power chosen and waiting for a click on the map. */
-  aim: ActKind | null = null;
+  aim: Wrath | null = null;
   /** Why the last click did not do, while aiming. */
   aimNote: string | null = null;
   /** An act aimed and waiting for the user to say yes. */
@@ -232,7 +234,7 @@ export class Session {
       }
       // At speed a great many things happen at once; a handful of ripples says enough.
       if (fresh && !this.replay && event.act && event.cell >= 0) {
-        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS.act ?? GOLD, true);
+        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), event.fate ? FATE_RGB : (EVENT_COLORS.act ?? GOLD), true);
       } else if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
         ripples++;
         this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS[event.kind] ?? GOLD);
@@ -552,7 +554,7 @@ export class Session {
   }
 
   /** Chooses a power. The ones that fall somewhere wait for a click; the sea asks at once. */
-  choose(kind: ActKind): void {
+  choose(kind: Wrath): void {
     if (!this.canAct || this.acting) return;
     this.clearSelection();
     this.aim = null;

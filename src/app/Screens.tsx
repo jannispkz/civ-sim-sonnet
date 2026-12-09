@@ -239,7 +239,7 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
               {acts.map((record) => {
                 const event = session.eventOf(record);
                 return (
-                  <li key={record.event}>
+                  <li key={record.event} class={record.act.kind === 'fate' ? 'fate' : undefined}>
                     <button
                       class="link"
                       disabled={!event || event.cell < 0}

@@ -99,6 +99,21 @@ acts take the strongest, not the sum. In **Anything can happen** nothing needs s
 The engine of the powers is `src/history/gods.ts`; the numbers each power uses, which the
 page quotes before you agree, are in `src/shared/acts.ts`.
 
+### Fate
+
+In a street, the panel of the person you follow has a **Fate** action: bless them with a long life
+(death comes about 25 years later), many children (three more than their household would have
+had, born in the years after) or good health (no more spells of illness), or curse them with an
+early death (within about four and a half years, when the dice say), no children (none born from
+then on) or a sickly life (ill in more than half the years). It asks first, then it is an act like
+any other: saved, replayed, pinned on the timeline in violet and written in the chronicle ("You
+blessed Ada of Memphis with a long life."). What the person has already lived stays; only what
+follows changes. A person carries at most one blessing and one curse: a later one of a side takes
+the place of the earlier, and the same one twice is refused. An ordinary life is derived from the
+person's identity and the world's acts (`Families.use` in `src/street/lives.ts`), so a world
+branched from before the act has the original life. For a notable (a ruler, an inventor, a
+prophet) a long life or an early death goes through the engine and changes history.
+
 ## What it is not
 
 It is a model, not the past and not a forecast (the future part least of all). Soil, wild plants, animals and ore fields are

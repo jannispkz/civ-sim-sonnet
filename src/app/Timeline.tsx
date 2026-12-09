@@ -22,6 +22,8 @@ interface Pin {
 
 /** What the user did is pinned in its own colour, apart from the turning points. */
 export const ACT_PIN = '#ff7a59';
+/** A blessing or a curse on one person: a violet that reads on the dark panels. */
+export const FATE_PIN = '#b89cff';
 
 /** Draws the strip and returns where the pins ended up, for the pointer to find. */
 export function paintTimeline(canvas: HTMLCanvasElement, session: Session, width: number): Pin[] {
@@ -130,14 +132,14 @@ export function paintTimeline(canvas: HTMLCanvasElement, session: Session, width
     acts.push({ x, event });
   }
   for (const pin of acts) {
-    g.fillStyle = 'rgba(255, 122, 89, 0.4)';
+    g.fillStyle = pin.event.fate ? 'rgba(184, 156, 255, 0.4)' : 'rgba(255, 122, 89, 0.4)';
     g.fillRect(pin.x - 0.5, PIN_Y + 4, 1, bottom - PIN_Y - 4);
     g.beginPath();
     g.moveTo(pin.x - 5, PIN_Y - 5);
     g.lineTo(pin.x + 5, PIN_Y - 5);
     g.lineTo(pin.x, PIN_Y + 5);
     g.closePath();
-    g.fillStyle = ACT_PIN;
+    g.fillStyle = pin.event.fate ? FATE_PIN : ACT_PIN;
     g.fill();
   }
   // Acts come first, so that a pointer near both finds the act.
