@@ -7,7 +7,7 @@ import type { HistoryClient, PlaceContext } from '../src/shared/world.ts';
 import { position } from '../src/street/day.ts';
 import { exampleHistory, examplePlace, examples } from '../src/street/examples.ts';
 import { ageAt, deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
-import { conditions, Ground } from '../src/street/place.ts';
+import { conditions, Ground, townLine } from '../src/street/place.ts';
 import { askAfterNotables, createRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
 import { nextTarget, SPEEDS, yearsPerSecond } from '../src/street/time.ts';
@@ -234,6 +234,25 @@ describe('the place and its day', () => {
     expect(offered[0].notable).toBeUndefined();
     expect(offered.slice(1, 4).map((o) => o.name)).toEqual([first.name, 'Deyala', 'Vechun']);
     expect(offered[4].notable).toBeUndefined();
+  });
+});
+
+describe('the header of a struck town', () => {
+  const base = examplePlace(2);
+  const town = { ...base.settlement!, population: 0, ruined: true };
+  const struck = (wild: Partial<NonNullable<PlaceContext['wild']>>, extra: Partial<PlaceContext> = {}) => {
+    const place: PlaceContext = { ...base, settlement: town, wild: { burnt: -1, fallout: true, dark: false, peak: 90000, ...wild }, ...extra };
+    return townLine(place, new Ground(place, earth));
+  };
+
+  test('does not say nobody while the district\'s people walk its streets', () => {
+    expect(struck({ burnt: 0, struck: true }, { population: 33227 })).toEqual(['Burnt', '33,227 people round about']);
+    expect(struck({ burnt: 0, struck: true }, { population: 0 })).toEqual(['Burnt', 'nobody']);
+  });
+
+  test('speaks of bombs only where one fell', () => {
+    expect(struck({ burnt: 3 })[0]).toBe('Bombed');
+    expect(struck({})[0]).toBe('Poisoned ground');
   });
 });
 
