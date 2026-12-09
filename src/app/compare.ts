@@ -11,7 +11,7 @@ import { formatYear } from '../shared/time.ts';
 import { TECHNIQUES, type ActRecord } from '../shared/world.ts';
 import { count, money } from './format.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { withPresent, type SeriesData, type SeriesKey } from './series.ts';
+import { withPresent, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
 
 export { withPresent };
 import type { Session, Shell } from './session.ts';
@@ -265,7 +265,8 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
   const original: Side = {
     name: 'The original',
     present: parent.meta.year,
-    series: parent.data.series,
+    // Samples are years apart: without this one a short comparison has to guess across the branch.
+    series: withSampleOf(parent.data.series, branch.series, session.parent!.year),
     techFirst: peek(parent.data.history).techFirst,
     acts: peek(parent.data.history).acts,
     millionCities: millions(keyframes),

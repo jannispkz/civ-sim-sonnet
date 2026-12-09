@@ -692,6 +692,8 @@ describe('the atlas interface', () => {
     expect(session().keyframes.frames.length).toBeGreaterThan(1);
     expect(session().keyframes.frames.length).toBeLessThan(parentFrames);
     expect(session().series.years.length).toBeGreaterThan(3);
+    // Its statistics hold the moment it began, so that Compare need not guess across it.
+    expect(session().series.years.at(-1)).toBe(session().parent!.year);
     // The original is the way it was left, and nothing the branch does reaches it.
     expect((await vault.load(originalId))!.meta.year).toBeGreaterThanOrEqual(-6000);
   }, 120_000);

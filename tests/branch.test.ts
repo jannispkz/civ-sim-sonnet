@@ -7,7 +7,7 @@ import { inFamilies, worldTitle } from '../src/app/branches.ts';
 import { Checkpoints } from '../src/app/checkpoints.ts';
 import { actsIn, compare, commonYear, roughly, seriesAt, verdict, type Side } from '../src/app/compare.ts';
 import type { Codec } from '../src/app/squeeze.ts';
-import { Series, SERIES_KEYS } from '../src/app/series.ts';
+import { Series, SERIES_KEYS, withSampleOf } from '../src/app/series.ts';
 import { memoryVault, type CheckpointRef, type SavedWorld, type WorldMeta } from '../src/app/storage.ts';
 import { TECHS } from '../src/history/techs.ts';
 import { nextCheckpoint } from '../src/history/checkpoints.ts';
@@ -169,6 +169,18 @@ describe('comparing two worlds', () => {
     expect(seriesAt(data, 'population', -10)).toBe(0);
     expect(seriesAt(data, 'population', 500)).toBe(100_000);
     expect(SERIES_KEYS.length).toBeGreaterThan(5);
+  });
+
+  test('gives the original the sample taken where the branch left it', () => {
+    const original = sampled(() => 100, 0, 200, 100);
+    const branch = sampled(() => 700, 130, 130, 1);
+    const both = withSampleOf(original, branch, 130);
+    expect(both.years).toEqual([0, 100, 130, 200]);
+    expect(seriesAt(both, 'population', 130)).toBe(700);
+    expect(both.values.states.length).toBe(4);
+    // Nothing is put over a sample it has, or made up where the other has none.
+    expect(withSampleOf(both, branch, 130)).toBe(both);
+    expect(withSampleOf(original, branch, 150)).toBe(original);
   });
 
   test('compares at the latest year both have reached', async () => {

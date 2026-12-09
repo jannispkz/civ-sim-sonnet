@@ -48,6 +48,19 @@ export class Series {
   }
 }
 
+/**
+ * A series given another's sample of one year, if that one has it and this one has none there. A
+ * world and its branch are the same at the moment of branching, so that sample is true of both.
+ */
+export function withSampleOf(series: SeriesData, other: SeriesData, year: number): SeriesData {
+  const from = other.years.indexOf(year);
+  if (from < 0 || series.years.includes(year)) return series;
+  const after = series.years.findIndex((y) => y > year);
+  const at = after < 0 ? series.years.length : after;
+  const put = (list: number[], value: number): number[] => [...list.slice(0, at), value, ...list.slice(at)];
+  return { years: put(series.years, year), values: Object.fromEntries(SERIES_KEYS.map((key) => [key, put(series.values[key], other.values[key][from])])) as SeriesData['values'] };
+}
+
 /** The series with the world's present added, so that the last sample is not a little behind. */
 export function withPresent(series: SeriesData, year: number, stats: WorldStats): SeriesData {
   const n = series.years.length;
