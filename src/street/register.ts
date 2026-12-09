@@ -2,7 +2,7 @@ import type { Earth } from '../shared/earth.ts';
 import type { CreateRegister, FollowedPerson, Register } from '../shared/street.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
-import type { ActRecord, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
+import type { ActRecord, CultureInfo, FateMark, HistoryClient, Notable, PlaceContext } from '../shared/world.ts';
 import { ageAt, deadAt, Families, isFemale, type Life, lifeId, lifeKey, livesAt } from './lives.ts';
 import { occupation } from './work.ts';
 
@@ -259,6 +259,21 @@ export class StreetRegister implements Register {
       this.index(entry);
     }
   }
+  /** The numbers by which the history knows the notables followed here. */
+  followedNotables(): number[] {
+    return [...this.marks].flatMap((id) => this.people.get(id)?.p.notable?.id ?? []);
+  }
+  /** Takes what the history says of notables now, and tells the listeners if anything of it is news. */
+  hear(records: readonly Notable[]) {
+    let news = false;
+    for (const n of records) {
+      const p = this.people.get('notable.' + n.id)?.p;
+      if (!p || (p.death === (n.died === -1 ? null : n.died) && p.notable?.cell === n.cell)) continue;
+      this.updateNotable(n);
+      news = true;
+    }
+    if (news) this.emit();
+  }
   observe(place: PlaceContext) {
     for (const n of place.notables) this.updateNotable(n);
     this.asOf(place.year);
@@ -281,4 +296,14 @@ export function alignRegister(register: Register, earth: Earth, acts: readonly A
 /** Updates the age and whereabouts shown in the map's followed list while history runs outside the street. */
 export function dateRegister(register: Register, year: number) {
   if (register instanceof StreetRegister) register.asOf(year);
+}
+
+/**
+ * A notable's death and moves are the engine's, and no street is open to hear of them, so the
+ * followed list asks after each one it holds.
+ */
+export async function askAfterNotables(register: Register, history: HistoryClient) {
+  if (!(register instanceof StreetRegister) || !history.notable) return;
+  const records = await Promise.all(register.followedNotables().map((id) => history.notable!(id)));
+  register.hear(records.filter((n) => n !== null));
 }

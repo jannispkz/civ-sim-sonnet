@@ -3,12 +3,12 @@ import { readEarth } from '../src/earth/node.ts';
 import { createEngine } from '../src/history/engine.ts';
 import { Flag } from '../src/shared/earth.ts';
 import { cellAt } from '../src/shared/grid.ts';
-import type { PlaceContext } from '../src/shared/world.ts';
+import type { HistoryClient, PlaceContext } from '../src/shared/world.ts';
 import { position } from '../src/street/day.ts';
 import { exampleHistory, examplePlace, examples } from '../src/street/examples.ts';
 import { ageAt, deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
 import { conditions, Ground } from '../src/street/place.ts';
-import { createRegister, StreetRegister } from '../src/street/register.ts';
+import { askAfterNotables, createRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
 import { nextTarget, SPEEDS, yearsPerSecond } from '../src/street/time.ts';
 import { occupation } from '../src/street/work.ts';
@@ -200,6 +200,25 @@ describe('the place and its day', () => {
     const moved = { ...p.notables[0], cell: p.cell + 1 };
     book.observe({ ...p, year: p.year + 1, cell: moved.cell, notables: [moved] });
     expect(book.followed()[0].cell).toBe(moved.cell);
+  });
+
+  test('the followed list hears from the history that a notable has died, with no street open', async () => {
+    const p = examplePlace(2), book = new StreetRegister(p.seed), stage = new Stage(p, earth, book);
+    stage.select(stage.walkers.find((w) => w.p.notable)!.p);
+    let record = { ...p.notables[0] };
+    const history = { notable: async () => record } as unknown as HistoryClient;
+    let told = 0;
+    book.subscribe(() => told++);
+    await askAfterNotables(book, history);
+    expect(told).toBe(0);
+    record = { ...record, died: Math.floor(p.year) + 3 };
+    book.asOf(p.year + 10);
+    expect(book.followed()[0].died).toBe(-1);
+    told = 0;
+    await askAfterNotables(book, history);
+    expect(told).toBe(1);
+    expect(book.followed()[0].died).toBe(record.died);
+    expect(book.followed()[0].note).toStartWith('Died in ');
   });
 
   test('"Follow someone" offers every person history remembers in a street, not only the first', () => {
