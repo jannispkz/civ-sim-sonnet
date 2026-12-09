@@ -172,7 +172,7 @@ export function consequences(plan: Plan): string[] {
       return act.role === 'genius'
         ? [`A grown inventor is born there: a real person of the world, who can be followed in the street and lives ${GREATNESS.life} to ${GREATNESS.life + GREATNESS.lifeMore} more years.`, `While they live, the place thinks of what it is ready for: one idea in about ${GREATNESS.geniusYears} years at home, and now and then in the provinces next door.`, 'When they die the chronicle says what they left behind.']
         : act.role === 'conqueror'
-          ? ['A grown general is born there and takes the state for their own, as its ruler.', `While they live the state is ${Math.round((GREATNESS.conquerorPower - 1) * 100)} percent stronger in war, never tired, and goes to war with its weakest neighbour.`, 'When they die the chronicle says what the state holds.']
+          ? ['A grown general is born there and takes the state for their own, as its ruler.', `While they live the state is ${Math.round((GREATNESS.conquerorPower - 1) * 100)} percent stronger in war, hardly tires, and goes to war with its weakest neighbour.`, 'When they die the chronicle says what the state holds.']
           : ['A grown prophet is born there. They found a faith, or take up the one there and preach it harder.', `While they live the faith presses outward from there, province by province, up to ${GREATNESS.prophetKm.toLocaleString('en-US')} km.`, 'When they die the chronicle says how far it reached.'];
     case 'war':
       return ['The two states are at war from this moment, as if one had declared it.', 'It ends when one side tires, as any war does, and may cost the loser land or its life.'];
