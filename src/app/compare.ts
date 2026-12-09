@@ -7,10 +7,12 @@
 import { TECHS } from '../history/techs.ts';
 import { peek } from '../history/save.ts';
 import { formatYear } from '../shared/time.ts';
-import { TECHNIQUES, type ActRecord, type WorldStats } from '../shared/world.ts';
+import { TECHNIQUES, type ActRecord } from '../shared/world.ts';
 import { count, money } from './format.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { SERIES_KEYS, type SeriesData, type SeriesKey } from './series.ts';
+import { withPresent, type SeriesData, type SeriesKey } from './series.ts';
+
+export { withPresent };
 import type { Session, Shell } from './session.ts';
 
 /** One world, as the comparison sees it. */
@@ -43,13 +45,6 @@ export function seriesAt(series: SeriesData, key: SeriesKey, year: number): numb
   }
   const along = (year - years[lo]) / (years[hi] - years[lo]);
   return values[key][lo] + (values[key][hi] - values[key][lo]) * along;
-}
-
-/** The series with the world's present added, so that the last sample is not a little behind. */
-export function withPresent(series: SeriesData, year: number, stats: WorldStats): SeriesData {
-  const n = series.years.length;
-  if (n > 0 && series.years[n - 1] >= year) return series;
-  return { years: [...series.years, year], values: Object.fromEntries(SERIES_KEYS.map((key) => [key, [...series.values[key], stats[key]]])) as SeriesData['values'] };
 }
 
 export interface TechRow {

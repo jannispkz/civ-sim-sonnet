@@ -47,3 +47,10 @@ export class Series {
     return { years: this.years, values: this.values };
   }
 }
+
+/** The series with the world's present added, so that the last sample is not a little behind. */
+export function withPresent(series: SeriesData, year: number, stats: WorldStats): SeriesData {
+  const n = series.years.length;
+  if (n > 0 && series.years[n - 1] >= year) return series;
+  return { years: [...series.years, year], values: Object.fromEntries(SERIES_KEYS.map((key) => [key, [...series.values[key], stats[key]]])) as SeriesData['values'] };
+}

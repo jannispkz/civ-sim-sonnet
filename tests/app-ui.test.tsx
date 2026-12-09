@@ -354,6 +354,8 @@ describe('the atlas interface', () => {
     expect(session().layer).toBe('culture');
     expect(session().keyframes.frames.length).toBe(frames);
     expect(session().series.years.length).toBeGreaterThan(10);
+    // A saved world keeps where it stood as its last sample, so Compare reads its present and not an older sample.
+    expect(session().series.years.at(-1)).toBe(year);
     // Both people followed above are still followed.
     expect(session().register.followed().length).toBe(2);
     expect(session().events(1).length).toBeGreaterThan(50);
