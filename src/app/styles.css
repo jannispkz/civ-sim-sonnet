@@ -1601,6 +1601,17 @@ kbd {
   opacity: 0.45;
 }
 
+/* Not for phones. */
+@media (min-width: 820px) {
+  /* What stands above the timeline keeps clear of the chronicle, and the chronicle of it. */
+  .app:has(.chronicle) .foot > :not(.timeline) {
+    margin-left: 350px;
+  }
+  .app:has(.chronicle) .powers {
+    width: min(820px, 100% - 350px);
+  }
+}
+
 /* Rewind and branch */
 .branch-offer {
   display: flex;
