@@ -79,6 +79,8 @@ export interface Prop extends Point {
   broken?: boolean;
   /** Standing in the risen sea. */
   drowned?: boolean;
+  /** Blackened by a bomb. */
+  charred?: boolean;
 }
 export interface Weather {
   season: string;
@@ -183,6 +185,10 @@ export class Ground {
   readonly industrial: boolean;
   readonly camp: boolean;
   readonly ruined: boolean;
+  /** Wild worlds: how badly a bomb has marked this town, 1 while it is raw, 0 if none fell. */
+  readonly scorch: number;
+  /** Wild worlds: living through a dark age, among things nobody can build again. */
+  readonly dark: boolean;
   readonly layout: Layout;
   readonly style: Style;
   readonly future: ReadonlySet<Later>;
@@ -217,8 +223,13 @@ export class Ground {
     this.future = new Set(LATER.filter((t) => (place.techniques as readonly string[]).includes(t)));
     this.ruined = Boolean(town?.ruined);
     const size = town ? town.population : Math.min(600, place.population);
-    this.radius = this.ruined ? Math.max(14, past.reach) : !place.population ? 0 : radiusFor(size);
-    this.reach = Math.max(this.radius, place.population || this.ruined ? past.reach : 0);
+    const wild = place.wild;
+    this.scorch = !wild || !town ? 0 : wild.fallout || (wild.burnt >= 0 && wild.burnt < 40) ? 1 : wild.burnt < 0 ? 0 : wild.burnt < 150 ? 0.55 : 0.25;
+    this.dark = Boolean(wild?.dark);
+    // A town that was once much larger stands in the middle of what is left of it.
+    const was = wild && wild.peak > size * 1.5 ? radiusFor(wild.peak) : 0;
+    this.radius = this.ruined ? Math.max(14, past.reach, was) : !place.population ? 0 : radiusFor(size);
+    this.reach = Math.max(this.radius, place.population || this.ruined ? Math.max(past.reach, was) : 0);
     this.camp = !has('farming') && !this.ruined && this.radius < 9;
     this.rise = this.flood();
     this.seawall = Boolean(town?.seawall) && this.layout.water;
@@ -390,15 +401,15 @@ export class Ground {
     this.clear({ u: 0, v: 0 }, 2.9);
     const sacred = p.faith && p.faith.kind !== 'secular';
     if (this.radius >= 8) {
-      this.great('landmark', layout.landmark, built ? 'square' : undefined, { broken: this.ruined });
+      this.great('landmark', layout.landmark, built ? 'square' : undefined, { broken: this.ruined || this.scorch > 0.5 || (this.dark && this.reach > this.radius) });
       this.clear(layout.landmark, 3.2);
     }
-    if (built && (sacred || (p.faith && this.radius >= 12))) {
+    if (built && this.scorch < 1 && (sacred || (p.faith && this.radius >= 12))) {
       const kind: Building = !sacred ? 'civic' : p.faith!.kind === 'ancestral' ? 'shrine' : 'temple';
       this.great(kind, layout.sacred, sacred ? 'shrine' : 'hall');
       this.clear(layout.sacred, 2.9);
     }
-    if (built && p.polity && this.radius >= 11) {
+    if (built && this.scorch < 1 && p.polity && this.radius >= 11) {
       this.great(p.settlement?.capital && !this.modern ? 'palace' : 'hall', layout.hall, 'hall');
       this.clear(layout.hall, 3);
     }
@@ -433,12 +444,23 @@ export class Ground {
       if ((this.seawall && level > -1.9) || (this.rise && this.paths.node(plot, 5) < 0)) continue;
       if (plot.dist > farthest) {
         // Streets that emptied long ago.
-        if (roll(key, 8) < 0.3) this.add('ruin', plot.u, plot.v);
+        if (roll(key, 8) < (this.dark || this.scorch ? 0.65 : 0.3)) this.add('ruin', plot.u, plot.v, { charred: this.scorch > 0.5 });
         continue;
       }
       if (this.ruined) {
-        if (roll(key, 8) < 0.6) this.add('ruin', plot.u, plot.v);
-        else if (roll(key, 9) < 0.5) this.add('tree', plot.u, plot.v);
+        if (roll(key, 8) < 0.6 + 0.25 * this.scorch) this.add('ruin', plot.u, plot.v, { charred: this.scorch > 0.5 });
+        else if (roll(key, 9) < 0.5 && this.scorch < 0.5) this.add('tree', plot.u, plot.v);
+        continue;
+      }
+      // After the bomb people live in the gaps between the shells of what stood there.
+      if (this.scorch && roll(key, 11) < 0.72 * this.scorch) {
+        if (roll(key, 12) < 0.8) this.add('ruin', plot.u, plot.v, { charred: this.scorch > 0.5 });
+        continue;
+      }
+      // In a dark age whole plots have fallen in and gone back to weeds.
+      if (this.dark && roll(key, 13) < 0.42) {
+        if (roll(key, 14) < 0.65) this.add('ruin', plot.u, plot.v);
+        else this.add('tree', plot.u, plot.v);
         continue;
       }
       if (this.past.burned && roll(key, 10) < 0.12) {
@@ -580,7 +602,7 @@ export class Ground {
       if (gone) continue;
       this.add(piece.gate ? 'gate' : 'wall', (piece.a.u + piece.b.u) / 2, (piece.a.v + piece.b.v) / 2, {
         to: { u: (piece.b.u - piece.a.u) / 2, v: (piece.b.v - piece.a.v) / 2 },
-        broken: this.ruined || (this.modern && roll(this.key, i, 43) < 0.2),
+        broken: this.ruined || ((this.modern || this.dark || this.scorch > 0) && roll(this.key, i, 43) < (this.modern ? 0.2 : 0.55)),
       });
     }
   }
@@ -703,9 +725,10 @@ export class Ground {
 
   private countryside() {
     const p = this.place, layout = this.layout;
+    const poisoned = Boolean(p.wild?.fallout);
     if (p.grows.length && (p.population > 0)) {
       // Fields lie square to the town's own bearing.
-      const share = Math.min(0.94, p.land.farmed * 2 + 0.15) * (this.future.has('vertical-farming') ? 0.35 : 1);
+      const share = Math.min(0.94, p.land.farmed * 2 + 0.15) * (this.future.has('vertical-farming') ? 0.35 : 1) * (poisoned ? 0.15 : 1);
       let sown = 0;
       for (let s = -40; s <= 40; s += 4.1) {
         for (let d = -40; d <= 40; d += 4.1) {
@@ -724,7 +747,7 @@ export class Ground {
         this.addSite('field', at);
       }
     }
-    const forest = Math.min(0.93, Math.max(0.06, p.land.forest));
+    const forest = Math.min(0.93, Math.max(0.06, p.land.forest)) * (poisoned ? 0.2 : 1);
     const inside = p.population > 0 || this.ruined ? this.reach + (p.grows.length ? 9 : 1.5) : 0;
     for (let i = 0; i < 5400; i++) {
       const u = roll(this.key, i, 61) * 90 - 45, v = roll(this.key, i, 62) * 90 - 45;

@@ -23,7 +23,11 @@ export function Masthead({ session }: { session: Session }) {
   const stats = session.shown.stats;
   const past = session.replay !== null;
   const active = past ? 'paused' : session.status.pace;
+  const wild = session.shown.wild;
   const future = year > TODAY + 0.5 ? session.shown.future : undefined;
+  // A wild world's sea and sky are worth saying whenever there is something to say, whatever the date.
+  const beyond = wild ? session.shown.future : future;
+  const said = beyond && (!wild || beyond.seaRise >= 0.3 || stats.warming >= 0.8 || beyond.moon > 0 || beyond.mars > 0);
   return (
     <div class={`masthead panel${past ? ' past' : ''}${future ? ' ahead' : ''}`} data-tour="date">
       <div class="date">
@@ -31,20 +35,21 @@ export function Masthead({ session }: { session: Session }) {
         {era.length > 0 && <span class="date-era">{era.join(' ')}</span>}
       </div>
       <div class="age">
-        {ageOf(year, future?.age)}
+        {wild ? wild.age : ageOf(year, future?.age)}
         <span class="dot" />
         {count(stats.population)} people
         {stats.states > 0 ? ` in ${stats.states} ${stats.states === 1 ? 'state' : 'states'}` : ''}
       </div>
-      {future && (
+      <div class={`mode-name${wild ? ' wild' : ''}`}>{wild ? 'Anything can happen' : 'Like real history'}</div>
+      {said && (
         <div class="beyond">
-          <span>Sea +{future.seaRise.toFixed(1)} m</span>
+          <span>Sea +{beyond.seaRise.toFixed(1)} m</span>
           <span>
             {stats.warming >= 0 ? '+' : ''}
             {stats.warming.toFixed(1)} °C
           </span>
-          {future.moon > 0 && <span>Moon {count(future.moon)}</span>}
-          {future.mars > 0 && <span>Mars {count(future.mars)}</span>}
+          {beyond.moon > 0 && <span>Moon {count(beyond.moon)}</span>}
+          {beyond.mars > 0 && <span>Mars {count(beyond.mars)}</span>}
         </div>
       )}
       {past ? (
@@ -157,6 +162,7 @@ function kindsOfRoute(snapshot: WorldSnapshot): RouteKind[] {
 function futureMarks(snapshot: WorldSnapshot): [string, string][] {
   if (!snapshot.future) return [];
   const out: [string, string][] = [];
+  if (snapshot.wild && snapshot.cities.some((c) => c.scorched)) out.push(['bombed', 'Bombed']);
   if (snapshot.future.seaRise > 0.2) out.push(['flood', 'Lost to the sea']);
   if (snapshot.cities.some((c) => c.spaceport)) out.push(['spaceport', 'Spaceport']);
   if (snapshot.cities.some((c) => c.seawall)) out.push(['seawall', 'Sea wall']);
@@ -309,7 +315,8 @@ export function Herald({ session }: { session: Session }) {
   }
   if (!event) return null;
   return (
-    <button class="herald panel" onClick={() => session.visit(event)} title="Go there">
+    <button class={`herald panel${event.fork ? ' fork' : ''}`} onClick={() => session.visit(event)} title="Go there">
+      {event.fork && <span class="eyebrow">The world takes a turn</span>}
       <span class="herald-year">{formatYear(event.year)}</span>
       {event.text}
     </button>

@@ -1,8 +1,8 @@
 /** Messages between the page (client.ts) and the worker that runs the history (host.ts). */
-import type { ChronicleEvent, HistoryStatus, Pace, PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import type { ChronicleEvent, HistoryStatus, Mode, Pace, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 
 export type Request =
-  | { type: 'start'; seed: string; saved?: Uint8Array }
+  | { type: 'start'; seed: string; mode?: Mode; saved?: Uint8Array }
   | { type: 'pace'; pace: Pace }
   | { type: 'advance'; id: number; year: number }
   | { type: 'place'; id: number; cell: number }

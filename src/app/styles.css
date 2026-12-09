@@ -307,6 +307,16 @@ button.link:hover:not(:disabled) {
   font-size: 12.5px;
   white-space: nowrap;
 }
+.mode-name {
+  margin-top: 2px;
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.mode-name.wild {
+  color: #e0a26a;
+}
 .dot {
   display: inline-block;
   width: 3px;
@@ -373,6 +383,21 @@ button.link:hover:not(:disabled) {
   color: var(--gold);
   font-style: normal;
   font-variant-numeric: tabular-nums;
+}
+.herald.fork {
+  max-width: 560px;
+  padding: 10px 18px 12px;
+  font-size: 15px;
+  border-color: #e0a26a;
+}
+.herald.fork .eyebrow {
+  display: block;
+  margin-bottom: 3px;
+  color: #e0a26a;
+  font-style: normal;
+}
+.event.fork {
+  box-shadow: inset 3px 0 0 #e0a26a;
 }
 .herald.dive {
   display: flex;
@@ -681,6 +706,11 @@ button.key {
 .key i.mark {
   width: 10px;
   height: 10px;
+}
+.key i.mark-bombed {
+  background: #1a1412;
+  border: 2px solid #ed7324;
+  border-radius: 50%;
 }
 .key i.mark-flood {
   background: #21ccdb;
@@ -1005,6 +1035,74 @@ kbd {
 }
 .seed .large {
   width: 100%;
+}
+.modes {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+.modes legend {
+  margin-bottom: 5px;
+  padding: 0;
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.seed .modes label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 9px;
+  margin: 0;
+  padding: 8px 11px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+.seed .modes label.on {
+  border-color: var(--gold);
+  background: rgba(255, 214, 107, 0.07);
+}
+.seed .modes input {
+  flex: none;
+  grid-row: span 2;
+  align-self: start;
+  width: auto;
+  margin: 4px 0 0;
+  padding: 0;
+  accent-color: var(--gold);
+}
+.modes strong {
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 500;
+}
+.turns {
+  margin-top: 14px;
+}
+.turns ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+}
+.turns li {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.turns span {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.lede.kind {
+  margin-top: 6px;
 }
 .error {
   margin-top: 10px;

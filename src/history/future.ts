@@ -34,6 +34,11 @@ const SALT_NAMES = 213;
 const SALT_CLASH = 214;
 
 export interface Future {
+  /**
+   * Wild worlds only: year this world's own future began, with its first thinking machine, and 0
+   * until then. In real history it is left out and the future begins today.
+   */
+  start?: number;
   /** People alive when today was reached, and the one capacity multiplier carried over from then. */
   pop0: number;
   capacity: number;
@@ -61,16 +66,38 @@ export interface Future {
   share: { robotics: number; fusion: number; engineering: number; neural: number; farms: number; colonies: number };
 }
 
+/** Whether the ways of what we would call the future have begun. */
+export function modern(w: World): boolean {
+  const f = w.s.future;
+  return f !== undefined && f.start !== 0;
+}
+
+/** The year they began. */
+export function since(w: World): number {
+  return w.s.future?.start ?? TODAY;
+}
+
+/** A wild world's first thinking machine: from here on its numbers are the ones its own future starts from. */
+export function beginModern(w: World): void {
+  const s = w.s;
+  const f = s.future!;
+  f.start = s.year;
+  f.pop0 = s.worldPop;
+  f.peak = s.worldPop;
+  f.peakYear = s.year;
+}
+
 /** The first step past today. The pace keeper lets go: what it was doing to births is folded into them. */
 export function beginFuture(w: World): void {
   const s = w.s;
-  const births = s.keeper.births;
-  for (let p = 0; p < w.geo.P; p++) w.tfr[p] *= births;
+  const births = s.wild ? 1 : s.keeper.births;
+  for (let p = 0; p < w.geo.P && !s.wild; p++) w.tfr[p] *= births;
   s.future = {
     pop0: s.worldPop,
     capacity: pow(births, 0.75),
     emit0: 0,
-    transition: 45 + 190 * w.fixed(SALT_TRANSITION, 0),
+    // Some wild worlds never give up burning until there is nothing left to burn.
+    transition: s.wild ? 30 + 900 * w.fixed(SALT_TRANSITION, 0) ** 2 : 45 + 190 * w.fixed(SALT_TRANSITION, 0),
     sea: 0,
     ice: 0,
     shade: 0,
@@ -86,15 +113,18 @@ export function beginFuture(w: World): void {
     marsFree: false,
     share: { robotics: 0, fusion: 0, engineering: 0, neural: 0, farms: 0, colonies: 0 },
   };
-  s.keeper.births = 1;
-  s.keeper.invention = 1;
+  if (s.wild) s.future.start = 0;
+  else {
+    s.keeper.births = 1;
+    s.keeper.invention = 1;
+  }
 }
 
 // ---------------------------------------------------------------- lives (called from society.ts)
 
 /** How much richer than the present's ways would make them: machines, power, and plain compounding. */
 export function prosperity(w: World, p: number): number {
-  const ages = ramp(w.s.year, TODAY, TODAY + 260);
+  const ages = ramp(w.s.year, since(w), since(w) + 260);
   let tools = 1;
   if (w.uses(p, T.robotics)) tools += 0.6;
   if (w.uses(p, T.fusion)) tools += 0.35;
@@ -107,13 +137,13 @@ export function prosperity(w: World, p: number): number {
 
 /** Dollars a head that reach even places with little industry of their own, as the world's tools get cheap. */
 export function catchUp(w: World, p: number, stable: number): number {
-  const reach = ramp(w.s.year, TODAY + 5, TODAY + 120) * (w.uses(p, T.internet) ? 1 : 0.4);
+  const reach = ramp(w.s.year, since(w) + 5, since(w) + 120) * (w.uses(p, T.internet) ? 1 : 0.4);
   return 17000 * reach * (0.4 + stable) * (0.5 + w.fixed(SALT_TASTE, w.culture[p], 1));
 }
 
 /** Years the future's medicine adds to a life, less what the heat takes. */
 export function longevity(w: World, p: number): number {
-  let years = 3 * ramp(w.s.year, TODAY, TODAY + 150);
+  let years = 3 * ramp(w.s.year, since(w), since(w) + 150);
   if (w.uses(p, T['gene-medicine'])) years += 12;
   if (w.uses(p, T['neural-links'])) years += 3;
   if (w.uses(p, T.robotics)) years += 2;
@@ -130,14 +160,15 @@ export function wantedBirths(w: World, p: number): number {
   const f = s.future!;
   const culture = w.culture[p];
   const taste = (w.fixed(SALT_TASTE, culture) - 0.45) * 0.8;
-  const era = (s.year - TODAY) / 55 + w.fixed(SALT_SWING, culture);
+  const from = since(w);
+  const era = (s.year - from) / 55 + w.fixed(SALT_SWING, culture);
   const at = Math.floor(era);
   const swing = ((w.fixed(SALT_SWING, culture, at) * (1 - (era - at)) + w.fixed(SALT_SWING, culture, at + 1) * (era - at)) - 0.5) * 0.7;
   const developed = ramp(log10(Math.max(1, w.income[p])), 2.9, 4.25);
   // Schools, phones and towns reach the poorest too, and families shrink everywhere.
-  const early = 2.6 + taste - 0.45 * ramp(s.year, TODAY, TODAY + 60);
+  const early = 2.6 + taste - 0.45 * ramp(s.year, from, from + 60);
   let wanted = early * (1 - developed) + (1.6 + taste + swing) * developed;
-  wanted += 0.4 * ramp(s.year, TODAY + 90, TODAY + 220);
+  wanted += 0.4 * ramp(s.year, from + 90, from + 220);
   // A world that has emptied out makes room for children again; a crowded one holds back.
   const fill = s.worldPop / Math.max(1, f.pop0);
   wanted += 0.7 * ramp(0.98 - fill, 0, 0.3) - 0.4 * ramp(fill, 1.3, 1.7);
@@ -148,7 +179,7 @@ export function wantedBirths(w: World, p: number): number {
 export function increase(w: World, p: number, before: number, atWar: boolean): number {
   const lives = w.uses(p, T['gene-medicine']) ? 0.0016 : 0.0004;
   const after = (w.tfr[p] / 2.08 - 1) / 29 + lives - (atWar ? 0.004 : 0);
-  const blend = ramp(w.s.year, TODAY, TODAY + 30);
+  const blend = ramp(w.s.year, since(w), since(w) + 30);
   return before + (after - before) * blend;
 }
 
@@ -176,7 +207,7 @@ export function future(w: World, dt: number): void {
   const y = Math.floor(year);
   if (y % 2 === 0) shares(w);
   if (y % 4 === 0) flood(w);
-  spaceflight(w);
+  if (!s.wild || year >= s.wild.skyUntil) spaceflight(w);
   catastrophes(w);
   statecraft(w);
   trends(w);
@@ -209,17 +240,21 @@ function climate(w: World, dt: number): void {
   const s = w.s;
   const f = s.future!;
   const year = s.year;
-  const left = Math.max(0.02, 1 - (year - TODAY) / f.transition) * (1 - 0.85 * f.share.fusion);
+  const from = f.start === 0 ? year : (f.start ?? TODAY);
+  const left = Math.max(0.02, 1 - (year - from) / f.transition) * (1 - 0.85 * f.share.fusion);
   const before = s.carbon;
-  s.carbon += dt * f.emit0 * left * (1 + 0.25 * ramp(year, TODAY, TODAY + 20));
+  s.carbon += dt * f.emit0 * left * (1 + 0.25 * ramp(year, from, from + 20));
   // Frozen ground that thaws gives up carbon of its own.
   if (s.warming > 2.4) s.carbon += dt * f.emit0 * 0.18;
   // Engineers pull carbon back out of the air, down towards the world of the last century.
   if (f.share.engineering > 0.01 && s.carbon * 0.002 > 1.3) s.carbon -= dt * f.emit0 * 0.25 * Math.min(1, f.share.engineering * 1.5);
   const shading = year < f.shadeBroken ? 0 : Math.min(0.4, f.share.engineering * 0.6) * ramp(s.carbon * 0.002, 1.4, 2.2);
   f.shade += (shading - f.shade) * Math.min(1, dt * (year < f.shadeBroken ? 0.4 : 0.05));
+  // A wild world may burn for a thousand years: there is only so much to burn, and given time the sea and the forests take some back.
+  if (s.wild) s.carbon = Math.min(3300, s.carbon - dt * Math.max(0, s.carbon - 300) * 0.0004);
   s.warming = Math.max(0.2, s.carbon * 0.002 - f.shade);
   f.sea += dt * Math.max(-0.001, 0.0035 + 0.0085 * (s.warming - 1.15));
+  if (s.wild) f.sea = clamp(f.sea, 0, 12);
   if (f.ice && year - f.ice < 220) f.sea += dt * 0.011;
 
   if (!f.ice && s.warming > 1.7 && w.roll(SALT_ICE, 0) < (dt * (s.warming - 1.5)) / 130) {
@@ -230,7 +265,7 @@ function climate(w: World, dt: number): void {
     f.shadeBroken = year + 12 + Math.floor(30 * w.roll(SALT_SHADE, 1));
     w.log('climate', 3, 'The mirrors and mists that have been shading the Earth fail all at once. The heat they held off comes back within a few summers.', -1);
   }
-  if (before > s.carbon && s.firsts.drawdown === undefined) {
+  if (before > s.carbon && s.firsts.drawdown === undefined && (!s.wild || (s.warming > 1.3 && f.share.engineering > 0.01))) {
     s.firsts.drawdown = year;
     w.log('climate', 3, 'For the first time since the age of steam there is less carbon in the air than there was a year before.', -1);
   }
@@ -520,7 +555,7 @@ function catastrophes(w: World): void {
     }
   }
 
-  if (w.roll(SALT_DOOM, 3) < 1 / 160) {
+  if (w.roll(SALT_DOOM, 3) < 1 / 160 && (!s.wild || s.wild.shares[T.electricity] > 0.2)) {
     for (let p = 0; p < geo.P; p++) {
       w.elec[p] *= 0.55;
       w.net[p] *= 0.4;
@@ -528,7 +563,7 @@ function catastrophes(w: World): void {
     w.log('disaster', 3, 'A storm on the sun burns out grids and satellites across the world. Cities go dark for months, and people learn again what their neighbours look like.', -1);
   }
 
-  if (w.roll(SALT_DOOM, 4) < 1 / 28) {
+  if (w.roll(SALT_DOOM, 4) < 1 / 28 && modern(w)) {
     const great = s.cities.filter((city) => !city.ruined && city.pop >= 3e6);
     const city = great[Math.floor(w.roll(SALT_DOOM, 5) * great.length)];
     if (city) {
@@ -547,7 +582,7 @@ function catastrophes(w: World): void {
     }
   }
 
-  if (w.roll(SALT_DOOM, 8) < 1 / 75) modernPlague(w);
+  if (w.roll(SALT_DOOM, 8) < 1 / 75 && (!s.wild || s.wild.shares[T.flight] > 0.2)) modernPlague(w);
   if (f.share.robotics > 0.12 && w.roll(SALT_MACHINE, 0) < 1 / 22) machines(w);
 }
 
@@ -678,20 +713,20 @@ function trends(w: World): void {
     [0.5, 2, 'The sea stands half a metre higher than it did a lifetime ago.'],
     [1, 3, 'The sea has risen a full metre. Deltas that fed millions are turning to salt marsh.'],
     [2, 3, 'Two metres of sea rise: every coast in the world has a new shape.'],
-    [4, 3, 'The sea is four metres higher than at the old present. Divers visit drowned town squares.'],
+    [4, 3, s.wild ? 'The sea is four metres higher than when the first engines ran. Divers visit drowned town squares.' : 'The sea is four metres higher than at the old present. Divers visit drowned town squares.'],
     [7, 3, 'Seven metres of sea rise. Children are taught the old coastlines as history.'],
   ], 'climate');
-  once(w, 'cooled', s.firsts['warm2'] !== undefined && s.warming < 1.4, 'climate', 3, 'The world has cooled back to about where it stood in the early 2000s. The sea has not noticed yet.', -1);
+  once(w, 'cooled', s.firsts['warm2'] !== undefined && s.warming < 1.4, 'climate', 3, s.wild ? 'The world has cooled most of the way back to what it was. The sea has not noticed yet.' : 'The world has cooled back to about where it stood in the early 2000s. The sea has not noticed yet.', -1);
   crossed('old', stats.lifeExpectancy, [
     [80, 2, 'A child born today can expect to live past eighty, anywhere you average the world.'],
     [90, 3, 'World life expectancy passes ninety years. Four living generations is the usual thing.'],
     [95, 3, 'The average life now runs to ninety five years, and a hundredth birthday is an ordinary party.'],
   ], 'milestone');
   crossed('rich', stats.income, [
-    [25000, 2, 'The average person on Earth is richer than the rich countries were at the start of the century.'],
+    [25000, 2, s.wild ? 'The average person on Earth now lives better than the richest merchants of their great grandparents’ day.' : 'The average person on Earth is richer than the rich countries were at the start of the century.'],
     [60000, 3, 'Machines have made the world rich: the average income passes sixty thousand a head.'],
   ], 'milestone');
-  once(w, 'fewBirths', stats.births < 1.85 && year > TODAY + 10, 'milestone', 3, 'The average woman now bears fewer than two children. In town after town there are more grandparents than grandchildren.', -1);
+  once(w, 'fewBirths', stats.births < 1.85 && modern(w) && year > since(w) + 10, 'milestone', 3, 'The average woman now bears fewer than two children. In town after town there are more grandparents than grandchildren.', -1);
   once(w, 'towns', stats.urban > 0.75, 'milestone', 2, 'Three people in four now live in a town. Villages stand shuttered across whole provinces.', -1);
   once(w, 'robotHalf', f.share.robotics > 0.5, 'milestone', 3, 'Most work on Earth is now done by machines. People argue about what the rest of the day is for.', -1);
   once(w, 'fusionHalf', f.share.fusion > 0.5, 'milestone', 3, 'Half of humanity is lit and warmed by fusion. The last great oil port closes for lack of ships.', -1);

@@ -76,6 +76,12 @@ describe('the atlas interface', () => {
     seed.value = 'test';
     seed.dispatchEvent(new window.Event('input', { bubbles: true }));
     await page.frames(2);
+    // Two kinds of history are offered, and nobody steering is the one already chosen.
+    const modes = all('.modes input') as HTMLInputElement[];
+    expect(modes.map((m) => [m.value, m.checked])).toEqual([['wild', true], ['real', false]]);
+    // The rest of these tests watch a history that keeps to the real calendar.
+    modes[1].click();
+    await page.frames(2);
     find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await until(() => shell.session);
     await page.frames(3);
@@ -83,6 +89,7 @@ describe('the atlas interface', () => {
     expect(session().seed).toBe('test');
     expect(session().status.pace).toBe('watch');
     expect(find('.date-number')?.textContent).toBe('10,000');
+    expect(find('.mode-name')?.textContent).toBe('Like real history');
 
     // A newcomer is shown round once.
     expect(find('.tour-card h3')?.textContent).toBe('The Earth, 10,000 BCE');
@@ -333,6 +340,7 @@ describe('the atlas interface', () => {
     const listed = await vault.list();
     expect(listed.map((w) => w.id)).toEqual([id]);
     expect(find('.saved .world')?.textContent).toContain('test');
+    expect(find('.saved .world')?.textContent).toContain('Like real history');
     expect(find('.saved .world')?.textContent).toContain(formatYear(year));
 
     find('.saved .world')!.click();
@@ -425,6 +433,23 @@ describe('the atlas interface', () => {
     await until(() => !find('.saved'));
     expect(await vault.list()).toEqual([]);
   });
+
+  test('begins a world where anything can happen, and keeps it that way', async () => {
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    await page.frames(3);
+    expect(session().mode).toBe('wild');
+    expect(find('.mode-name')?.textContent).toBe('Anything can happen');
+    expect(find('.age')?.textContent).toContain(session().live.wild!.age);
+    await session().history.advanceTo(-8000);
+    await shell.leave();
+    await until(() => find('.saved li'));
+    expect((await vault.list())[0].mode).toBe('wild');
+    find('.saved .world')!.click();
+    await until(() => shell.session);
+    expect(session().mode).toBe('wild');
+    await shell.leave();
+  }, 60_000);
 
   test('raised no errors on the way', () => {
     expect(errors).toEqual([]);

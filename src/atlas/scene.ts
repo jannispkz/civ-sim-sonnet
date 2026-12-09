@@ -310,7 +310,7 @@ export function placeCities(cities: readonly CityInfo[], year: number, onLand: (
       lon,
       lat,
       // Marks of the future need a little room round the symbol.
-      radius: KIND_RADIUS[kind] + (city.capital ? 0.9 : 0) + (futureFlags(city) ? 3 : 0),
+      radius: city.scorched ? Math.max(7, KIND_RADIUS[kind] + 3) : KIND_RADIUS[kind] + (city.capital ? 0.9 : 0) + (futureFlags(city) ? 3 : 0),
       footprint: footprintKm / 111.3,
       minPx: LAST_TIER,
       importance: (city.population + 50) * (city.capital ? 3 : 1) * (city.ruined ? 0.02 : 1),
@@ -333,10 +333,16 @@ export function placeCities(cities: readonly CityInfo[], year: number, onLand: (
   });
   // Spaceports show from any height, and coasts that fight the sea from not much closer.
   for (const p of placed) {
-    if (p.city.spaceport) p.minPx = 0;
+    // Bombed towns show from any height too: nobody should be able to miss a war like that.
+    if (p.city.spaceport || p.city.scorched) p.minPx = 0;
     else if (p.city.seawall || p.city.afloat) p.minPx = Math.min(p.minPx, 6.5);
   }
   return placed;
+}
+
+/** The year of real history a world's towns and lamps should look like: its own, unless it is a wild one. */
+export function lookYear(world: { year: number; wild?: { like: number } }): number {
+  return world.wild?.like ?? world.year;
 }
 
 /** Bits 16 to 128 of a settlement sprite: afloat, behind a sea wall, an arcology, a spaceport. */
@@ -354,7 +360,7 @@ export function citySprites(placed: readonly PlacedCity[], out: Float32Array): n
     out[o + 2] = p.radius;
     out[o + 3] = p.footprint;
     out[o + 4] = KIND_INDEX[c.kind];
-    out[o + 5] = (c.capital ? 1 : 0) | (c.port ? 2 : 0) | (c.walled ? 4 : 0) | (c.ruined ? 8 : 0) | futureFlags(c);
+    out[o + 5] = (c.capital ? 1 : 0) | (c.port ? 2 : 0) | (c.walled ? 4 : 0) | (c.ruined ? 8 : 0) | futureFlags(c) | (c.scorched ? 256 : 0);
     out[o + 6] = roll(c.id, 5);
     out[o + 7] = p.minPx;
     out[o + 8] = out[o + 9] = out[o + 10] = out[o + 11] = 0;

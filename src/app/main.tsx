@@ -16,10 +16,11 @@ render(<App shell={shell} />, root);
 
 // For screenshots and measurements: /?seed=hearth&year=1500 opens a world and runs it
 // to that year in steps, so that the timeline and its keyframes fill as they would by watching.
+// Add &mode=real for a world like real history; without it anything can happen.
 const query = new URLSearchParams(location.search);
 const seed = query.get('seed');
 if (seed) {
-  const session = await shell.begin(seed);
+  const session = await shell.begin(seed, query.get('mode') === 'real' ? 'real' : 'wild');
   const target = Number(query.get('year') ?? NaN);
   if (session && Number.isFinite(target)) {
     session.setPace('paused');

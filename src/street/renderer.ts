@@ -149,7 +149,7 @@ export class View {
     const look = [style.family, style.wall.front, style.roof.front, style.accent].join();
     let flats = 0;
     for (const p of ground.props) if (flatKinds.has(p.kind)) flats++;
-    const terrainKey = [landKey, look, ground.radius, ground.reach, ground.paved, ground.modern, ground.ruined, ground.camp, ground.place.transport.rail, flats, weather.season, ground.rise, ground.props.filter((p) => p.kind === 'platform').length].join();
+    const terrainKey = [landKey, look, ground.radius, ground.reach, ground.paved, ground.modern, ground.ruined, ground.scorch, ground.dark, ground.camp, ground.place.transport.rail, flats, weather.season, ground.rise, ground.props.filter((p) => p.kind === 'platform').length].join();
     if (terrainKey !== this.terrainKey) {
       this.terrain = paintGround(ground, weather, this.land);
       this.terrainKey = terrainKey;

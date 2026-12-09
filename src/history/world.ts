@@ -8,6 +8,7 @@ import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import type { ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, NotableRole } from '../shared/world.ts';
 import type { Future } from './future.ts';
+import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
 import { TECH_COUNT } from './techs.ts';
 
@@ -86,6 +87,8 @@ export interface City {
   at?: number;
   /** Under water: nobody comes back. */
   lost?: boolean;
+  /** Wild worlds only: year an atomic bomb fell on it. */
+  scorched?: number;
 }
 
 export interface War {
@@ -131,6 +134,8 @@ export interface Disease {
   lastWave: number;
   /** A sickness of the age after today, which the old drugs do not touch. */
   modern?: boolean;
+  /** Wild worlds only: one of the great dyings. */
+  great?: boolean;
 }
 
 export interface Wave {
@@ -210,8 +215,10 @@ export interface Named {
   harvestWorld: number;
   coolUntil: number;
   stats: { urban: number; lifeExpectancy: number; literacy: number; income: number; internet: number; births: number; childDeaths: number };
-  /** Set by the first step past today. */
+  /** Set by the first step past today, or in a wild world by the first steam engine. */
   future?: Future;
+  /** Present only in a world where anything can happen. Saves from before it are real history. */
+  wild?: Wild;
 }
 
 type TypedArray = Float32Array | Uint8Array | Uint16Array | Uint32Array | Int32Array | Int16Array;
@@ -303,6 +310,9 @@ export class World {
   /** People taken from here in bondage, and brought here, running totals. */
   taken: Float32Array;
   held: Float32Array;
+  /** Wild worlds only: until when a province is in a dark age, and until when its ground is poisoned. */
+  darkUntil: Float32Array;
+  ashUntil: Float32Array;
 
   // Per link
   edgeDays: Float32Array;
@@ -376,6 +386,8 @@ export class World {
     this.waveSeen = new Uint16Array(P);
     this.taken = new Float32Array(P);
     this.held = new Float32Array(P);
+    this.darkUntil = new Float32Array(P).fill(START_YEAR - 1);
+    this.ashUntil = new Float32Array(P).fill(START_YEAR - 1);
     this.edgeDays = new Float32Array(E).fill(1e9);
     this.contact = new Float32Array(E);
     this.s = {
@@ -527,13 +539,13 @@ export class World {
     return `${river?.name || island ? ' on ' : ' in '}${name}`;
   }
 
-  log(kind: EventKind, importance: 1 | 2 | 3, text: string, cell: number): boolean {
+  log(kind: EventKind, importance: 1 | 2 | 3, text: string, cell: number, fork = false): boolean {
     const s = this.s;
     if (importance === 1) {
       if (s.tokens < 1) return false;
       s.tokens -= 1;
     }
-    s.events.push({ id: s.events.length + 1, year: s.year, kind, text, cell, importance });
+    s.events.push(fork ? { id: s.events.length + 1, year: s.year, kind, text, cell, importance, fork } : { id: s.events.length + 1, year: s.year, kind, text, cell, importance });
     s.lastEvent = s.year;
     return true;
   }

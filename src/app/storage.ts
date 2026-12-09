@@ -4,6 +4,7 @@
  * are stored one by one, so that an autosave writes only the few that are new.
  */
 import type { Layer } from '../atlas/layers.ts';
+import type { Mode } from '../shared/world.ts';
 import type { Keyframe } from './keyframes.ts';
 import type { SeriesData } from './series.ts';
 
@@ -11,6 +12,8 @@ import type { SeriesData } from './series.ts';
 export interface WorldMeta {
   id: string;
   seed: string;
+  /** Left out by worlds saved before there was a choice: those are like real history. */
+  mode?: Mode;
   year: number;
   population: number;
   states: number;

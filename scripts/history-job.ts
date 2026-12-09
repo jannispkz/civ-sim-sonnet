@@ -7,12 +7,14 @@
  */
 import { readEarth } from '../src/earth/node.ts';
 import { resourceBit } from '../src/shared/earth.ts';
-import type { ChronicleEvent, WorldStats } from '../src/shared/world.ts';
+import type { ChronicleEvent, Mode, WorldStats } from '../src/shared/world.ts';
 import { createEngine, type Engine } from '../src/history/engine.ts';
 import { T } from '../src/history/techs.ts';
 
 export interface Job {
   seed: string;
+  /** For a new history; real history if left out. */
+  mode?: Mode;
   /** Years to report at, rising; the run ends at the last. */
   years: number[];
   /** Continue from a save instead of starting at the beginning. */
@@ -77,7 +79,7 @@ function run(job: Job): Report {
     const coal = resourceBit('coal');
     earth = { ...earth, resources: earth.resources.map((bits) => bits & ~coal) };
   }
-  const engine = createEngine(earth, job.seed, job.saved);
+  const engine = createEngine(earth, job.seed, job.saved, job.mode);
   const w = engine.world;
   const marks: Mark[] = [];
   const leaders = new Map<number, number>();
