@@ -2,7 +2,7 @@
  * The page's handle on a history running in a worker (see `HistoryClient` in the contract).
  * The page never touches the engine: it reads the latest snapshot and asks questions.
  */
-import type { ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Pace, PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import type { Checkpoint, ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Pace, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 import type { Reply, Request, WorkerLike } from './protocol.ts';
 
 interface Waiting {
@@ -21,6 +21,9 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
     let nextId = 1;
     let disposed = false;
     let started = false;
+    /** Checkpoints that arrived before anyone asked for them. */
+    const kept: Checkpoint[] = [];
+    let taker: ((checkpoint: Checkpoint) => void) | undefined;
 
     const send = (request: Request, transfer: Transferable[] = []): void => {
       if (!disposed) worker.postMessage(request, transfer);
@@ -67,6 +70,14 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
       place: (cell) => ask<PlaceContext>((id) => ({ type: 'place', id, cell })),
       somewhere: (salt) => ask<number>((id) => ({ type: 'somewhere', id, salt })),
       save: () => ask<Uint8Array>((id) => ({ type: 'save', id })),
+      fingerprint: () => ask<{ year: number; hash: number }>((id) => ({ type: 'fingerprint', id })),
+      checkpoints(listener) {
+        taker = listener;
+        for (const checkpoint of kept.splice(0)) listener(checkpoint);
+        return () => {
+          if (taker === listener) taker = undefined;
+        };
+      },
       dispose() {
         if (disposed) return;
         fail(new Error('this history has been disposed of'));
@@ -90,6 +101,10 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
         }
         const update: HistoryUpdate = { status: reply.status, snapshot: reply.snapshot, events: reply.events };
         for (const listener of [...listeners]) listener(update);
+      } else if (reply.type === 'checkpoint') {
+        const checkpoint: Checkpoint = { year: reply.year, step: reply.step, bytes: reply.bytes };
+        if (taker) taker(checkpoint);
+        else kept.push(checkpoint);
       } else if (reply.type === 'answer') {
         const one = waiting.get(reply.id);
         waiting.delete(reply.id);
