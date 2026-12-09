@@ -92,7 +92,8 @@ describe('the atlas interface', () => {
     expect(find('.date-number')?.textContent).toBe('10,000');
     expect(find('.mode-name')?.textContent).toBe('Like real history');
 
-    // A newcomer is shown round once.
+    // A newcomer is shown round once. The tour opens when the world has begun, which can be a few frames after it appears.
+    await until(() => find('.tour-card'));
     expect(find('.tour-card h3')?.textContent).toBe('The Earth, 10,000 BCE');
     await click('Next');
     expect(find('.tour-card h3')?.textContent).toBe('Time');
