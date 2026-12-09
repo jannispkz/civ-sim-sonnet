@@ -1,7 +1,8 @@
+import type { Earth } from '../shared/earth.ts';
 import type { CreateRegister, FollowedPerson, Register } from '../shared/street.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
-import type { CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
+import type { ActRecord, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
 import { ageAt, deadAt, Families, isFemale, type Life, lifeId, lifeKey, livesAt } from './lives.ts';
 import { occupation } from './work.ts';
 
@@ -264,6 +265,18 @@ export class StreetRegister implements Register {
   }
 }
 export const createRegister: CreateRegister = (seed, saved) => new StreetRegister(seed, saved);
+
+/**
+ * Brings the lives a register keeps into line with the acts of the world it belongs to, so that the
+ * list of followed people shows what that world holds: a branch from before a fate has the life as
+ * it was, and one from after has it changed. Cheap when nothing has changed since the last time.
+ */
+export function alignRegister(register: Register, earth: Earth, acts: readonly ActRecord[] | undefined) {
+  if (!(register instanceof StreetRegister)) return;
+  const families = new Families(register.seed, earth);
+  families.use(acts);
+  register.reconcile(families);
+}
 
 /** Updates the age and whereabouts shown in the map's followed list while history runs outside the street. */
 export function dateRegister(register: Register, year: number) {

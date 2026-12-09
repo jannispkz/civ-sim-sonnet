@@ -17,7 +17,7 @@ import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type Bar
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
-import { createHistoryClient, createRegister, dateRegister } from './wiring.ts';
+import { alignRegister, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
 export class Store {
@@ -190,6 +190,8 @@ export class Session {
       this.savedYear = saved.meta.year;
     }
     this.absorb(history.events, false);
+    // The followed lives this world was given (a branch gets its parent's) are what its acts make them.
+    this.alignPeople();
     this.series.add(this.live.year, this.live.stats);
     if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
     this.unsubscribe = history.subscribe((update) => this.onUpdate(update));
@@ -218,10 +220,20 @@ export class Session {
     return this.live.wild && !this.live.wild.freed ? 'wild' : 'real';
   }
 
+  /** How many acts the followed lives were last brought into line with. */
+  private alignedActs = -1;
+
+  /** Brings the followed people into line with the acts of this world (a fate changes a life). */
+  private alignPeople(): void {
+    this.alignedActs = this.live.acts?.length ?? 0;
+    alignRegister(this.register, this.shell.earth, this.live.acts);
+  }
+
   private onUpdate(update: HistoryUpdate): void {
     this.status = { ...update.status };
     if (update.snapshot) {
       this.live = update.snapshot;
+      if ((this.live.acts?.length ?? 0) !== this.alignedActs) this.alignPeople();
       this.series.add(this.live.year, this.live.stats);
       if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
       // Ages and deaths in the list of followed people go by the world's date.

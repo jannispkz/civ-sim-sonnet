@@ -1,2 +1,2 @@
 export { StreetScreen } from './Screen.tsx';
-export { createRegister, dateRegister } from './register.ts';
+export { alignRegister, createRegister, dateRegister } from './register.ts';

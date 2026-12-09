@@ -879,8 +879,32 @@ describe('the atlas interface', () => {
     const { paintTimeline } = await import('../src/app/Timeline.tsx');
     const canvas = find('.timeline canvas') as HTMLCanvasElement;
     if (canvas.getContext('2d')) expect(paintTimeline(canvas, session(), 800).some((p) => p.event.group === 'fate')).toBe(true);
+
+    // The fate is in the lists of what was done, in violet, with Undo; the Today card too.
+    const followedId = session().register.followed().find((f) => f.name === name)!.id;
+    const book = session().register as unknown as { get(id: string): { death: number | null; fates?: unknown[] } | undefined };
+    expect(book.get(followedId)!.death).toBe(after);
+    await key('g');
+    await until(() => session().checkpoints.list.some((c) => c.step === session().acts[0].step) && !session().checkpoints.busy);
+    session().today = true;
+    session().ui.emit();
+    await page.frames(3);
+    expect(all('.powers-done li').map((li) => li.className)).toEqual(['g-fate']);
+    expect(all('.turns.acts li.g-fate').length).toBeGreaterThanOrEqual(2);
+    expect(find('.powers-done')?.textContent).toContain(`${name} blessed with a long life`);
+    // Undo: a branch from just before the fate, where the life is the one it was.
+    const blessedWorld = session().id;
+    find('.powers-done button.undo')!.click();
+    await until(() => session().id !== blessedWorld, 120_000);
+    await page.frames(3);
+    expect(session().acts.length).toBe(0);
+    // The world it came from keeps its blessing.
+    expect(book.get(followedId)!.death).toBe(after);
+    const branchBook = session().register as unknown as typeof book;
+    expect(branchBook.get(followedId)!.death).toBe(before);
+    expect(branchBook.get(followedId)!.fates).toBeUndefined();
     await shell.leave();
-  }, 120_000);
+  }, 240_000);
 
   test('raised no errors on the way', () => {
     expect(errors).toEqual([]);

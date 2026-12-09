@@ -163,8 +163,10 @@ blessed Ada of Memphis with a long life."). What the person has already lived st
 follows changes. A person carries at most one blessing and one curse: a later one of a side takes
 the place of the earlier, and the same one twice is refused. An ordinary life is derived from the
 person's identity and the world's acts (`Families.use` in `src/street/lives.ts`), so a world
-branched from before the act has the original life. For a notable (a ruler, an inventor, a
-prophet) a long life or an early death goes through the engine and changes history.
+branched from before the act has the original life, and the people you follow there are set
+right as it opens (`alignRegister`). Fates are listed with the other acts, in violet, and can be
+undone the same way. For a notable (a ruler, an inventor, a prophet) a long life or an early death
+goes through the engine and changes history.
 
 ## What it is not
 
