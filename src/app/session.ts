@@ -193,6 +193,7 @@ export class Session {
       this.savedYear = saved.meta.year;
     }
     this.absorb(history.events, false);
+    this.ui.subscribe(() => this.markAim());
     // The followed lives this world was given (a branch gets its parent's) are what its acts make them.
     this.alignPeople();
     if (this.keyframes.due(this.live.year)) this.keepFrame();
@@ -594,6 +595,19 @@ export class Session {
     this.ui.emit();
   }
 
+  /** Where on the map the power in hand is aimed: the planned act's places, or the first of two. */
+  get aimSpots(): { lon: number; lat: number }[] {
+    const plan = this.plan;
+    if (!plan) return this.aimFirst ? [this.aimFirst] : [];
+    if (plan.cell < 0) return [];
+    return [{ lon: plan.lon, lat: plan.lat }, ...(plan.other >= 0 ? [{ lon: plan.otherLon, lat: plan.otherLat }] : [])];
+  }
+
+  private markAim(): void {
+    const kind = this.plan?.kind ?? this.aim;
+    this.map?.setAim(this.aimSpots, kind ? GROUP_RGB[groupOf(kind)] : GOLD);
+  }
+
   /** Drops any power chosen or planned, without saying anything. */
   private clearPower(): void {
     const had = this.aim !== null || this.plan !== null;
@@ -605,10 +619,7 @@ export class Session {
     this.planPreview = null;
     this.planOptions = null;
     this.previewing++;
-    if (had) {
-      if (!this.selection) this.map?.setSelection(null);
-      this.ui.emit();
-    }
+    if (had) this.ui.emit();
   }
 
   /** Chooses a power. The ones that fall somewhere wait for a click; the sea asks at once. */
@@ -665,7 +676,6 @@ export class Session {
       if (info.second && !first) {
         this.aimFirst = { cell, lon: at.lon, lat: at.lat };
         this.aimNote = null;
-        this.map?.setSelection({ lon: at.lon, lat: at.lat });
         this.ui.emit();
         return true;
       }
@@ -676,7 +686,6 @@ export class Session {
     this.aimNote = null;
     this.aimFirst = null;
     this.refreshRange();
-    this.map?.setSelection({ lon: at.lon, lat: at.lat });
     this.ui.emit();
     void this.refreshPreview();
     return true;
@@ -767,7 +776,6 @@ export class Session {
     this.planPreview = null;
     this.planOptions = null;
     this.previewing++;
-    if (!this.selection) this.map?.setSelection(null);
     this.ui.emit();
   }
 
@@ -1022,6 +1030,7 @@ export class Session {
     if (map) {
       map.motion = 1;
       map.setSelection(null);
+      map.setAim([], GOLD);
       map.camera.inset = { top: 0, right: 0, bottom: 0, left: 0 };
     }
   }

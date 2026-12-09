@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ago, area, coordinates, count, list, money, percent, short } from '../src/app/format.ts';
 import { Keyframes } from '../src/app/keyframes.ts';
+import { cardSide, type CardSide } from '../src/app/powers.ts';
 import { Series } from '../src/app/series.ts';
 import { squeeze, unsqueeze } from '../src/app/squeeze.ts';
 import { memoryVault, type SavedWorld } from '../src/app/storage.ts';
@@ -169,6 +170,34 @@ describe('statistics over time', () => {
     expect(again.values.population).toEqual([1, 2, 4]);
     expect(saved.years).toEqual([-9999, -9000]);
     expect(first.years).toEqual([-9999, -9000]);
+  });
+});
+
+describe('where the confirm card stands', () => {
+  const covers = (side: CardSide, x: number, view: number, card: number, chronicle: boolean) => {
+    const left = side === 'right' ? view - 14 - card : side === 'beside' && chronicle ? 364 : 14;
+    return x > left - 20 && x < left + card + 20;
+  };
+
+  test('is off the chosen spot, wherever that is in the window', () => {
+    for (const [view, card] of [[1280, 440], [900, 406], [820, 366]]) {
+      for (const chronicle of [false, true]) {
+        // The chronicle itself covers the map up to 350, so no spot is chosen there.
+        for (let x = chronicle ? 356 : 0; x <= view; x += 4) expect(covers(cardSide('right', [x], view, card, chronicle), x, view, card, chronicle)).toBe(false);
+      }
+    }
+  });
+
+  test('stays where it is while that is clear, and beside the chronicle rather than over it', () => {
+    expect(cardSide('left', [900], 1280, 440, false)).toBe('left');
+    expect(cardSide('right', [300], 1280, 440, false)).toBe('right');
+    expect(cardSide('right', [1000], 1280, 440, true)).toBe('beside');
+    expect(cardSide('right', [700], 900, 406, true)).toBe('left');
+    // With no spot, as for the sea, it stands at the right.
+    expect(cardSide('left', [], 1280, 440, false)).toBe('right');
+    // Two spots that no side clears: the side that lies on the fewer of them.
+    expect(cardSide('right', [100, 800, 1100], 1280, 440, false)).toBe('right');
+    expect(cardSide('right', [900, 1100, 100], 1280, 440, false)).not.toBe('right');
   });
 });
 

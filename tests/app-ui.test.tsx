@@ -501,11 +501,16 @@ describe('the atlas interface', () => {
     expect(find('.power-card')).not.toBeNull();
     expect(find('.power-card')?.textContent).toContain('Earthquake');
     expect(find('.power-reach')?.textContent).toContain('people');
+    // The map marks the chosen spot, and the card's buttons are not part of what scrolls on a low window.
+    expect(session().aimSpots).toEqual([{ lon: cellLon(city.cell), lat: cellLat(city.cell) }]);
+    expect(find('.power-body')).not.toBeNull();
+    expect(find('.power-actions')!.closest('.power-body')).toBeNull();
 
     // Powers are off in the past, and Cancel leaves the world as it was.
     await click('Cancel');
     expect(find('.power-card')).toBeNull();
     expect(session().acts.length).toBe(0);
+    expect(session().aimSpots).toEqual([]);
     await click('Earthquake');
     session().aimAt({ cell: city.cell, lon: cellLon(city.cell), lat: cellLat(city.cell), land: true });
     await page.frames(2);
@@ -573,6 +578,7 @@ describe('the atlas interface', () => {
     await page.frames(2);
     expect(session().plan).toBeNull();
     expect(session().aimFirst?.cell).toBe(cellOf(a.id));
+    expect(session().aimSpots.length).toBe(1);
     expect(find('.aim-hint')?.textContent).toContain(`${a.name}. Now click the second state.`);
     // The same state again is not a second one.
     session().aimAt(at(cellOf(a.id)));
@@ -582,6 +588,7 @@ describe('the atlas interface', () => {
     await until(() => session().planPreview !== null);
     await page.frames(2);
     expect(session().plan?.other).toBe(cellOf(b.id));
+    expect(session().aimSpots.length).toBe(2);
     expect(find('.power-card')?.className).toContain('g-meddling');
     expect(find('.power-about')?.textContent).toContain(a.name);
     expect(find('.power-about')?.textContent).toContain(b.name);
@@ -591,6 +598,7 @@ describe('the atlas interface', () => {
     await key('Escape');
     expect(session().plan).toBeNull();
     expect(session().aimFirst).toBeNull();
+    expect(session().aimSpots).toEqual([]);
     expect(session().status.pace).toBe(pace);
 
     // Teach: the card lists what the place lacks, and Do it waits for a choice.
