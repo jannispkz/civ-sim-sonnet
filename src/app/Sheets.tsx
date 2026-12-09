@@ -121,7 +121,7 @@ export function PeopleSheet({ session }: { session: Session }) {
                 <span>{person.note}</span>
                 <span class="minor">
                   Born {formatYear(person.born)}
-                  {person.died >= 0 ? `, died ${formatYear(person.died)}` : ''}
+                  {person.died !== -1 ? `, died ${formatYear(person.died)}` : ''}
                 </span>
               </button>
               <button class="quiet small" onClick={() => session.register.forget(person.id)}>

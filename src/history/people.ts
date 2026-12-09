@@ -41,6 +41,15 @@ export function addNotable(w: World, n: NewNotable): NotableRecord {
   return record;
 }
 
+/**
+ * The year of a death as the record keeps it. `died` is -1 for the living, and -1 is also a real
+ * year (2 BCE), so a death in that year is kept as a moment later in it.
+ */
+export function deathYear(dies: number): number {
+  const year = Math.floor(dies);
+  return year === -1 ? -0.999 : year;
+}
+
 /** Buries those whose time has come. */
 export function mourn(w: World): void {
   const s = w.s;
@@ -48,7 +57,7 @@ export function mourn(w: World): void {
   for (let i = 0; i < s.living.length; i++) {
     const record = s.notables[s.living[i] - 1];
     if (record.dies <= s.year) {
-      record.died = Math.floor(record.dies);
+      record.died = deathYear(record.dies);
       if (record.doomed) w.log('person', 2, `${record.name} dies, as you willed.`, record.cell);
     } else s.living[kept++] = s.living[i];
   }
@@ -57,7 +66,7 @@ export function mourn(w: World): void {
 
 export function kill(w: World, id: number): void {
   const record = w.s.notables[id - 1];
-  if (record && record.died < 0) record.dies = w.s.year;
+  if (record && record.died === -1) record.dies = w.s.year;
 }
 
 /** The reign of the state a notable rules, if they are its ruler: it moves with their death. */

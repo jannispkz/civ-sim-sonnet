@@ -9,6 +9,7 @@ import type { HistoryClient } from '../src/shared/world.ts';
 const page = openPage(1280, 720);
 const { render } = await import('preact');
 const { App } = await import('../src/app/App.tsx');
+const { PeopleSheet } = await import('../src/app/Sheets.tsx');
 const { Session, Shell } = await import('../src/app/session.ts');
 const { memoryVault } = await import('../src/app/storage.ts');
 const { connect } = await import('../src/history/client.ts');
@@ -298,6 +299,12 @@ describe('the atlas interface', () => {
     await key('p');
     expect(find('.sheet h2')?.textContent).toBe('People');
     expect(find('.followed .person strong')?.textContent).toBe(person.name);
+    // A death before 1 CE is a negative year, and is said like any other.
+    const dead = document.createElement('div');
+    const book = { followed: () => [{ id: 'a', name: 'Yagui', born: -57, died: -40, cell: 0, note: '' }, { id: 'b', name: 'Ada', born: -57, died: -1, cell: 0, note: '' }] };
+    render(<PeopleSheet session={{ ui: session().ui, register: book } as unknown as Parameters<typeof PeopleSheet>[0]['session']} />, dead);
+    expect([...dead.querySelectorAll('.followed .minor')].map((e) => e.textContent)).toEqual(['Born 58 BCE, died 41 BCE', 'Born 58 BCE']);
+    render(null, dead);
     find('.followed .person')!.click();
     await page.frames(3);
     expect(session().street).toEqual(expect.objectContaining({ cell: person.cell, follow: person.id }));
