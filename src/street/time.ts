@@ -1,4 +1,6 @@
 /** How fast time goes while someone is looking at a place, and how history keeps up with it. */
+import { TODAY } from '../shared/time.ts';
+
 export interface Speed {
   label: string;
   /** Minutes of the day per second, while there are people to watch. */
@@ -22,7 +24,7 @@ export const SPEEDS: readonly Speed[] = [
 export const yearsPerSecond = (s: Speed) => s.years || s.minutes / (1440 * 365);
 
 /** Roughly how long one step of history lasts. The state of a place holds for that long. */
-export const stepAt = (year: number) => year < -4000 ? 5 : year < 1 ? 2 : year < 1800 ? 1 : 0.25;
+export const stepAt = (year: number) => year < -4000 ? 5 : year < 1 ? 2 : year < 1800 ? 1 : year < TODAY ? 0.25 : 0.5;
 
 /**
  * The year to move history to so that it stays ahead of the date on show, or null while it still does.

@@ -1,7 +1,7 @@
 import { Biome } from '../shared/earth.ts';
 import { mix, roll } from '../shared/rng.ts';
 import { block, type Brush, gable, line, openings, poly, rect, top } from './draw.ts';
-import { arcology, biodome, farmTower, fusion, maglevSpan, pad, platform, scrubber } from './future.ts';
+import { arcology, biodome, farmTower, fusion, maglevSpan, pad, platform, scrubber, seawall } from './future.ts';
 import { house, modern, shack, villaGarden } from './houses.ts';
 import { civic, landmark, sacred, seat, wallPiece } from './monuments.ts';
 import type { Ground, Prop, Weather } from './place.ts';
@@ -119,8 +119,25 @@ const SCALE: Partial<Record<Prop['kind'], number>> = {
   scrubber: 1.2,
   biodome: 1.3,
 };
+/** Only what stands above the water shows, with the sea lapping round it. */
+function paintDrowned(c: Brush, g: Ground, p: Prop, weather: Weather) {
+  c.save();
+  c.beginPath();
+  c.rect(-150, -420, 300, 418);
+  c.clip();
+  c.translate(0, 8 + p.key % 8);
+  paintProp(c, g, { ...p, drowned: false }, weather);
+  c.restore();
+  const wide = p.kind === 'landmark' || p.kind === 'temple' ? 40 : 21;
+  poly(c, '#47859b8c', -wide, -3, 0, -3 + wide / 2, wide, -3, 0, 6 + wide / 2);
+  line(c, '#e3f1ee', 1.2, -wide, -3, -wide * 0.35, -3 + wide * 0.32);
+  line(c, '#e3f1ee', 1.2, wide * 0.2, -3 + wide * 0.4, wide, -3);
+  line(c, '#b4d8cf', 1, -wide * 0.6, 5, -wide * 0.1, 8);
+}
+
 export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   const k = p.kind, key = p.key, style = g.style;
+  if (p.drowned) return paintDrowned(c, g, p, weather);
   const accent = key % 3 ? style.accent : style.second;
   const w = 14 + key % 7, d = 12 + (key >>> 5) % 6;
   if (k === 'grave') {
@@ -212,6 +229,7 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   }
   if (k === 'wall' || k === 'gate') return wallPiece(c, style, p.to!.u, p.to!.v, k === 'gate', Boolean(p.broken), key);
   if (k === 'maglev') return maglevSpan(c, style, p.to!.u, p.to!.v);
+  if (k === 'seawall') return seawall(c, style, p.to!.u, p.to!.v, p.label === 'gate');
   const scale = SCALE[k];
   if (scale) c.scale(scale, scale);
   if (k === 'landmark') return landmark(c, style, g.landmark, p);

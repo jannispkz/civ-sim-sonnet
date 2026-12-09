@@ -1,5 +1,6 @@
 import { mix, roll } from '../shared/rng.ts';
 import { ageAt, type Families, type Life } from './lives.ts';
+import { dryLine } from './layout.ts';
 import type { Ground, Point, Weather } from './place.ts';
 import { occupation, type Work } from './work.ts';
 
@@ -33,16 +34,17 @@ export interface Walker {
   path?: { of: Hour; ground: Ground; points: number[] };
 }
 
-function doorstep(p: Point, key: number, spread = 0.6): Point {
-  return { u: p.u + (roll(key, 1) - 0.5) * spread, v: p.v + (roll(key, 2) - 0.5) * spread };
+function doorstep(ground: Ground, p: Point, key: number, spread = 0.6): Point {
+  const at = { u: p.u + (roll(key, 1) - 0.5) * spread, v: p.v + (roll(key, 2) - 0.5) * spread };
+  return ground.depth(at.u, at.v) < -0.5 && dryLine((u, v) => ground.depth(u, v), at, p) ? at : p;
 }
 export function resident(p: Life, families: Families, ground: Ground, weather: Weather): Walker {
   const work = occupation(p, ground.place);
   const homeKey = families.homeKey(p, ground.place.year);
-  const home = doorstep(ground.site('home', homeKey), p.key, 0.7);
+  const home = doorstep(ground, ground.site('home', homeKey), p.key, 0.7);
   const yard = ground.site(work.site, mix(p.key, 99));
   const open = ['field', 'wild', 'square', 'water', 'dock', 'market', 'pen'].includes(work.site);
-  const job = work.site === 'home' ? home : doorstep(yard, p.key, open ? (work.site === 'dock' ? 1.5 : 2.6) : .95);
+  const job = work.site === 'home' ? home : doorstep(ground, yard, p.key, open ? (work.site === 'dock' ? 1.5 : 2.6) : .95);
   const walker = { p, work, home, job, plan: [], index: 0, phase: roll(p.key, 33) * 6.28, x: 0, y: 0, u: 0, v: 0, depth: 0, indoors: false };
   planDay(walker, ground, weather);
   return walker;
@@ -66,9 +68,9 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const young = age < 5;
   const sheltered = sick || young;
   const familyTime = restDay || (place.strife.war && roll(salt, 32) < 0.23);
-  const market = doorstep(ground.site('market', salt), salt, 1.5);
+  const market = doorstep(ground, ground.site('market', salt), salt, 1.5);
   const prayer = place.faith && place.faith.kind !== 'secular' && (restDay || roll(salt, 31) < 0.18);
-  const gathering = doorstep(ground.site(prayer ? 'shrine' : 'square', salt), salt, 1.6);
+  const gathering = doorstep(ground, ground.site(prayer ? 'shrine' : 'square', salt), salt, 1.6);
   const travel = sheltered || familyTime
     ? 'Walking with family'
     : place.transport.rail && (p.key % 3 === 0 || work.title === 'Nurse')
@@ -92,12 +94,16 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   add(0, 'Sleeping', 'The household is resting through the night.', 'The house is quiet.', 'sleep', home);
   add(wake, 'Washing and waking', 'The household is stirring for the day.', 'I heard somebody else get up first.', 'rest', home);
   add(wake + 24, 'Sharing breakfast', 'There is a little time to eat together.', 'Save a little for later.', 'meal', home);
-  const commute = !sheltered && !familyTime && travel === 'Taking the train';
+  const stops = ground.stops;
+  const commute = !sheltered && !familyTime && travel === 'Taking the train' && stops.length > 1;
   if (commute) {
-    const stop = (p: Point) => Math.max(-16, Math.min(16, Math.round(ground.railAt(p) / 4) * 4));
+    const stop = (p: Point) => {
+      const at = ground.railAt(p);
+      return stops.reduce((best, s) => Math.abs(s - at) < Math.abs(best - at) ? s : best);
+    };
     let from = stop(home);
     const to = stop(job);
-    if (from === to) from += from === 16 ? -4 : 4;
+    if (from === to) from = stops[stops.indexOf(to) ? stops.indexOf(to) - 1 : 1];
     const sign = Math.sign(to - from), phase = sign * (from + 16) * 1.5;
     const depart = Math.ceil((wake + 57 - phase) / 24) * 24 + phase;
     const arrive = depart + Math.abs(to - from) * 1.5;
@@ -116,7 +122,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   } else {
     add(
       wake + 48,
-      sheltered ? 'Resting at home' : travel,
+      sheltered ? 'Resting at home' : travel === 'Taking the train' ? 'Walking to work' : travel,
       sheltered ? 'The household is providing care.' : 'The morning journey begins after breakfast.',
       sheltered ? 'I would rather stay close to home today.' : weatherThought,
       sheltered ? 'rest' : 'travel',
@@ -151,7 +157,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
       : work.title === 'Porter'
       ? ground.site('market', p.key)
       : ground.site(age < 16 ? 'square' : 'market', p.key);
-    const stop = doorstep(visit, salt, 1.3);
+    const stop = doorstep(ground, visit, salt, 1.3);
     add(
       round,
       work.title === 'Potter' ? 'Fetching water for the clay' : work.title === 'Porter' ? 'Carrying cargo to the store' : 'Running a morning errand',
@@ -227,7 +233,7 @@ export function illYear(p: Life, year: number) {
 
 /** The way along the streets, as flat triples of u, v and distance so far. */
 function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
-  const layout = ground.layout;
+  const paths = ground.paths;
   const points = [from.u, from.v, 0];
   const push = (u: number, v: number) => {
     const n = points.length;
@@ -235,7 +241,15 @@ function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
   };
   // Each keeps to their own line across the width of the street.
   const side = Math.sin(drift * 3) * 0.28, along = Math.cos(drift * 5) * 0.28;
-  if (Math.hypot(to.u - from.u, to.v - from.v) > 2) for (const id of layout.route(from, to)) push(layout.nodes[id].u + side, layout.nodes[id].v + along);
+  const straight = dryLine((u, v) => ground.depth(u, v), from, to);
+  const route = !straight || Math.hypot(to.u - from.u, to.v - from.v) > 2 ? paths.route(from, to) : [];
+  // With no dry way at all they are simply there: nobody walks on water.
+  if (!straight && !route.length) return [to.u, to.v, 0, to.u, to.v, 0];
+  for (const id of route) {
+    // On a bridge they keep to the middle of the deck.
+    const room = paths.over(id) ? 0.4 : 1;
+    push(paths.nodes[id].u + side * room, paths.nodes[id].v + along * room);
+  }
   push(to.u, to.v);
   return points;
 }

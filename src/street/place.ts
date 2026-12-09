@@ -3,7 +3,7 @@ import { cellLat } from '../shared/grid.ts';
 import { hashString, mix, roll } from '../shared/rng.ts';
 import type { ChronicleEvent, PlaceContext } from '../shared/world.ts';
 import { type Landmark, LANDMARKS } from './monuments.ts';
-import { EXTENT, type Layout, layoutFor, OLD_QUARTER, type Plot, type Point, type Quarter } from './layout.ts';
+import { EXTENT, type Paths, type Layout, layoutFor, OLD_QUARTER, type Plot, type Point, type Quarter } from './layout.ts';
 import { type Style, styleFor } from './style.ts';
 import type { Site } from './work.ts';
 
@@ -65,7 +65,8 @@ export type Building =
   | 'fusion'
   | 'scrubber'
   | 'biodome'
-  | 'maglev';
+  | 'maglev'
+  | 'seawall';
 export interface Prop extends Point {
   kind: Building;
   key: number;
@@ -76,6 +77,8 @@ export interface Prop extends Point {
   to?: Point;
   /** Left standing from an earlier age. */
   broken?: boolean;
+  /** Standing in the risen sea. */
+  drowned?: boolean;
 }
 export interface Weather {
   season: string;
@@ -185,6 +188,16 @@ export class Ground {
   readonly future: ReadonlySet<Later>;
   /** The one thing this town is known for. It never changes. */
   readonly landmark: Landmark;
+  /** How much further in the water has come than it used to be. */
+  readonly rise: number;
+  /** What history says this city has done in the centuries after today. */
+  readonly seawall: boolean;
+  readonly afloat: boolean;
+  readonly arcology: boolean;
+  readonly spaceport: boolean;
+  readonly paths: Paths;
+  /** Places along the railway where one can board. */
+  stops: number[] = [];
   private cleared: { u: number; v: number; r: number }[] = [];
 
   constructor(readonly place: PlaceContext, readonly earth: Earth, readonly past: Past = { reach: 0, burned: false }) {
@@ -207,6 +220,15 @@ export class Ground {
     this.radius = this.ruined ? Math.max(14, past.reach) : !place.population ? 0 : radiusFor(size);
     this.reach = Math.max(this.radius, place.population || this.ruined ? past.reach : 0);
     this.camp = !has('farming') && !this.ruined && this.radius < 9;
+    this.rise = this.flood();
+    this.seawall = Boolean(town?.seawall) && this.layout.water;
+    // Once history looks ahead it names what each city has built; a ruin or a village has none of it.
+    // Only a place that history says nothing about is left to what its people know how to build.
+    const guess = (technique: Later) => !place.future && !this.ruined && this.future.has(technique);
+    this.afloat = town?.afloat ?? guess('sea-cities');
+    this.arcology = town?.arcology ?? guess('arcologies');
+    this.spaceport = town?.spaceport ?? guess('rockets');
+    this.paths = this.layout.pathsAt(this.rise);
     this.build();
   }
 
@@ -219,11 +241,29 @@ export class Ground {
     const perHome = this.modern ? 10 : this.industrial ? 8.5 : 6;
     return Math.min(4200, Math.max(30, Math.round(homes * perHome)));
   }
+  /** Metres of sea become street widths of lost shore. A living town keeps its square dry. */
+  private flood() {
+    const l = this.layout, share = this.place.future?.flooded ?? 0;
+    if (share < 0.02 || !l.water) return 0;
+    let rise = Math.round(share * 44) / 2;
+    if (!this.ruined) {
+      const spare = l.coasts.length || l.island ? -l.seaDepth(0, 0) - 1.2 : (-l.riverDepth(0, 0) - 1.5) / 0.4;
+      rise = Math.min(rise, Math.max(0, Math.floor(spare * 2) / 2));
+    }
+    return rise;
+  }
+  /** How far into water a point is now; negative on dry land. */
+  depth(u: number, v: number) {
+    return this.layout.flooded(u, v, this.rise);
+  }
   wet(u: number, v: number) {
-    return this.layout.depth(u, v) > 0;
+    return this.depth(u, v) > 0;
   }
   project(u: number, v: number): Pixel {
-    return { x: (u - v) * 16, y: (u + v) * 8 - this.layout.height(u, v) };
+    let height = this.layout.height(u, v);
+    // Drowned ground lies level with the water that covers it.
+    if (this.rise) height *= Math.max(0, Math.min(1, -this.depth(u, v) / 4));
+    return { x: (u - v) * 16, y: (u + v) * 8 - height };
   }
   site(kind: Site, key: number): Point {
     const list = this.sites.get(kind) ?? this.sites.get('square')!;
@@ -260,11 +300,12 @@ export class Ground {
   }
   /** A building and the doorstep people use, on the side that faces its street. */
   private raise(kind: Building, at: Point, site?: Site, extra: Partial<Prop> = {}) {
+    if (this.depth(at.u, at.v) > -0.3) return;
     this.add(kind, at.u, at.v, extra);
     if (site) this.addSite(site, this.door(at));
   }
   private door(at: Point): Point {
-    const street = this.layout.nodes[this.layout.node(at)];
+    const street = this.paths.nodes[this.paths.node(at)] ?? at;
     const du = street.u - at.u, dv = street.v - at.v, long = Math.hypot(du, dv) || 1;
     const out = Math.min(1.05, long);
     return { u: at.u + du / long * out, v: at.v + dv / long * out };
@@ -286,7 +327,7 @@ export class Ground {
         for (let r = 2; r < Math.max(14, this.radius + 4); r += 0.7) {
           const u = Math.cos(angle) * r, v = Math.sin(angle) * r;
           if (!this.wet(u, v)) continue;
-          this.addSite('water', { u: Math.cos(angle) * (r - 0.8), v: Math.sin(angle) * (r - 0.8) });
+          this.addSite('water', { u: Math.cos(angle) * (r - 1.1), v: Math.sin(angle) * (r - 1.1) });
           break;
         }
       }
@@ -302,7 +343,28 @@ export class Ground {
       else this.town();
     }
     this.countryside();
-    if (!this.sites.has('home')) this.addSite('home', { u: 1.5, v: 1.5 });
+    this.reachable();
+    if (p.transport.rail) {
+      for (let s = -16; s <= 16; s += 4) {
+        const at = this.rail(s);
+        if (this.depth(at.u, at.v) < -0.6 && this.paths.node(at, 6) >= 0) this.stops.push(s);
+      }
+    }
+  }
+
+  /** Nobody is sent anywhere they cannot get to dry. */
+  private reachable() {
+    for (const [site, list] of this.sites) {
+      const kept = list.filter((p) => this.depth(p.u, p.v) < -0.4 && this.paths.node(p, 14) >= 0);
+      if (kept.length) this.sites.set(site, kept);
+      else this.sites.delete(site);
+    }
+    if (this.sites.has('square') && this.sites.has('home')) return;
+    // The dry street nearest the middle of town.
+    let best = this.paths.nodes[0];
+    for (const p of this.paths.nodes) if (this.depth(p.u, p.v) < -0.6 && Math.hypot(p.u, p.v) < Math.hypot(best.u, best.v)) best = p;
+    if (!this.sites.has('square')) this.addSite('square', best);
+    if (!this.sites.has('home')) this.addSite('home', best);
   }
 
   private encampment() {
@@ -313,7 +375,7 @@ export class Ground {
     for (let i = 0; i < tents; i++) {
       const t = i / tents * 6.2832 + turn, r = 2.8 + (i % 3) * 1.4 + roll(this.key, i, 70);
       const u = Math.cos(t) * r, v = Math.sin(t) * r;
-      if (this.layout.depth(u, v) > -0.8) continue;
+      if (this.depth(u, v) > -0.8) continue;
       this.add('tent', u, v);
       this.addSite('home', { u: u * 0.78, v: v * 0.78 });
     }
@@ -328,16 +390,16 @@ export class Ground {
     this.clear({ u: 0, v: 0 }, 2.9);
     const sacred = p.faith && p.faith.kind !== 'secular';
     if (this.radius >= 8) {
-      this.raise('landmark', layout.landmark, built ? 'square' : undefined, { broken: this.ruined });
+      this.great('landmark', layout.landmark, built ? 'square' : undefined, { broken: this.ruined });
       this.clear(layout.landmark, 3.2);
     }
     if (built && (sacred || (p.faith && this.radius >= 12))) {
       const kind: Building = !sacred ? 'civic' : p.faith!.kind === 'ancestral' ? 'shrine' : 'temple';
-      this.raise(kind, layout.sacred, sacred ? 'shrine' : 'hall');
+      this.great(kind, layout.sacred, sacred ? 'shrine' : 'hall');
       this.clear(layout.sacred, 2.9);
     }
     if (built && p.polity && this.radius >= 11) {
-      this.raise(p.settlement?.capital && !this.modern ? 'palace' : 'hall', layout.hall, 'hall');
+      this.great(p.settlement?.capital && !this.modern ? 'palace' : 'hall', layout.hall, 'hall');
       this.clear(layout.hall, 3);
     }
     if (built) this.works();
@@ -359,6 +421,16 @@ export class Ground {
       if (plot.dist > this.reach) break;
       if (!this.free(plot)) continue;
       const key = plot.key;
+      const level = this.depth(plot.u, plot.v);
+      if (this.rise && level > -0.5) {
+        // Drowned quarters: roofs and broken walls in the shallows.
+        const left = roll(key, 31);
+        if (left < 0.7) this.add(this.dwelling(plot), plot.u, plot.v, { quarter: plot.quarter, drowned: true });
+        else if (left < 0.92) this.add('ruin', plot.u, plot.v, { drowned: true });
+        continue;
+      }
+      // The ground behind a sea wall is kept clear, and water cuts some corners off altogether.
+      if ((this.seawall && level > -1.9) || (this.rise && this.paths.node(plot, 5) < 0)) continue;
       if (plot.dist > farthest) {
         // Streets that emptied long ago.
         if (roll(key, 8) < 0.3) this.add('ruin', plot.u, plot.v);
@@ -422,7 +494,7 @@ export class Ground {
     }
     if (p.transport.rail) {
       const at = this.layout.at(0, 5.9);
-      if (this.layout.depth(at.u, at.v) < -1) this.raise('station', at, 'station');
+      if (this.depth(at.u, at.v) < -1) this.raise('station', at, 'station');
     }
     if (has('pottery') && !this.industrial && !this.sites.has('kiln')) this.raise('kiln', this.layout.at(4, 2.5), 'kiln');
     if (p.keeps.length && !this.sites.has('pen')) this.raise('pen', this.layout.at(-5, 3), 'pen');
@@ -431,6 +503,41 @@ export class Ground {
     this.extras();
     this.harbourWorks();
     this.laterWorks();
+    this.dyke();
+  }
+
+  /** A great building stays where it was founded, even when the sea comes round it. */
+  private great(kind: Building, at: Point, site?: Site, extra: Partial<Prop> = {}) {
+    if (this.rise && this.depth(at.u, at.v) > -0.5) this.add(kind, at.u, at.v, { ...extra, drowned: true });
+    else this.raise(kind, at, site, extra);
+  }
+
+  /** The wall against the risen sea, following the shore as it now is. */
+  private dyke() {
+    if (!this.seawall) return;
+    const l = this.layout, sea = l.coasts.length > 0 || l.island > 0;
+    const bridges = l.streets.filter((s) => s.bridge).flatMap((s) => s.points);
+    const along = (at: (s: number) => Point, from: number, to: number, step: number) => {
+      for (let s = from; s < to; s += step) {
+        const a = at(s), b = at(s + step), u = (a.u + b.u) / 2, v = (a.v + b.v) / 2;
+        if (Math.hypot(u, v) > 34 || this.depth(u, v) > 0.2 && l.riverDepth(u, v) < -0.3) continue;
+        if (!sea && bridges.some((p) => Math.hypot(p.u - u, p.v - v) < 1.2)) continue;
+        // Where the river comes out, the wall carries a flood gate across it.
+        const gate = sea && l.riverDepth(u, v) > -0.3;
+        this.add('seawall', u, v, { to: { u: (b.u - a.u) / 2, v: (b.v - a.v) / 2 }, label: gate ? 'gate' : '' });
+      }
+    };
+    if (l.coasts.length) {
+      for (const c of l.coasts) along((s) => l.shoreline(c, s, -this.rise - 0.7), -36, 36, 1.4);
+    } else if (l.island) {
+      along((a) => {
+        const r = l.island + Math.sin(a * 5) * 1.4 - this.rise - 0.7;
+        return { u: Math.cos(a) * r, v: Math.sin(a) * r };
+      }, 0, 6.25, 0.1);
+    } else {
+      const off = l.stream!.width / 2 + this.rise * 0.4 + 0.7;
+      for (const side of [-off, off]) along((s) => l.bank(s, side), -34, 34, 1.4);
+    }
   }
 
   private dwelling(plot: Plot): Building {
@@ -468,6 +575,7 @@ export class Ground {
   private enclosure() {
     if (!this.place.settlement?.walled) return;
     for (const [i, piece] of this.layout.wall.entries()) {
+      if (this.depth((piece.a.u + piece.b.u) / 2, (piece.a.v + piece.b.v) / 2) > -0.2) continue;
       const gone = this.ruined ? roll(this.key, i, 41) < 0.55 : this.modern && !piece.gate && roll(this.key, i, 42) < 0.45;
       if (gone) continue;
       this.add(piece.gate ? 'gate' : 'wall', (piece.a.u + piece.b.u) / 2, (piece.a.v + piece.b.v) / 2, {
@@ -487,6 +595,7 @@ export class Ground {
     if (p.keeps.length && !this.sites.has('pen')) this.raise('pen', { u: -4.8, v: 2 }, 'pen');
     for (let i = 0; i < 8; i++) {
       const u = -this.radius - 0.6 - (i % 2) * 0.7, v = 2 + Math.floor(i / 2) * 0.9;
+      if (this.wet(u, v)) continue;
       this.add('grave', u, v);
       this.addSite('burial', { u: u + 0.28, v: v + 0.27 });
     }
@@ -517,7 +626,7 @@ export class Ground {
       if (!at) continue;
       const out = { u: Math.cos(toward), v: Math.sin(toward) };
       this.add('dock', at.u + out.u * 0.4, at.v + out.v * 0.4);
-      this.addSite('dock', at);
+      this.addSite('dock', { u: at.u - out.u * 0.7, v: at.v - out.v * 0.7 });
       if (k % 2) this.add('store', at.u - out.u * 0.9, at.v - out.v * 0.9);
       const wide = r && !c ? r.width * 0.45 : 2.8 + (k & 1);
       const boat: Building = k === -1 || (r && !c && r.width < 4) ? 'boat' : has('containers') ? 'container' : has('steam') ? 'steamer' : has('sail') ? 'ship' : 'boat';
@@ -530,13 +639,15 @@ export class Ground {
     const mega = this.layout.mega, f = this.future;
     const give = (i: number, kind: Building, r: number, site?: Site) => {
       const at = mega[i];
-      if (!at || this.layout.depth(at.u, at.v) > -1.5) return;
+      if (!at || !this.free(at) || this.depth(at.u, at.v) > -1.5) return false;
       this.raise(kind, at, site);
       this.clear(at, r);
+      return true;
     };
-    if (f.has('arcologies')) {
-      give(0, 'arcology', 4.6, 'office');
-      give(1, 'arcology', 4.6, 'office');
+    if (this.arcology) {
+      let built = 0;
+      // The next free spot takes the place of one the sea has reached.
+      for (let i = 0; i < mega.length && built < 2; i++) if (give(i, 'arcology', 4.6, 'office')) built++;
     }
     if (f.has('vertical-farming')) give(2, 'farmtower', 2.8, 'field');
     if (f.has('fusion')) give(3, 'fusion', 3.4, 'mill');
@@ -544,16 +655,15 @@ export class Ground {
   }
   private laterWorks() {
     const f = this.future;
-    if (!f.size) return;
     const layout = this.layout;
     const open = (from: number, salt: number): Point | null => {
       for (let n = 0; n < 24; n++) {
         const angle = roll(this.key, salt, n) * 6.2832, u = Math.cos(angle) * from, v = Math.sin(angle) * from;
-        if (layout.depth(u, v) < -3) return { u, v };
+        if (this.depth(u, v) < -3) return { u, v };
       }
       return null;
     };
-    if (f.has('rockets')) {
+    if (this.spaceport) {
       const at = open(this.radius + 5, 91);
       if (at) this.add('pad', at.u, at.v, { label: f.has('space-colonies') ? 'elevator' : '' });
     }
@@ -569,15 +679,16 @@ export class Ground {
         if (at) this.add('scrubber', at.u, at.v);
       }
     }
-    if (f.has('sea-cities') && (layout.coasts.length || layout.island)) {
+    if (this.afloat && (layout.coasts.length || layout.island)) {
       const c = layout.coasts[0];
       const toward = c ? Math.atan2(c.nv, c.nu) : roll(this.key, 99) * 6.2832;
-      for (let k = -2; k <= 2; k++) {
-        const shore = this.shoreAt(toward + k * 0.42);
+      for (let k = -3; k <= 3; k++) {
+        const shore = this.shoreAt(toward + k * 0.3);
         if (!shore) continue;
-        for (let ring = 0; ring < (k % 2 ? 1 : 2); ring++) {
-          const u = shore.u + Math.cos(toward) * (4.5 + ring * 4.4), v = shore.v + Math.sin(toward) * (4.5 + ring * 4.4);
-          if (layout.seaDepth(u, v) > 2) this.add('platform', u, v);
+        for (let ring = 0; ring < (k % 2 ? 2 : 3); ring++) {
+          const out = 4.2 + ring * 4.2 + (k % 2 ? 1.6 : 0);
+          const u = shore.u + Math.cos(toward) * out, v = shore.v + Math.sin(toward) * out;
+          if (this.depth(u, v) > 2) this.add('platform', u, v);
         }
       }
     }
@@ -599,7 +710,7 @@ export class Ground {
       for (let s = -40; s <= 40; s += 4.1) {
         for (let d = -40; d <= 40; d += 4.1) {
           const at = layout.at(s, d), dist = Math.hypot(at.u, at.v);
-          if (dist < this.reach + 1.5 || dist > this.reach + 10 || layout.depth(at.u, at.v) > -2) continue;
+          if (dist < this.reach + 1.5 || dist > this.reach + 10 || this.depth(at.u, at.v) > -2) continue;
           const key = mix(this.key, Math.round(s * 10), Math.round(d * 10));
           if (roll(key, 6) > share) continue;
           this.add('field', at.u, at.v, { label: p.grows[key % p.grows.length] });
