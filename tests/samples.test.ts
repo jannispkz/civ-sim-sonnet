@@ -79,6 +79,9 @@ test('the same history has the same numbers in the same years: flat out, in jump
   expect(reloaded.series.years.at(-1)).toBe(end);
   expect(branch.series.years[0]).toBe(from.year);
 
+  // The towns counted in a sample are the ones the picture of that moment has.
+  expect(at(fast.series, end).at(-1)).toBe(fast.client.snapshot.cities.filter((c) => !c.ruined && c.population >= 1e6).length);
+
   // And the history is the one that nobody sampled.
   expect((await fast.client.fingerprint()).hash).toBe(engine.hash());
 

@@ -6,7 +6,7 @@
  */
 import type { WorldStats } from '../shared/world.ts';
 
-export const SERIES_KEYS = ['population', 'urbanShare', 'lifeExpectancy', 'literacy', 'incomePerHead', 'states', 'largestStateKm2', 'internetShare', 'warming'] as const;
+export const SERIES_KEYS = ['population', 'urbanShare', 'lifeExpectancy', 'literacy', 'incomePerHead', 'states', 'largestStateKm2', 'internetShare', 'warming', 'millionCities'] as const;
 export type SeriesKey = (typeof SERIES_KEYS)[number];
 
 export interface SeriesData {
@@ -20,7 +20,8 @@ export class Series {
 
   constructor(saved?: SeriesData) {
     this.years = saved?.years.slice() ?? [];
-    this.values = Object.fromEntries(SERIES_KEYS.map((k) => [k, saved?.values[k].slice() ?? []])) as Record<SeriesKey, number[]>;
+    // A statistic that was not yet kept when the world was saved is not a number in those years.
+    this.values = Object.fromEntries(SERIES_KEYS.map((k) => [k, saved?.values[k]?.slice() ?? new Array<number>(this.years.length).fill(NaN)])) as Record<SeriesKey, number[]>;
   }
 
   /** Puts a sample in the place of its year. One already there gives way, as when an act changes the world. */
@@ -34,7 +35,7 @@ export class Series {
       else if (this.years[at] < year) at++;
     }
     this.years.splice(at, had, year);
-    for (const key of SERIES_KEYS) this.values[key].splice(at, had, stats[key]);
+    for (const key of SERIES_KEYS) this.values[key].splice(at, had, stats[key] ?? NaN);
   }
 
   /** Drops the samples after a year: they belong to a future that may not happen again. */

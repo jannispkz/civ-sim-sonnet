@@ -212,6 +212,20 @@ describe('comparing two worlds', () => {
     expect(sampledAs(other, old.series)).toBe(other);
   });
 
+  test('counts the great towns from the samples, and from a picture where a world was saved without the count', async () => {
+    const counted = new Series();
+    for (let year = 0; year <= 100; year++) counted.put(year, { population: 5e6, urbanShare: 0.1, lifeExpectancy: 30, literacy: 0.1, incomePerHead: 800, states: 10, largestStateKm2: 1e6, farmingOrigins: 2, internetShare: 0, warming: 0, millionCities: year });
+    const old = side('original', 100, () => 5e6);
+    const before = JSON.parse(JSON.stringify(old.series));
+    delete before.values.millionCities;
+    // Saved before the count was kept: it loads, and reads as not a number.
+    const loaded = new Series(before).data;
+    expect(loaded.values.millionCities.length).toBe(loaded.years.length);
+    const pictured: Side = { ...old, series: loaded, millionCities: async () => ({ count: 7, year: 90 }) };
+    const c = await compare(pictured, { ...side('branch', 100, () => 5e6), series: counted.data }, 100);
+    expect(c.cities).toEqual({ original: { count: 7, year: 90 }, branch: { count: 100, year: 100 } });
+  });
+
   test('compares at the latest year both have reached', async () => {
     const a = side('original', 700, (y) => 1e6 + y);
     const b = side('branch', 400, (y) => 1e6 + y);

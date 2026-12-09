@@ -186,6 +186,8 @@ export function worldStats(w: World): WorldStats {
     farmingOrigins: s.origins.length,
     internetShare: s.stats.internet,
     warming: s.warming,
+    // Counted as the towns of a picture are, so that the two agree.
+    millionCities: s.cities.reduce((n, city) => n + (!city.ruined && Math.round(city.pop) >= 1e6 ? 1 : 0), 0),
   };
 }
 

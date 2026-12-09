@@ -12,7 +12,7 @@ import { TECHNIQUES, type ActRecord } from '../shared/world.ts';
 import { branchYears } from './branches.ts';
 import { count, money } from './format.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { sampledAs, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
+import { Series, sampledAs, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
 import type { Session, Shell } from './session.ts';
 
 /** One world, as the comparison sees it. */
@@ -25,7 +25,7 @@ export interface Side {
   techFirst: (number | null)[];
   /** What the user did in this world, in the order it was done. Absent in a world with no acts. */
   acts?: readonly ActRecord[];
-  /** Towns of a million or more at the keyframe nearest a year, and the year of that keyframe. */
+  /** Towns of a million or more at the keyframe nearest a year, and the year of that keyframe: for years sampled before the count was kept. */
   millionCities(year: number): Promise<{ count: number; year: number } | null>;
 }
 
@@ -65,7 +65,7 @@ export interface Comparison {
   warming: [number, number];
   /** What the user had done in each world by the year. */
   acts: [ActRecord[], ActRecord[]];
-  /** Towns of a million or more, with the year of the picture each came from. */
+  /** Towns of a million or more, with the year each count is of. */
   cities: { original: { count: number; year: number } | null; branch: { count: number; year: number } | null };
   /** Techniques one world has worked out by the year and the other has not, with the years each did (or will). */
   lacks: TechRow[];
@@ -96,7 +96,12 @@ export async function compare(original: Side, branch: Side, year: number): Promi
   const gap = (row: TechRow): number => Math.abs((row.branch ?? 0) - (row.original ?? 0));
   lacks.sort((x, y) => Math.min(x.original ?? Infinity, x.branch ?? Infinity) - Math.min(y.original ?? Infinity, y.branch ?? Infinity));
   both.sort((x, y) => gap(y) - gap(x));
-  const [originalCities, branchCities] = await Promise.all([original.millionCities(year), branch.millionCities(year)]);
+  // From the samples, which both worlds have for the same years; from a picture where a world has none.
+  const towns = async (side: Side, series: SeriesData): Promise<{ count: number; year: number } | null> => {
+    const n = seriesAt(series, 'millionCities', year);
+    return Number.isFinite(n) ? { count: Math.round(n), year } : side.millionCities(year);
+  };
+  const [originalCities, branchCities] = await Promise.all([towns(original, first), towns(branch, second)]);
   const done = (side: Side): ActRecord[] => (side.acts ?? []).filter((a) => a.year <= year);
   return { year, acts: [done(original), done(branch)], people: pair('population'), states: pair('states'), income: pair('incomePerHead'), life: pair('lifeExpectancy'), warming: pair('warming'), cities: { original: originalCities, branch: branchCities }, lacks, both };
 }
@@ -278,7 +283,7 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
     name: 'The original',
     present: parent.meta.year,
     // An original saved with the old samples has them years apart: without this one a short comparison has to guess across the branch.
-    series: withSampleOf(parent.data.series, branch.series, session.parent!.year),
+    series: withSampleOf(new Series(parent.data.series).data, branch.series, session.parent!.year),
     techFirst: peek(parent.data.history).techFirst,
     acts: peek(parent.data.history).acts,
     millionCities: millions(keyframes),

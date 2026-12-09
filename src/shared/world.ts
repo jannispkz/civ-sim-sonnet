@@ -367,6 +367,8 @@ export interface WorldStats {
   internetShare: number;
   /** Degrees Celsius above the pre-industrial world. */
   warming: number;
+  /** Towns of a million people or more. Absent from stand-ins that run no engine, and from old saves. */
+  millionCities?: number;
 }
 
 /** The statistics of the world as it stood in one year. */

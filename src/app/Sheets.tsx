@@ -28,7 +28,7 @@ export function Sheet({ title, sub, onClose, wide, children }: { title: string; 
   );
 }
 
-const CHARTS: { key: SeriesKey; title: string; show: (value: number) => string; log?: boolean }[] = [
+const CHARTS: { key: Exclude<SeriesKey, 'millionCities'>; title: string; show: (value: number) => string; log?: boolean }[] = [
   { key: 'population', title: 'People', show: count, log: true },
   { key: 'states', title: 'States', show: (v) => String(Math.round(v)) },
   { key: 'largestStateKm2', title: 'Largest state', show: area },
