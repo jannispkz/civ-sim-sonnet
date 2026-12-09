@@ -2,18 +2,21 @@ import { useMemo, useState } from 'preact/hooks';
 import { formatYear } from '../shared/time.ts';
 import { paintFigure } from './art.ts';
 import { clock, illYear, needs } from './day.ts';
-import { ageAt, deadAt, type Life } from './lives.ts';
+import { ageAt, deadAt, type Life, livesAt } from './lives.ts';
 import type { Stage } from './stage.ts';
 import { careerChange, occupation } from './work.ts';
 
-export function Person({ stage, p, choose, close }: { stage: Stage; p: Life; choose: (p: Life) => void; close: () => void }) {
+export function Person(
+  { stage, p, lapse, choose, close }: { stage: Stage; p: Life; lapse: boolean; choose: (p: Life) => void; close: () => void },
+) {
   const [tab, setTab] = useState('Now');
-  const place = stage.place, year = place.year, dead = deadAt(p, year), age = ageAt(p, year);
+  const place = stage.place, year = stage.date, dead = deadAt(p, year), age = ageAt(p, year);
+  const away = !dead && livesAt(p, year) !== place.cell;
   const family = useMemo(() =>
     stage.families.kin(p, stage.register.culture(p, place.culture), year).map((k) => ({
       ...k,
       person: stage.register.get(k.person.id) ?? k.person,
-    })), [p, stage, year]);
+    })), [p, stage, Math.floor(year)]);
   const w = stage.people.get(p.id), work = w?.work ?? occupation(p, place);
   const current = w?.plan[w.index];
   const child = family.find((k) => (k.relation === 'Son' || k.relation === 'Daughter') && !deadAt(k.person, year)) ??
@@ -27,7 +30,7 @@ export function Person({ stage, p, choose, close }: { stage: Stage; p: Life; cho
     c.fillStyle = '#ced0a9';
     c.fillRect(0, 0, 36, 36);
     c.setTransform(2, 0, 0, 2, 16, 34);
-    paintFigure(c, p.key % 36, work.tool, 'work', 0, false, p.female, stage.ground.modern);
+    paintFigure(c, p.key % 36, work.tool, 'work', 0, false, p.female, stage.ground.modern, stage.ground.style);
   };
   const events = [{ date: p.born, text: 'Born into the ' + p.name.split(' ').slice(1).join(' ') + ' household.' }];
   if (age >= 12 && !p.notable) events.push({ date: p.born + 12, text: 'Began helping with the household’s work.' });
@@ -87,6 +90,26 @@ export function Person({ stage, p, choose, close }: { stage: Stage; p: Life; cho
               {child && <button class='hs-main-action' onClick={() => choose(child.person)}>Follow {child.person.name}</button>}
             </>
           )
+          : away
+          ? (
+            <>
+              <span class='hs-caption'>Gone from here</span>
+              <h3>{p.name.split(' ')[0]} lives elsewhere now</h3>
+              <p>Their life goes on in another district.</p>
+              <button class='hs-main-action' onClick={() => choose(p)}>Go there</button>
+            </>
+          )
+          : lapse
+          ? (
+            <>
+              <div class='hs-caption'>{formatYear(year)}</div>
+              <h3>{age < 13 ? 'Growing up' : work.title}, aged {age}</h3>
+              <p>The years are going by. Slow time down to follow {p.name.split(' ')[0]} through a day.</p>
+              {child && !deadAt(child.person, year) && child.person.born <= year && (
+                <button class='hs-main-action' onClick={() => choose(child.person)}>Follow {child.person.name}</button>
+              )}
+            </>
+          )
           : current && w
           ? (
             <>
@@ -109,7 +132,7 @@ export function Person({ stage, p, choose, close }: { stage: Stage; p: Life; cho
             </>
           )
           : <p>History no longer places this person in this neighbourhood.</p>)}
-        {tab === 'Day' && (w && !dead
+        {tab === 'Day' && (w && !dead && !lapse
           ? (
             <ol class='hs-agenda'>
               {w.plan.map((h, i) => (
@@ -120,7 +143,7 @@ export function Person({ stage, p, choose, close }: { stage: Stage; p: Life; cho
               ))}
             </ol>
           )
-          : <p>The record of this life is in the Life tab.</p>)}
+          : <p>{lapse ? 'Slow time down to see a single day.' : 'The record of this life is in the Life tab.'}</p>)}
         {tab === 'Family' && (
           <>
             {family.length === 0 && <p>No family connections are recorded for this person.</p>}

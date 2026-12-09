@@ -1,12 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
+import { createEngine } from '../src/history/engine.ts';
 import { Flag } from '../src/shared/earth.ts';
+import { cellAt } from '../src/shared/grid.ts';
+import type { PlaceContext } from '../src/shared/world.ts';
 import { position } from '../src/street/day.ts';
 import { exampleHistory, examplePlace, examples } from '../src/street/examples.ts';
 import { ageAt, deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
 import { conditions, Ground } from '../src/street/place.ts';
 import { createRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
+import { nextTarget, SPEEDS, yearsPerSecond } from '../src/street/time.ts';
 import { occupation } from '../src/street/work.ts';
 
 const earth = readEarth();
@@ -161,7 +165,9 @@ describe('the place and its day', () => {
     position(nurse, nurse.plan[ride].start + 1, stage.ground);
     const x = nurse.x;
     position(nurse, nurse.plan[ride].start + 2, stage.ground);
-    expect(nurse.u).toBe(4);
+    // On the train, so on the line, wherever this town laid it.
+    const car = stage.ground.rail(stage.ground.railAt(nurse));
+    expect(Math.hypot(nurse.u - car.u, nurse.v - car.v)).toBeLessThan(0.5);
     expect(nurse.x).not.toBe(x);
     for (const w of stage.walkers) {
       if (!w.plan.every((h, i) => h.start >= 0 && h.start < 1440 && (!i || h.start > w.plan[i - 1].start))) {
@@ -194,5 +200,81 @@ describe('the place and its day', () => {
     const moved = { ...p.notables[0], cell: p.cell + 1 };
     book.observe({ ...p, year: p.year + 1, cell: moved.cell, notables: [moved] });
     expect(book.followed()[0].cell).toBe(moved.cell);
+  });
+});
+
+describe('each city is itself', () => {
+  const spots = [[12.5, 41.9], [31.2, 30], [-9.14, 38.7], [-71.9, -13.5], [-60, -3.1], [37.6, 55.7], [-3, 16.8], [106.8, -6.2], [116.4, 39.9], [83, 25.3]];
+  const town = (lon: number, lat: number) => new Ground(examplePlace(2, 300, cellAt(lon, lat)), earth);
+
+  test('places differ in plan, water and landmark', () => {
+    const towns = spots.map(([lon, lat]) => town(lon, lat));
+    expect(new Set(towns.map((g) => g.layout.kind)).size).toBeGreaterThanOrEqual(4);
+    expect(new Set(towns.map((g) => g.landmark)).size).toBeGreaterThanOrEqual(4);
+    const shapes = towns.map((g) => g.props.map((p) => p.kind[0] + Math.round(p.u) + ',' + Math.round(p.v)).join(' '));
+    expect(new Set(shapes).size).toBe(towns.length);
+  });
+
+  test('a city keeps its plan, landmark and walls as it grows, and ruins stay where it shrank', () => {
+    const early = examplePlace(2, 300);
+    const late: PlaceContext = {
+      ...early,
+      year: 1900,
+      population: 400000,
+      settlement: { ...early.settlement!, population: 400000, kind: 'city' },
+      techniques: [...early.techniques, 'factories', 'steam', 'railways'],
+    };
+    const a = new Ground(early, earth), b = new Ground(late, earth);
+    expect(b.layout.streets).toEqual(a.layout.streets);
+    expect(b.landmark).toBe(a.landmark);
+    expect(b.radius).toBeGreaterThan(a.radius);
+    const fixed = (g: Ground) => g.props.filter((p) => ['landmark', 'wall', 'gate'].includes(p.kind)).map((p) => [p.kind, p.u, p.v]);
+    expect(fixed(b)).toEqual(fixed(a));
+    const shrunk = new Ground(early, earth, { reach: b.radius, burned: false });
+    expect(shrunk.props.some((p) => p.kind === 'ruin')).toBe(true);
+  });
+
+  test('the centuries after today bring their own structures', () => {
+    const place = examplePlace(5);
+    const later = ['robotics', 'gene-medicine', 'maglev', 'rockets', 'vertical-farming', 'fusion', 'climate-engineering', 'arcologies', 'sea-cities', 'neural-links', 'space-colonies'];
+    const now = new Set(new Ground(place, earth).props.map((p) => p.kind));
+    const then = new Set(new Ground({ ...place, techniques: [...place.techniques, ...later] as PlaceContext['techniques'] }, earth).props.map((p) => p.kind));
+    for (const kind of ['arcology', 'farmtower', 'fusion', 'biodome', 'pad', 'scrubber', 'platform', 'maglev'] as const) {
+      expect([kind, now.has(kind), then.has(kind)]).toEqual([kind, false, true]);
+    }
+  });
+});
+
+describe('time passing while you watch', () => {
+  test('lapsing from the street leaves the same world as running it from the map', () => {
+    const watched = createEngine(earth, 'hearth'), run = createEngine(earth, 'hearth');
+    watched.advanceTo(-9900);
+    let date = watched.year;
+    // Ten years a second at sixty frames a second, looking at a place after every move.
+    const rate = yearsPerSecond(SPEEDS[SPEEDS.length - 1]);
+    for (let frame = 0; frame < 600; frame++) {
+      date += rate / 60;
+      const target = nextTarget(date, rate, watched.year);
+      if (target === null) continue;
+      watched.advanceTo(target);
+      watched.place(cellAt(44.4, 32.5));
+    }
+    expect(watched.year).toBeGreaterThan(-9810);
+    run.advanceTo(watched.year);
+    expect(watched.year).toBe(run.year);
+    expect(watched.hash()).toBe(run.hash());
+  }, 60_000);
+
+  test('slow speeds leave history alone until a whole step has gone by', () => {
+    expect(nextTarget(1500.5, yearsPerSecond(SPEEDS[2]), 1500)).toBe(null);
+    expect(nextTarget(1501, yearsPerSecond(SPEEDS[2]), 1500)).toBeGreaterThan(1500);
+    expect(nextTarget(1500, 0, 1500)).toBe(null);
+  });
+
+  test('the date runs on past the end of the year', () => {
+    const place = examplePlace(3), stage = new Stage(place, earth, new StreetRegister(place.seed));
+    stage.rate = 1440;
+    for (let i = 0; i < 400; i++) stage.tick(1);
+    expect(stage.date).toBeGreaterThan(place.year + 1);
   });
 });

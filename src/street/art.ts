@@ -1,60 +1,15 @@
 import { Biome } from '../shared/earth.ts';
 import { mix, roll } from '../shared/rng.ts';
+import { block, type Brush, gable, line, openings, poly, rect, top } from './draw.ts';
+import { arcology, biodome, farmTower, fusion, maglevSpan, pad, platform, scrubber } from './future.ts';
+import { house, modern, shack, villaGarden } from './houses.ts';
+import { civic, landmark, sacred, seat, wallPiece } from './monuments.ts';
 import type { Ground, Prop, Weather } from './place.ts';
+import { blend, type Style, tone } from './style.ts';
 import type { Work } from './work.ts';
 
-export type Brush = CanvasRenderingContext2D;
-export function poly(c: Brush, color: string, ...points: number[]) {
-  c.fillStyle = color;
-  c.beginPath();
-  c.moveTo(points[0], points[1]);
-  for (let i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1]);
-  c.closePath();
-  c.fill();
-}
-function line(c: Brush, color: string, width: number, ...points: number[]) {
-  c.strokeStyle = color;
-  c.lineWidth = width;
-  c.beginPath();
-  c.moveTo(points[0], points[1]);
-  for (let i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1]);
-  c.stroke();
-}
-function rect(c: Brush, col: string, x: number, y: number, w: number, h: number) {
-  c.fillStyle = col;
-  c.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
-}
-function top(c: Brush, color: string, x: number, y: number, w: number, d: number) {
-  poly(c, color, x, y, x - w, y - w / 2, x - w + d, y - (w + d) / 2, x + d, y - d / 2);
-}
-function block(c: Brush, x: number, y: number, w: number, d: number, h: number, front: string, side: string, roof: string) {
-  poly(c, front, x, y, x - w, y - w / 2, x - w, y - w / 2 - h, x, y - h);
-  poly(c, side, x, y, x + d, y - d / 2, x + d, y - d / 2 - h, x, y - h);
-  top(c, roof, x, y - h, w, d);
-}
-function gable(c: Brush, w: number, d: number, h: number, rise: number, color: string, shadow: string, ridge: string) {
-  const x = 0, y = -h + 1;
-  poly(c, shadow, x - w - 2, y - w / 2, x - w + d + 1, y - (w + d) / 2, x - w / 2 + d + 1, y - (w / 2 + d) / 2 - rise, x - w / 2, y - w / 4 - rise);
-  poly(c, color, x + 1, y + 1, x + d + 2, y - d / 2, x - w / 2 + d, y - (w / 2 + d) / 2 - rise, x - w / 2, y - w / 4 - rise);
-  poly(c, ridge, x - w - 1, y - w / 2, x, y, x - w / 2, y - w / 4 - rise);
-  line(c, shadow, 1, x - w / 2, y - w / 4 - rise, x + d - w / 2, y - d / 2 - w / 4 - rise);
-  for (let i = 3; i < d; i += 4) line(c, shadow, 0.65, i, y - i / 2, i - w / 2, y - i / 2 - w / 4 - rise);
-}
+export { type Brush, poly };
 const brights = ['#b65542', '#356a74', '#d59e46', '#8e5e75', '#54745b', '#d9ca90'];
-function openings(c: Brush, w: number, d: number, h: number, color: string, trim: string, modern: boolean) {
-  for (let row = 0; row < h - 4; row += modern ? 5 : 7) {
-    for (let i = 3; i < w - 1; i += modern ? 4 : 6) {
-      const y = -i / 2 - h + 2 + row;
-      poly(c, color, -i, y, -i - 2.4, y - 1.2, -i - 2.4, y + 1.5, -i, y + 2.7);
-      if (!modern) rect(c, trim, -i - 3, y + 1.4, 3.8, 1);
-    }
-    for (let i = 3; i < d - 1; i += modern ? 4 : 6) {
-      const y = -i / 2 - h + 2 + row;
-      poly(c, color, i, y, i + 2.3, y - 1.15, i + 2.3, y + 1.6, i, y + 2.8);
-    }
-  }
-  poly(c, '#534d40', -3, -1.5, -6, -3, -6, -8, -3, -6.5);
-}
 function tree(c: Brush, g: Ground, p: Prop, weather: Weather) {
   const tall = 9 + p.key % 12;
   const winter = weather.season === 'Winter' && weather.temperature < 7;
@@ -126,8 +81,47 @@ function enclosure(c: Brush, w: number, d: number) {
   for (let i = 0; i <= w; i += 5) rect(c, '#786348', -i, -i / 2 - 5, 1, 5);
   for (let i = 0; i <= d; i += 5) rect(c, '#786348', i, -i / 2 - 5, 1, 5);
 }
+const SCALE: Partial<Record<Prop['kind'], number>> = {
+  field: 2,
+  temple: 1.75,
+  shrine: 1.45,
+  civic: 1.6,
+  hall: 1.55,
+  palace: 1.7,
+  market: 1.55,
+  factory: 1.55,
+  station: 1.55,
+  hospital: 1.5,
+  school: 1.5,
+  apartment: 1.4,
+  tower: 1.35,
+  office: 1.4,
+  terrace: 1.45,
+  adobe: 1.45,
+  cottage: 1.45,
+  villa: 1.45,
+  shack: 1.45,
+  hut: 1.45,
+  kiln: 1.4,
+  dock: 1.45,
+  tent: 1.45,
+  pen: 1.45,
+  tree: 1.28,
+  ship: 1.24,
+  container: 1.24,
+  steamer: 1.24,
+  landmark: 1.75,
+  arcology: 1.25,
+  farmtower: 1.3,
+  platform: 1.15,
+  pad: 1.2,
+  fusion: 1.3,
+  scrubber: 1.2,
+  biodome: 1.3,
+};
 export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
-  const k = p.kind, key = p.key, accent = brights[key % brights.length];
+  const k = p.kind, key = p.key, style = g.style;
+  const accent = key % 3 ? style.accent : style.second;
   const w = 14 + key % 7, d = 12 + (key >>> 5) % 6;
   if (k === 'grave') {
     top(c, '#998969', 1, 1, 3, 6);
@@ -135,12 +129,20 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     return;
   }
   if (k === 'yard') {
-    top(c, g.modern ? '#b4b2a1' : '#c3ac82', 0, 0, 39, 39);
-    if (!g.modern) {
-      for (let i = 0; i < 42; i++) {
-        const a = roll(key, i, 1) * 37, b = roll(key, i, 2) * 37;
-        rect(c, i % 3 ? '#ae9b744d' : '#e3cf9d80', b - a, -(a + b) / 2, 1.4, 1);
-      }
+    // The ground trodden round a house; in desert country a wall shuts it in.
+    const size = p.quarter === 'rich' ? 36 : p.quarter === 'poor' ? 24 : 29;
+    c.translate(0, size / 2);
+    top(c, blend(style.road, g.style.climate === 'rainforest' ? '#6d7c48' : '#b79f72', 0.45) + 'd8', 0, 0, size, size);
+    if (style.courtyard) {
+      const wall = style.wall;
+      block(c, -size, -size / 2, 1.5, size, 5, wall.front, wall.side, wall.top);
+      block(c, 0, 0, size, 1.5, 4, wall.front, wall.side, wall.top);
+      block(c, 0, 0, 1.5, size, 4, wall.front, wall.side, wall.top);
+      return;
+    }
+    for (let i = 0; i < 22; i++) {
+      const a = roll(key, i, 1) * (size - 2), b = roll(key, i, 2) * (size - 2);
+      rect(c, i % 3 ? '#8a764f4d' : '#e8d6a680', b - a, -(a + b) / 2, 1.4, 1);
     }
     return;
   }
@@ -197,15 +199,39 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     top(c, '#5b746b', 0, -3.3, 4, 4);
     rect(c, '#827453', -5, -14, 1.3, 11);
     rect(c, '#827453', 5, -14, 1.3, 11);
-    gable(c, 8, 7, 13, 4, '#ae805e', '#8d7053', '#c5a17b');
+    gable(c, 8, 7, 13, 4, style.roof, style.wall.front);
     return;
   }
-  if (k === 'field') c.scale(2.0, 2.0);
-  else if (['temple', 'hall', 'palace', 'market', 'factory', 'station', 'hospital'].includes(k)) c.scale(1.65, 1.65);
-  else if (['apartment', 'tower', 'office', 'school', 'terrace', 'adobe', 'cottage', 'hut', 'kiln', 'dock', 'tent', 'pen', 'wall', 'gate'].includes(k)) {
-    c.scale(1.45, 1.45);
-  } else if (k === 'tree') c.scale(1.28, 1.28);
-  else if (k === 'ship' || k === 'container' || k === 'steamer') c.scale(1.24, 1.24);
+  if (k === 'fountain') {
+    c.scale(1.5, 1.5);
+    block(c, 0, 4, 11, 11, 3, style.wall.front, style.wall.side, style.wall.top);
+    top(c, '#5f9fb0', 0, 1, 11, 11);
+    block(c, 0, -2, 3, 3, 9, style.wall.front, style.wall.side, style.accent);
+    for (let i = -1; i <= 1; i++) line(c, '#d6f0f2', 1, 0, -12, i * 5, -9, i * 7, -2);
+    return;
+  }
+  if (k === 'wall' || k === 'gate') return wallPiece(c, style, p.to!.u, p.to!.v, k === 'gate', Boolean(p.broken), key);
+  if (k === 'maglev') return maglevSpan(c, style, p.to!.u, p.to!.v);
+  const scale = SCALE[k];
+  if (scale) c.scale(scale, scale);
+  if (k === 'landmark') return landmark(c, style, g.landmark, p);
+  if (k === 'temple' || k === 'shrine') return sacred(c, style, g.place.faith, k);
+  if (k === 'civic') return civic(c, style);
+  if (k === 'hall' || k === 'palace') return seat(c, style, k === 'palace');
+  if (k === 'arcology') return arcology(c, style, p);
+  if (k === 'farmtower') return farmTower(c, style, p);
+  if (k === 'platform') return platform(c, style, p);
+  if (k === 'pad') return pad(c, p.label === 'elevator');
+  if (k === 'fusion') return fusion(c, style);
+  if (k === 'scrubber') return scrubber(c);
+  if (k === 'biodome') return biodome(c, style, p);
+  if (k === 'cottage' || k === 'adobe' || k === 'hut' || k === 'terrace') return house(c, style, p, weather);
+  if (k === 'villa') {
+    house(c, style, p, weather);
+    return villaGarden(c, p, style);
+  }
+  if (k === 'shack') return shack(c, style, p, !g.industrial && !g.modern);
+  if (k === 'apartment' || k === 'office' || k === 'tower') return modern(c, style, p);
   if (k === 'tree') {
     tree(c, g, p, weather);
     return;
@@ -276,21 +302,6 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     rect(c, '#937650', 11, -1, 4, 2);
     return;
   }
-  if (k === 'hut') {
-    block(c, 0, 0, w * .7, d * .75, 7, '#be9c68', '#92774e', '#b59359');
-    poly(c, '#c5a35b', -w * .85, -11, 0, -23, d, -11, 0, -5);
-    poly(c, '#a88a4e', 0, -23, d, -11, 0, -5);
-    for (let i = 0; i < 5; i++) line(c, '#dbb873', .7, 0, -22, -12 + i * 3, -11 + i);
-    rect(c, '#65533d', -5, -6, 3, 5);
-    return;
-  }
-  if (k === 'shrine') {
-    block(c, 0, 0, 8, 7, 2, '#a49579', '#897b69', '#c6b896');
-    block(c, 0, -2, 3, 3, 10, '#a39175', '#857665', '#c3ae87');
-    line(c, accent, 1, -7, -13, 7, -12);
-    for (let i = -5; i < 7; i += 3) rect(c, brights[(i + 7) % 6], i, -13, 2, 3);
-    return;
-  }
   if (k === 'kiln') {
     block(c, -1, 0, 13, 10, 6, '#b77f57', '#966844', '#cf9565');
     poly(c, '#cc8e61', -14, -12, -10, -17, -3, -18, 4, -13, 7, -10, -1, -6);
@@ -308,101 +319,58 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
       const x = i * 12 - 9, y = -i * 4;
       block(c, x, y, 7, 8, 3, '#9d7449', '#7e5c40', '#c3a16b');
       for (const a of [-7, 6]) rect(c, '#766347', x + a, y - 12, 1, 10);
-      for (let n = 0; n < 4; n++) {
-        poly(c, n % 2 ? '#e2cb92' : accent, x - 9 + n * 3, y - 13 - n, x - 6 + n * 3, y - 14 - n, x + 1 + n * 3, y - 9 - n, x - 2 + n * 3, y - 8 - n);
+      if (style.family === 'dome' || style.family === 'round') {
+        c.fillStyle = accent;
+        c.beginPath();
+        c.ellipse(x, y - 11, 10, 7, 0, Math.PI, Math.PI * 2);
+        c.fill();
+        for (let n = -7; n < 9; n += 5) rect(c, '#e9d8a8', x + n, y - 13, 2, 3);
+      } else {
+        for (let n = 0; n < 4; n++) {
+          poly(c, n % 2 ? '#e8d7a4' : accent, x - 9 + n * 3, y - 13 - n, x - 6 + n * 3, y - 14 - n, x + 1 + n * 3, y - 9 - n, x - 2 + n * 3, y - 8 - n);
+        }
       }
       for (let a = 0; a < 3; a++) rect(c, ['#c9974e', '#a8613e', '#87914f'][a], x - 4 + a * 2, y - 5, 2, 2);
     }
     return;
   }
-  if (k === 'wall' || k === 'gate') {
-    const high = k === 'gate' ? 15 : 9;
-    block(c, 0, 0, 5, 29, high, '#bdb19a', '#9d917b', '#d1c5a8');
-    for (let i = 0; i < 29; i += 5) block(c, i, -i / 2 - high, 4, 2, 3, '#c5b99d', '#978d79', '#d4c8ae');
-    if (k === 'gate') poly(c, '#615c4c', 5, -3, 5, -10, 10, -16, 15, -14, 15, -8);
-    return;
-  }
   if (k === 'ruin') {
-    block(c, 0, 0, w, d, 3, '#a28b72', '#8b7864', '#baaa85');
-    block(c, -8, -5, 5, 4, 6, '#ac9476', '#8c7968', '#c0ab8e');
+    const stone = tone(blend(style.wall.front, '#8f8676', 0.5));
+    top(c, '#7c705a', 0, 2, w, d);
+    block(c, 0, 0, w, 3, 3 + key % 4, stone.front, stone.side, stone.top);
+    block(c, -w + 3, -w / 2, 3, 4, 6 + key % 9, stone.front, stone.side, stone.top);
+    if (key % 3 === 0) block(c, d - 4, -d / 2, 4, 3, 5 + key % 6, stone.front, stone.side, stone.top);
+    for (let i = 0; i < 6; i++) rect(c, stone.top, -8 + ((key >>> i) % 18), -2 - ((key >>> (i + 4)) % 9), 2.5, 1.5);
+    if (key % 2) rect(c, '#6f8a45', -4, -3, 5, 3);
     return;
   }
-  const stone = ['#d3bf99', '#c8b188', '#d8c6a6'][key % 3];
-  const shadow = ['#aa9474', '#a68d70', '#ac9b82'][key % 3];
-  if (k === 'temple' || k === 'palace' || k === 'hall') {
-    block(c, 0, 0, 21, 21, 3, stone, shadow, '#e1d3b1');
-    block(c, 0, -3, 17, 17, 9, stone, shadow, '#e1d3b1');
-    if (k === 'temple' && g.place.faith?.kind === 'temple') {
-      block(c, 0, -12, 12, 12, 5, '#c8a47f', '#ae8f70', '#dec39a');
-      block(c, 0, -17, 7, 7, 6, stone, shadow, '#e9d8b8');
-      rect(c, accent, -2, -23, 3, 5);
-    } else {
-      for (let i = 2; i < 16; i += 4) block(c, -i, -4 - i / 2, 1.4, 1.4, 9, '#e9d9b6', '#b7a68c', '#e4d3b0');
-      gable(c, 19, 18, 14, k === 'temple' ? 12 : 6, '#ad7f5a', '#88654e', '#dfc8a0');
-      if (k === 'palace' || g.place.faith?.kind === 'prophetic') {
-        block(c, 4, -19, 4, 5, 11, stone, shadow, '#cc9e65');
-        poly(c, accent, 4, -34, 11, -32, 4, -30);
-      }
+  // The public buildings of the machine age.
+  const h = k === 'hospital' ? 19 : k === 'school' ? 13 : 12;
+  const brick = k === 'factory' || (g.industrial && !g.modern);
+  const wall = tone(brick ? blend('#a8654c', style.wall.front, 0.2) : blend('#dcd6c4', style.wall.front, 0.4));
+  block(c, 0, 0, w, d, h, wall.front, wall.side, brick ? '#887c69' : '#a8b1a2');
+  openings(c, w, d, h, brick ? '#53504a' : '#52707a', wall.top, 'square');
+  block(c, 0, -h, w + 1, d + 1, 1.4, wall.top, wall.side, brick ? '#a49b85' : '#c6c7ad');
+  if (k === 'factory') {
+    for (let i = 0; i < 3; i++) block(c, -8 + i * 5, -h - 4 - i * 2, 4, 8, 3, '#aca79b', '#797d72', style.roof.front);
+    for (let i = 0; i < 2; i++) {
+      const x = i * 7 - 3, y = -h - 8 - i * 3;
+      block(c, x, y, 2.4, 2.4, 16 + i * 3, '#ac7057', '#895d4e', '#5d5145');
+      rect(c, '#d2aa84', x - 2, y - 14 - i * 3, 4, 2);
     }
-    return;
-  }
-  const contemporary = ['apartment', 'tower', 'office', 'hospital', 'station', 'factory', 'school'].includes(k);
-  if (contemporary) {
-    const h = k === 'tower' ? 42 + key % 15 : k === 'office' ? 23 + key % 9 : k === 'apartment' ? 14 + key % 14 : k === 'hospital' ? 19 : 12;
-    const brick = k === 'factory' || (g.industrial && !g.modern);
-    const front = brick ? '#b57e64' : ['#c8bd9d', '#c9baa6', '#c9c5ad', '#bebba3'][key % 4];
-    const side = brick ? '#916955' : '#9e9d8d';
-    block(c, 0, 0, w, d, h, front, side, brick ? '#887c69' : '#a8b1a2');
-    openings(c, w, d, h, k === 'office' ? '#658c94' : brick ? '#635e51' : '#657c7a', stone, true);
-    block(c, 0, -h, w + 1, d + 1, 1.4, stone, shadow, brick ? '#a49b85' : '#c6c7ad');
-    if (k === 'factory') {
-      for (let i = 0; i < 3; i++) block(c, -8 + i * 5, -h - 4 - i * 2, 4, 8, 3, '#aca79b', '#797d72', '#cfbe9c');
-      for (let i = 0; i < 2; i++) {
-        const x = i * 7 - 3, y = -h - 8 - i * 3;
-        block(c, x, y, 2.4, 2.4, 16 + i * 3, '#ac7057', '#895d4e', '#5d5145');
-        rect(c, '#d2aa84', x - 2, y - 14 - i * 3, 4, 2);
-      }
-    } else if (k === 'station') {
-      for (let i = 0; i < 3; i++) block(c, -8 + i * 5, -1 - i * 2, 1, 1, 8, '#626c60', '#4a574d', '#959c82');
-      top(c, '#60817b', -4, -9, 11, 24);
-      rect(c, '#eee1bc', -3, -h - 2, 4, 4);
-      rect(c, '#475751', -1, -h - 2, 1, 2);
-    } else if (k === 'hospital') {
-      rect(c, '#f2e7ca', -9, -h + 1, 6, 6);
-      rect(c, '#a35349', -7, -h + 2, 2, 4);
-      rect(c, '#a35349', -8, -h + 3, 4, 2);
-    } else if (k === 'school') {
-      gable(c, w, d, h, 6, '#8e7463', '#74685b', stone);
-      rect(c, '#81765c', 6, -16, 1, 12);
-      poly(c, accent, 7, -16, 12, -15, 7, -13);
-    } else {
-      block(c, 1, -h - 4, 5, 4, 2, '#a4a594', '#949a8b', '#d3cdb3');
-      if (key % 3 === 0) line(c, '#64726a', 1, 2, -h - 7, 2, -h - 13, 5, -h - 14);
-      if (k === 'apartment') { for (let j = 5; j < h; j += 7) block(c, 2, -j, 5, 6, 1.4, stone, '#8b8e7c', '#dbcfb1'); }
-    }
-    return;
-  }
-  const terrace = k === 'terrace';
-  const h = terrace ? 12 + key % 6 : 8;
-  block(c, 0, 0, w, d, h, stone, shadow, '#cfb58b');
-  openings(c, w, d, h, '#676b5a', '#ad9777', false);
-  if (k === 'adobe') {
-    block(c, 0, -h, w + 1, d + 1, 1.5, '#d9b58e', '#b69a79', '#e4c69f');
-    top(c, '#c7a985', 0, -h - 1.5, w - 2, d - 2);
-    if (key % 2 === 0) block(c, -1, -h - 3, 5, 5, 3, '#d9b992', '#b29678', '#e2c6a1');
-    for (let i = 2; i < w; i += 4) rect(c, '#937759', -i, -h - i / 2 + 1, 1.5, 1.5);
+  } else if (k === 'station') {
+    for (let i = 0; i < 3; i++) block(c, -8 + i * 5, -1 - i * 2, 1, 1, 8, '#626c60', '#4a574d', '#959c82');
+    top(c, style.roof.front, -4, -9, 11, 24);
+    rect(c, '#eee1bc', -3, -h - 2, 4, 4);
+    rect(c, '#475751', -1, -h - 2, 1, 2);
+  } else if (k === 'hospital') {
+    rect(c, '#f2e7ca', -9, -h + 1, 6, 6);
+    rect(c, '#a35349', -7, -h + 2, 2, 4);
+    rect(c, '#a35349', -8, -h + 3, 4, 2);
   } else {
-    const roof = ['#ab7456', '#ac805f', '#77837b', '#a97052', '#a58b64'][key % 5];
-    gable(c, w, d, h, 6 + key % 4, roof, '#806653', stone);
-    block(c, -4, -h - 6, 2, 2, 4, '#a08064', '#806851', '#c3a584');
-    if (terrace) {
-      for (let i = 2; i < w; i += 5) line(c, '#8b7660', 1, -i, -i / 2, -i, -h - i / 2);
-      line(c, '#8b7660', 1, -w, -w / 2 - 6, 0, -6);
-    }
-  }
-  if (key % 3 === 0) {
-    poly(c, accent, 2, -6, 8, -9, 10, -7, 4, -4);
-    line(c, '#77684e', 1, 4, -4, 4, 0);
+    gable(c, w, d, h, 6 * style.pitch, style.roof, wall.top);
+    rect(c, '#81765c', 6, -16, 1, 12);
+    poly(c, accent, 7, -16, 12, -15, 7, -13);
   }
 }
 
@@ -415,10 +383,13 @@ export function paintFigure(
   child: boolean,
   female: boolean,
   modern: boolean,
+  style?: Style,
 ) {
+  // Each people favours its own colours and its own way of covering the head.
+  const cloth = style ? [style.accent, style.second, style.roof.front, style.accent, '#e8ddc0', style.second] : brights;
   const skin = ['#a57550', '#bb8a63', '#d0a47c', '#94694e', '#c49873', '#af805c'][mix(key, 8) % 6];
   const hair = ['#53463a', '#423d34', '#736047', '#544c40', '#554439'][mix(key, 3) % 5];
-  const coat = brights[mix(key, 6) % brights.length];
+  const coat = cloth[mix(key, 6) % cloth.length];
   if (mode === 'sleep') {
     rect(c, '#665c4d', -3, -2, 6, 2);
     rect(c, coat, -3, -3, 4, 2);
@@ -451,6 +422,22 @@ export function paintFigure(
   rect(c, hair, -2, -13, 2, 3);
   if (female) rect(c, hair, -2, -11, 2, 3);
   rect(c, '#59493c', 2, -12, 1, 1);
+  if (style && !modern && mix(key, 9) % 3) {
+    if (style.family === 'eaves' || style.climate === 'rainforest') {
+      rect(c, '#c9a55a', -3, -14, 8, 1);
+      rect(c, '#c9a55a', -1, -16, 4, 2);
+    } else if (style.climate === 'desert' || style.family === 'dome') {
+      rect(c, '#efe8d2', -2, -15, 6, 3);
+      rect(c, '#efe8d2', -3, -12, 2, 4);
+    } else if (style.climate === 'snow') {
+      rect(c, style.second, -2, -16, 5, 3);
+      rect(c, '#e8e0d0', -2, -13, 6, 1);
+    } else if (style.family === 'flat' || style.family === 'round') rect(c, style.accent, -2, -15, 6, 2);
+    else if (style.family === 'step' || style.family === 'gable') {
+      rect(c, '#4c4038', -2, -14, 6, 1);
+      rect(c, '#4c4038', -1, -16, 4, 2);
+    }
+  }
   if (mode === 'work' || mode === 'walk') {
     if (tool === 'pot') {
       rect(c, '#ae6947', 3, -6 - lift, 4, 4);

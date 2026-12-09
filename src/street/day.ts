@@ -29,6 +29,8 @@ export interface Walker {
   depth: number;
   indoors: boolean;
   ride?: 'rail' | 'car';
+  /** The street route of the journey under way: points and the distance walked to reach each. */
+  path?: { of: Hour; ground: Ground; points: number[] };
 }
 
 function doorstep(p: Point, key: number, spread = 0.6): Point {
@@ -92,21 +94,21 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   add(wake + 24, 'Sharing breakfast', 'There is a little time to eat together.', 'Save a little for later.', 'meal', home);
   const commute = !sheltered && !familyTime && travel === 'Taking the train';
   if (commute) {
-    const stop = (v: number) => Math.max(-16, Math.min(16, Math.round(v / 4) * 4));
-    let from = stop(home.v);
-    const to = stop(job.v);
+    const stop = (p: Point) => Math.max(-16, Math.min(16, Math.round(ground.railAt(p) / 4) * 4));
+    let from = stop(home);
+    const to = stop(job);
     if (from === to) from += from === 16 ? -4 : 4;
     const sign = Math.sign(to - from), phase = sign * (from + 16) * 1.5;
     const depart = Math.ceil((wake + 57 - phase) / 24) * 24 + phase;
     const arrive = depart + Math.abs(to - from) * 1.5;
-    add(wake + 45, 'Walking to the station', 'There is a train before the shift begins.', weatherThought, 'travel', { u: 4, v: from });
+    add(wake + 45, 'Walking to the station', 'There is a train before the shift begins.', weatherThought, 'travel', ground.rail(from));
     add(
       depart,
       'Taking the train',
       'The railway connects the neighbourhood with the workplace.',
       'I should get my things together before my stop.',
       'travel',
-      { u: 4, v: to },
+      ground.rail(to),
       'rail',
     );
     add(arrive, 'Walking from the station', 'The rest of the journey is on foot.', weatherThought, 'travel', destination);
@@ -223,6 +225,21 @@ export function illYear(p: Life, year: number) {
   return roll(p.key, Math.floor(year), 91) < 0.11;
 }
 
+/** The way along the streets, as flat triples of u, v and distance so far. */
+function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
+  const layout = ground.layout;
+  const points = [from.u, from.v, 0];
+  const push = (u: number, v: number) => {
+    const n = points.length;
+    points.push(u, v, points[n - 1] + Math.hypot(u - points[n - 3], v - points[n - 2]));
+  };
+  // Each keeps to their own line across the width of the street.
+  const side = Math.sin(drift * 3) * 0.28, along = Math.cos(drift * 5) * 0.28;
+  if (Math.hypot(to.u - from.u, to.v - from.v) > 2) for (const id of layout.route(from, to)) push(layout.nodes[id].u + side, layout.nodes[id].v + along);
+  push(to.u, to.v);
+  return points;
+}
+
 // Each doorway connects to a street. Trips follow those streets in order, even at fast speed.
 export function position(w: Walker, minute: number, ground: Ground) {
   const plan = w.plan;
@@ -237,45 +254,29 @@ export function position(w: Walker, minute: number, ground: Ground) {
   w.indoors = current.kind !== 'travel' && (current.at === w.home || (current.at === w.job &&
     ['home', 'office', 'school', 'hospital', 'mill', 'hall', 'workshop', 'mine'].includes(w.work.site)));
   if (w.indoors) {
-    u -= .58;
-    v -= .58;
+    u -= .45;
+    v -= .45;
   }
   if (current.ride === 'rail' && i > 0) {
-    const from = plan[i - 1].at;
+    const from = ground.railAt(plan[i - 1].at);
     const f = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start);
-    u = 4;
-    v = from.v + (to.v - from.v) * f;
+    ({ u, v } = ground.rail(from + (ground.railAt(to) - from) * f));
   } else if (current.kind === 'travel' && i > 0) {
-    const from = plan[i - 1].at;
-    const a = Math.round(from.u / 4) * 4, b = Math.round(to.u / 4) * 4;
-    const cross = Math.round(to.v / 4) * 4;
-    const d1 = Math.abs(a - from.u), d2 = Math.abs(cross - from.v), d3 = Math.abs(b - a), d4 = Math.abs(to.v - cross), d5 = Math.abs(to.u - b);
-    let s = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start) * (d1 + d2 + d3 + d4 + d5);
-    v = from.v;
-    if (s < d1) u = from.u + Math.sign(a - from.u) * s;
-    else if ((s -= d1) < d2) {
-      u = a;
-      v = from.v + Math.sign(cross - from.v) * s;
-    } else if ((s -= d2) < d3) {
-      u = a + Math.sign(b - a) * s;
-      v = cross;
-    } else if ((s -= d3) < d4) {
-      u = b;
-      v = cross + Math.sign(to.v - cross) * s;
-    } else {
-      u = b + Math.sign(to.u - b) * (s - d4);
-      v = to.v;
-    }
-    // Each keeps to their own line across the width of the street.
-    u += Math.sin(w.phase * 3) * 0.38;
-    v += Math.cos(w.phase * 5) * 0.38;
+    if (w.path?.of !== current || w.path.ground !== ground) w.path = { of: current, ground, points: streetPath(plan[i - 1].at, to, ground, w.phase) };
+    const points = w.path.points;
+    const s = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start) * points[points.length - 1];
+    let n = 3;
+    while (n < points.length - 3 && points[n + 2] < s) n += 3;
+    const span = points[n + 2] - points[n - 1];
+    const f = span > 0 ? Math.max(0, Math.min(1, (s - points[n - 1]) / span)) : 1;
+    u = points[n - 3] + (points[n] - points[n - 3]) * f;
+    v = points[n - 2] + (points[n + 1] - points[n - 2]) * f;
   } else if (current.kind !== 'sleep') {
     const phase = minute * 0.07 + w.phase;
     const spread = current.kind === 'work' ? 0.31 : 0.13;
     u += Math.sin(phase) * spread;
     v += Math.cos(phase * 0.73) * spread;
   }
-  if (ground.water && u > 9 && ground.wet(u, v)) u = ground.bank(v) - .18;
   const pos = ground.project(u, v);
   w.u = u;
   w.v = v;

@@ -1,8 +1,10 @@
 import { Biome } from '../shared/earth.ts';
 import { mix, roll } from '../shared/rng.ts';
-import type { Brush } from './art.ts';
-import { paintProp, poly } from './art.ts';
+import { paintProp } from './art.ts';
+import { type Brush, poly } from './draw.ts';
+import { EXTENT, type Point, type Street } from './layout.ts';
 import type { Ground, Weather } from './place.ts';
+import { blend } from './style.ts';
 
 export const MAP_W = 3000, MAP_H = 1560;
 export function canvas(w: number, h: number) {
@@ -12,145 +14,287 @@ export function canvas(w: number, h: number) {
   return c;
 }
 const rgb = (r: number, g: number, b: number) => 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
-function palette(g: Ground, w: Weather) {
-  if (w.temperature < -2 && w.season === 'Winter') return [200, 206, 182];
-  if (g.biome === Biome.Desert) return [207, 183, 130];
-  if (g.biome === Biome.Steppe || g.biome === Biome.Savanna) return [176, 165, 109];
-  if (g.biome === Biome.Mediterranean) return [168, 168, 112];
-  if (g.biome === Biome.Tundra || g.biome === Biome.Alpine) return [151, 157, 126];
-  if (g.biome === Biome.Jungle) return [122, 151, 98];
-  return w.season === 'Autumn' ? [159, 157, 103] : [145, 161, 106];
+export function palette(g: Ground, w: Weather) {
+  if (w.temperature < -2 && w.season === 'Winter') return [208, 214, 204];
+  if (g.biome === Biome.Desert) return [214, 186, 128];
+  if (g.biome === Biome.Steppe) return [181, 167, 106];
+  if (g.biome === Biome.Savanna) return [186, 164, 92];
+  if (g.biome === Biome.Mediterranean) return [167, 168, 106];
+  if (g.biome === Biome.Tundra) return [146, 150, 124];
+  if (g.biome === Biome.Alpine) return [140, 148, 124];
+  if (g.biome === Biome.Taiga) return w.season === 'Autumn' ? [134, 130, 90] : [114, 140, 106];
+  if (g.biome === Biome.Jungle) return [98, 140, 84];
+  return w.season === 'Autumn' ? [163, 154, 94] : w.season === 'Winter' ? [143, 150, 108] : [136, 164, 98];
 }
-function band(c: Brush, g: Ground, u: number, v: number, alongU: boolean, length: number, width: number, color: string, offset = 0) {
-  const at = (d: number, s: number) => g.project(u + (alongU ? d : s + offset), v + (alongU ? s + offset : d));
-  const a = at(0, -width), b = at(length, -width), d = at(length, width), e = at(0, width);
-  poly(c, color, a.x, a.y, b.x, b.y, d.x, d.y, e.x, e.y);
-}
-export function paintGround(g: Ground, weather: Weather) {
+
+/** Land and water as they were before anyone built: it only changes with the season. */
+export function paintLand(g: Ground, weather: Weather) {
   const layer = canvas(MAP_W, MAP_H), c = layer.getContext('2d')!;
   const [r, gr, b] = palette(g, weather);
   c.fillStyle = rgb(r, gr, b);
   c.fillRect(0, 0, MAP_W, MAP_H);
   c.translate(MAP_W / 2, MAP_H / 2);
-  const shore = g.water;
+  const layout = g.layout;
   for (let u = -80; u < 81; u++) {
     for (let v = -80; v < 81; v++) {
       const a = g.project(u, v);
-      if (Math.abs(a.x) > MAP_W / 2 + 32 || Math.abs(a.y) > MAP_H / 2 + 24) continue;
-      const wet = shore && g.wet(u + .5, v + .5);
-      const dist = Math.abs(u - g.bank(v));
-      const shoreTile = shore && !wet && dist < 1.6;
-      const h = Math.sin(u * .15 + Math.cos(v * .12)) * 2.4 + Math.sin(v * .34 + u * .16) * 1.8;
+      if (Math.abs(a.x) > MAP_W / 2 + 32 || Math.abs(a.y) > MAP_H / 2 + 60) continue;
       const key = mix(g.key, u, v);
-      const relief = g.rugged * (9 * Math.cos(u * .24 + v * .17) - 5 * Math.sin(v * .22));
-      const noise = h + relief + (roll(key, 1) - .5) * 1.2;
-      const urban = g.radius > 5 && Math.hypot(u + 1, v) < g.radius && !wet;
-      const color = wet
-        ? rgb(84 + noise + Math.max(0, 5 - dist) * 4, 137 + noise + Math.max(0, 5 - dist) * 3, 144 + noise + Math.max(0, 5 - dist) * 2)
-        : shoreTile
-        ? rgb(193 + noise, 183 + noise, 140 + noise)
-        : urban
-        ? rgb(r * .51 + 92 + noise * 1.1, gr * .51 + 85 + noise, b * .51 + 62 + noise)
-        : rgb(r + noise * 2, gr + noise * 1.7, b + noise * 1.4);
+      const h = Math.sin(u * .15 + Math.cos(v * .12)) * 2.4 + Math.sin(v * .34 + u * .16) * 1.8;
+      const slope = (layout.height(u + 1, v + 1) - layout.height(u, v)) * .9;
+      const noise = h + (roll(key, 1) - .5) * 1.6 - Math.max(-16, Math.min(16, slope));
       const right = g.project(u + 1, v), bottom = g.project(u + 1, v + 1), left = g.project(u, v + 1);
-      poly(c, color, a.x, a.y - 0.8, right.x + 1, right.y, bottom.x, bottom.y + 1, left.x - 1, left.y);
-      const d = g.project(u + roll(key, 2), v + roll(key, 3));
-      if (wet && key % 3 !== 0) {
-        c.fillStyle = key % 5 === 0 ? '#d1d6b17a' : '#aac6b970';
-        c.fillRect(d.x, d.y, 2 + key % 7, 1);
-      } else if (!wet && key % 4 !== 0) {
-        c.fillStyle = urban ? '#82795136' : '#6f794742';
+      poly(c, rgb(r + noise * 2, gr + noise * 1.7, b + noise * 1.4), a.x, a.y - 0.8, right.x + 1, right.y, bottom.x, bottom.y + 1, left.x - 1, left.y);
+      if (key % 4 !== 0 && layout.depth(u + .5, v + .5) < 0) {
+        const d = g.project(u + roll(key, 2), v + roll(key, 3));
+        c.fillStyle = g.biome === Biome.Desert ? '#b9955c55' : '#3f5a2c3c';
         c.fillRect(d.x, d.y, 1 + key % 3, 1);
-        if (!urban) {
-          c.fillRect(d.x + 1, d.y - 1, 1, 1);
-          c.fillStyle = '#ded39b68';
-          c.fillRect(d.x + 3, d.y, 2, 1);
-        }
+        c.fillRect(d.x + 1, d.y - 1, 1, 1);
+        c.fillStyle = '#efe4a85c';
+        c.fillRect(d.x + 3, d.y, 2, 1);
       }
     }
   }
-  if (shore && (g.earth.flags[g.place.cell] & 1)) {
-    const riverWidth = 3 + g.earth.river[g.place.cell] * 1.4;
-    const strip = (a: number, b: number, color: string) => {
-      c.beginPath();
-      for (let v = -83; v <= 83; v += .5) {
-        const pt = g.project(g.bank(v) + a, v);
-        if (v === -83) c.moveTo(pt.x, pt.y);
-        else c.lineTo(pt.x, pt.y);
-      }
-      for (let v = 83; v >= -83; v -= .5) {
-        const pt = g.project(g.bank(v) + b, v);
-        c.lineTo(pt.x, pt.y);
-      }
-      c.closePath();
-      c.fillStyle = color;
-      c.fill();
-    };
-    strip(-.5, .9, '#c6ba8f');
-    strip(-.08, .95, '#b5c3a7');
-    strip(.10, .99, '#83aaaa');
-    strip(.36, 1.05, '#64959a');
-    if (!g.coast) {
-      strip(riverWidth - .8, riverWidth + .5, '#c6ba8f');
-      strip(riverWidth - .85, riverWidth + .05, '#92b4ac');
-      strip(riverWidth - 1.05, riverWidth - .28, '#639599');
+  paintWater(c, g, weather);
+  return layer;
+}
+
+function flat(c: Brush, points: Point[], color: string) {
+  poly(c, color, ...points.flatMap((p) => [(p.u - p.v) * 16, (p.u + p.v) * 8]));
+}
+
+function paintWater(c: Brush, g: Ground, weather: Weather) {
+  const layout = g.layout;
+  if (!layout.water) return;
+  const frozen = weather.temperature < -6 && weather.season === 'Winter';
+  const sand = frozen ? '#dfe3dc' : layout.stream && !layout.coasts.length ? '#b3a77a' : '#d9c795';
+  const shades = frozen ? ['#c3d4da', '#cfdfe4', '#bccfd8'] : g.style.climate === 'rainforest' && !layout.coasts.length ? ['#7f9672', '#6d8a68', '#5f7d62'] : ['#7fb9b4', '#5b9aa6', '#47859b'];
+  const sea = (grow: number, color: string) => {
+    for (const coast of layout.coasts) {
+      const points: Point[] = [];
+      for (let s = -90; s <= 90; s += .5) points.push(layout.shoreline(coast, s, grow));
+      for (let s = 90; s >= -90; s -= 6) points.push(layout.shoreline(coast, s, 120));
+      flat(c, points, color);
     }
-    for (let i = 0; i < 1800; i++) {
-      const v = roll(g.key, i, 13) * 120 - 60, u = g.bank(v) + roll(g.key, i, 14) * 2.1 - .58;
-      const p = g.project(u, v);
-      c.fillStyle = u < g.bank(v) ? '#aa9d73' : '#c6d5bd';
-      c.fillRect(p.x, p.y, 1 + i % 4, 1);
+    if (layout.island) {
+      const points: Point[] = [];
+      for (let a = 0; a <= 6.2833; a += .05) {
+        const radius = layout.island + Math.sin(a * 5) * 1.4 + grow;
+        points.push({ u: Math.cos(a) * radius, v: Math.sin(a) * radius });
+      }
+      points.push({ u: 140, v: 0 });
+      for (let a = 6.2833; a >= 0; a -= .2) points.push({ u: Math.cos(a) * 140, v: Math.sin(a) * 140 });
+      flat(c, points, color);
     }
+  };
+  const river = (half: number, color: string) => {
+    if (!layout.stream) return;
+    const points: Point[] = [];
+    for (let s = -90; s <= 90; s += .5) points.push(layout.bank(s, half));
+    for (let s = 90; s >= -90; s -= .5) points.push(layout.bank(s, -half));
+    flat(c, points, color);
+  };
+  const half = (layout.stream?.width ?? 0) / 2;
+  sea(-1.3, sand);
+  river(half + .7, sand);
+  sea(-.1, shades[0]);
+  river(half, shades[0]);
+  sea(1.6, shades[1]);
+  river(half * .68, shades[1]);
+  sea(5, shades[2]);
+  for (let i = 0; i < 5200; i++) {
+    const u = roll(g.key, i, 13) * 110 - 55, v = roll(g.key, i, 14) * 110 - 55;
+    const deep = layout.depth(u, v);
+    if (deep < .1) continue;
+    c.fillStyle = deep < .5 ? '#e8f2ecaa' : i % 5 === 0 ? '#d9ead27a' : '#b4d8cf66';
+    c.fillRect((u - v) * 16, (u + v) * 8, 2 + i % 7, 1);
+  }
+}
+
+function stroke(c: Brush, g: Ground, runs: Point[][], width: number, color: string) {
+  c.strokeStyle = color;
+  c.lineWidth = width;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  c.beginPath();
+  for (const run of runs) {
+    for (const [i, p] of run.entries()) {
+      const q = g.project(p.u, p.v);
+      if (i) c.lineTo(q.x, q.y);
+      else c.moveTo(q.x, q.y);
+    }
+  }
+  c.stroke();
+}
+
+/** The parts of the streets that lie within `reach` of the centre. */
+function within(streets: Street[], reach: number) {
+  const runs: { street: Street; run: Point[] }[] = [];
+  for (const street of streets) {
+    let run: Point[] = [];
+    for (const p of street.points) {
+      const angle = Math.atan2(p.v, p.u);
+      if (Math.hypot(p.u, p.v) <= reach + Math.sin(angle * 5) * .8) run.push(p);
+      else {
+        if (run.length > 1) runs.push({ street, run });
+        run = [];
+      }
+    }
+    if (run.length > 1) runs.push({ street, run });
+  }
+  return runs;
+}
+
+/** Everything people have laid on the ground, over a copy of the bare land. */
+export function paintGround(g: Ground, weather: Weather, land: HTMLCanvasElement) {
+  const layer = canvas(MAP_W, MAP_H), c = layer.getContext('2d')!;
+  c.drawImage(land, 0, 0);
+  c.translate(MAP_W / 2, MAP_H / 2);
+  const layout = g.layout, style = g.style;
+  const [r, gr, b] = palette(g, weather);
+  const ground = '#' + [r, gr, b].map((n) => Math.round(n).toString(16).padStart(2, '0')).join('');
+  const town = g.radius > 0 && !g.camp;
+  if (town) {
+    // Trodden earth under the built-up streets, following the town's own outline.
+    c.fillStyle = blend(ground, g.ruined ? '#8a8268' : g.modern ? '#a9a89c' : style.road, g.ruined ? .3 : g.modern ? .6 : .42);
+    c.beginPath();
+    for (const plot of layout.plots) {
+      if (plot.dist > g.radius) break;
+      const p = g.project(plot.u, plot.v);
+      c.moveTo(p.x + 40, p.y);
+      c.ellipse(p.x, p.y, 40, 20, 0, 0, Math.PI * 2);
+    }
+    c.fill();
   }
   for (const p of g.props) {
-    if (p.kind === 'yard' || p.kind === 'field') {
-      const a = g.project(p.u, p.v);
-      c.save();
-      c.translate(Math.round(a.x), Math.round(a.y));
-      paintProp(c, g, p, weather);
-      c.restore();
-    }
+    if (p.kind !== 'field') continue;
+    const a = g.project(p.u, p.v);
+    c.save();
+    c.translate(Math.round(a.x), Math.round(a.y));
+    paintProp(c, g, p, weather);
+    c.restore();
   }
-  if (g.radius > 0 && g.radius <= 5) {
-    const hearth = g.project(.4, .5);
+  if (layout.step) paintTerraces(c, g);
+  if (town) {
+    const paving = g.modern && g.paved && !g.ruined;
+    const road = g.ruined ? blend(ground, '#b3a888', .55) : paving ? blend('#7c807c', style.road, .18) : style.road;
+    const edge = g.ruined ? blend(ground, '#7c7458', .4) : paving ? '#c6c1ac' : style.edge;
+    const narrow = g.paved ? 1 : .75;
+    // The roads out of town are only worn tracks.
+    stroke(c, g, within(layout.streets.filter((s) => s.major && !s.bridge), EXTENT).map((s) => s.run), 5, blend(ground, style.road, .55));
+    const runs = within(layout.streets.filter((s) => !s.bridge), g.reach + 1);
+    const major = runs.filter((s) => s.street.major).map((s) => s.run);
+    const minor = runs.filter((s) => !s.street.major).map((s) => s.run);
+    const wide = (paving ? 19 : 15) * narrow, thin = (paving ? 12 : 9) * narrow;
+    stroke(c, g, major, wide + 4, edge);
+    stroke(c, g, minor, thin + 3, edge);
+    stroke(c, g, major, wide, road);
+    stroke(c, g, minor, thin, road);
+    if (paving) {
+      c.setLineDash([6, 9]);
+      stroke(c, g, major, 1.4, '#e9dca4');
+      c.setLineDash([]);
+    }
+    // Bridges carry the streets over the river.
+    for (const street of layout.streets) {
+      if (!street.bridge || Math.hypot(street.points[0].u, street.points[0].v) > g.radius + 4) continue;
+      // Only the span over the water, with a little footing on each bank.
+      const span: Point[] = [];
+      for (let n = 1; n < street.points.length; n++) {
+        const a = street.points[n - 1], b = street.points[n];
+        for (let t = 0; t < 1; t += .2) {
+          const p = { u: a.u + (b.u - a.u) * t, v: a.v + (b.v - a.v) * t };
+          if (layout.depth(p.u, p.v) > -.7) span.push(p);
+        }
+      }
+      if (span.length < 2) continue;
+      const side = g.paved ? blend(style.wall.front, '#8a8478', .5) : '#7a5a38';
+      stroke(c, g, [span], 15, '#3a566070');
+      c.translate(0, -4);
+      stroke(c, g, [span], 14, side);
+      stroke(c, g, [span], 8, g.paved ? road : '#a8855a');
+      c.translate(0, 4);
+    }
+    // The square.
+    const corners = layout.plaza.map((p) => g.project(p.u, p.v));
+    poly(c, g.ruined ? blend(ground, style.plaza, .5) : style.plaza, ...corners.flatMap((p) => [p.x, p.y]));
+    c.strokeStyle = edge;
+    c.lineWidth = 2;
+    c.stroke();
+    for (const shrink of [.7, .4]) {
+      c.beginPath();
+      for (const [i, p] of layout.plaza.entries()) {
+        const q = g.project(p.u * shrink, p.v * shrink);
+        if (i) c.lineTo(q.x, q.y);
+        else c.moveTo(q.x, q.y);
+      }
+      c.closePath();
+      c.strokeStyle = shrink > .5 ? style.accent : edge;
+      c.lineWidth = 1.4;
+      c.stroke();
+    }
+    if (g.place.transport.rail && !g.ruined) paintRail(c, g);
+  } else if (g.camp && g.radius > 0) {
     for (const tent of g.props.filter((q) => q.kind === 'tent')) {
-      const end = g.project(tent.u, tent.v);
+      const hearth = g.project(.4, .5), end = g.project(tent.u, tent.v);
       c.beginPath();
       c.moveTo(hearth.x, hearth.y);
       c.quadraticCurveTo(end.x * .52 + 5, end.y * .45 + 4, end.x, end.y);
-      c.strokeStyle = '#b9ac7e';
+      c.strokeStyle = blend(ground, '#c9b684', .7);
       c.lineWidth = 3;
       c.stroke();
     }
   }
-  if (g.radius > 5) {
-    const R = g.radius + 2, camp = R <= 7;
-    for (let lane = -32; lane <= 32; lane += 4) {
-      for (let t = -32; t < 32; t += .75) {
-        if (Math.hypot(lane, t) > R || (camp && lane !== 0)) continue;
-        for (const along of [false, true]) {
-          const u = along ? t : lane, v = along ? lane : t;
-          if (g.wet(u, v) || (g.water && u > g.bank(v) - .5)) continue;
-          const major = lane === 0;
-          const width = camp ? .19 : major ? (g.modern ? .57 : .32) : g.modern ? .33 : .20;
-          const paving = g.modern && g.paved;
-          const edge = paving ? '#c3bca4' : g.paved ? '#aa9b79' : '#b8a47a';
-          band(c, g, u, v, along, .84, width + .14, edge);
-          band(c, g, u, v, along, .84, width, paving ? '#85877e' : g.paved ? '#c5b799' : '#d0bb92');
-          if (paving && major && Math.floor(t * 4) % 6 === 0) band(c, g, u, v, along, .36, .025, '#d7cba2');
-          if (!paving && !camp && Math.floor(t * 4) % 3 === 0) band(c, g, u, v, along, .37, .025, '#af9f80', width * .47);
-        }
-      }
-    }
-    if (g.place.transport.rail) {
-      for (let v = -32; v < 32; v += .5) {
-        if (g.wet(4, v)) continue;
-        band(c, g, 4, v, false, .55, .31, '#9b9380');
-        band(c, g, 4, v, false, .095, .34, '#776e5c');
-        band(c, g, 4, v, false, .56, .035, '#5d655e', -.21);
-        band(c, g, 4, v, false, .56, .035, '#d2c8a9', .21);
-      }
-    }
+  for (const p of g.props) {
+    if (p.kind !== 'yard') continue;
+    const a = g.project(p.u, p.v);
+    c.save();
+    c.translate(Math.round(a.x), Math.round(a.y));
+    paintProp(c, g, p, weather);
+    c.restore();
   }
   return layer;
+}
+
+/** The stone faces that hold one terrace above the next. */
+function paintTerraces(c: Brush, g: Ground) {
+  const layout = g.layout;
+  const stone = blend(g.style.wall.front, '#75695a', .55);
+  const reach = Math.max(g.reach, 8) + 2;
+  for (let k = -8; k <= 9; k++) {
+    const at = (s: number, off: number) => {
+      const p = layout.at(s, k * 3.8 + 1.9 + layout.wave(s) + off);
+      return { p, q: g.project(p.u, p.v) };
+    };
+    for (let s = -reach; s < reach; s += .8) {
+      const a = at(s, -.45), b = at(s + .8, -.45), up = at(s + .8, .05), left = at(s, .05);
+      if (Math.hypot(a.p.u, a.p.v) > reach) continue;
+      if ([a, b, up, left].some(({ p }) => layout.depth(p.u, p.v) > -1 || !layout.uphill(p.u, p.v))) continue;
+      if (Math.abs(left.q.y - a.q.y) < 3) continue;
+      poly(c, stone, a.q.x, a.q.y, b.q.x + .6, b.q.y, up.q.x + .6, up.q.y, left.q.x, left.q.y);
+      c.strokeStyle = blend(stone, '#fff2cf', .5);
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(left.q.x, left.q.y);
+      c.lineTo(up.q.x, up.q.y);
+      c.stroke();
+    }
+  }
+}
+
+function paintRail(c: Brush, g: Ground) {
+  const points: Point[] = [], left: Point[] = [], right: Point[] = [];
+  for (let t = -EXTENT; t <= EXTENT; t += .5) {
+    const p = g.rail(t);
+    if (g.wet(p.u, p.v)) continue;
+    points.push(p);
+    left.push(g.layout.at(t, 4.38));
+    right.push(g.layout.at(t, 4.82));
+  }
+  stroke(c, g, [points], 15, '#9b9380');
+  c.setLineDash([3, 6]);
+  stroke(c, g, [points], 14, '#6f6350');
+  c.setLineDash([]);
+  stroke(c, g, [left], 1.5, '#51585a');
+  stroke(c, g, [right], 1.5, '#d8d2bc');
 }
