@@ -1,7 +1,12 @@
 /**
  * The shaders of the map. One pass paints the ground for every layer; lines, settlements, moving
  * markers and labels are instanced quads on top.
+ *
+ * Zoomed far out the map curls into a planet. The sums that do it are the ones in `globe.ts`:
+ * `place` below puts a point on screen, and the ground shader works the same way backwards.
  */
+import { FLAT } from './globe.ts';
+import { ORBIT_HEIGHT } from './scene.ts';
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -14,10 +19,41 @@ const PROJECT = `
 uniform vec2 uCenter;
 uniform vec2 uScale;
 uniform vec2 uView;
-/** Pixels from the middle of the view, for the copy of the world nearest to it. */
-vec2 nearest(vec2 lonLat) {
-  float dx = mod(lonLat.x - uCenter.x + 180.0, 360.0) - 180.0;
-  return vec2(dx * uScale.x, (lonLat.y - uCenter.y) * uScale.y);
+/** 0 for the flat map, 1 for the planet. */
+uniform float uCurl;
+/** Towards the sun, as the viewer sees it. */
+uniform vec3 uSun;
+/** Which way the ground faces at the last point placed. */
+vec3 facing = vec3(0.0, 0.0, 1.0);
+/** Degrees east of the middle of the view, the short way round. */
+float east(float lon) {
+  return mod(lon - uCenter.x + 180.0, 360.0) - 180.0;
+}
+/**
+ * Pixels from the middle of the view, and how squarely the point faces the viewer (below zero it
+ * is behind the planet). The lift is a height above the ground as a share of the planet's radius.
+ */
+vec3 place(float dx, float lat, float lift) {
+  facing = vec3(0.0, 0.0, 1.0);
+  if (uCurl < ${FLAT}) return vec3(dx * uScale.x, (lat - uCenter.y) * uScale.y, 1.0);
+  float a = uCurl * radians(dx) * uScale.x / uScale.y;
+  float b = uCurl * radians(lat);
+  float c = uCurl * radians(uCenter.y);
+  vec3 p = vec3(cos(b) * sin(a), sin(b), cos(b) * cos(a));
+  facing = vec3(p.x, p.y * cos(c) - p.z * sin(c), p.y * sin(c) + p.z * cos(c));
+  vec2 q = facing.xy + facing.xy * lift * uCurl;
+  float seen = facing.z;
+  // High enough, a thing behind the planet still shows past its edge.
+  if (lift > 0.0 && seen < 0.2 && length(q) > 1.0) seen = 0.2;
+  return vec3(q * degrees(uScale.y) / uCurl, seen);
+}
+/** Things fade as they go over the edge of the planet. */
+float horizon(float seen) {
+  return smoothstep(0.0, 0.16, seen);
+}
+/** How far into the planet's night the last point placed is. */
+float nightfall() {
+  return uCurl * (1.0 - smoothstep(-0.1, 0.25, dot(facing, uSun)));
 }
 const vec2 CORNERS[4] = vec2[4](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
 `;
@@ -62,6 +98,10 @@ uniform usampler2D uPolity;
 uniform usampler2D uCategory;
 /** Share under the risen sea, and how far the future has taken hold. */
 uniform sampler2D uAhead;
+uniform float uCurl;
+uniform vec3 uSun;
+/** How far the stars have drifted as the planet was turned, in screen pixels. */
+uniform vec2 uSky;
 out vec4 outColor;
 
 const vec2 GRID = vec2(1440.0, 720.0);
@@ -122,14 +162,80 @@ vec4 swatch(uint id) {
   return texelFetch(uPalette, ivec2(int(id & 255u), int(id >> 8u)), 0);
 }
 
+vec3 stars(vec2 at, float size, float rare, float radius) {
+  vec2 cell = floor(at / size);
+  float pick = hash(cell + 17.3);
+  if (pick < rare) return vec3(0.0);
+  vec2 spot = 0.15 + 0.7 * vec2(hash(cell + 3.1), hash(cell + 8.7));
+  float d = length(at - (cell + spot) * size);
+  float bright = (pick - rare) / (1.0 - rare);
+  vec3 tone = mix(vec3(0.70, 0.80, 1.0), vec3(1.0, 0.90, 0.74), hash(cell + 5.9));
+  return tone * (1.0 - smoothstep(0.2, radius + bright, d)) * (0.25 + 0.75 * bright);
+}
+
+/** What is round the map: plain dark by the flat one, stars and a rim of air round the planet. */
+vec3 around(vec2 d) {
+  vec3 backdrop = vec3(0.052, 0.066, 0.082);
+  if (uCurl <= 0.0) return backdrop;
+  vec2 at = d / uQuality + uSky;
+  vec3 space = vec3(0.012, 0.016, 0.031) + stars(at, 23.0, 0.9, 0.7) * 0.6 + stars(at + 400.0, 67.0, 0.82, 1.1) * 0.9;
+  vec3 color = mix(backdrop, space, smoothstep(0.0, 0.5, uCurl));
+  float radius = degrees(uScale.y) / max(uCurl, ${FLAT});
+  float above = max(0.0, length(d) / radius - 1.0);
+  float sunward = smoothstep(-0.7, 0.7, dot(normalize(d + 0.0001), normalize(uSun.xy)));
+  float air = (exp(-above / 0.022) * 0.7 + exp(-above / 0.11) * 0.22) * (0.2 + 0.8 * sunward);
+  return color + vec3(0.30, 0.56, 1.0) * air * smoothstep(0.75, 1.0, uCurl);
+}
+
+/** The lamps of a cell: warm points that crowd together, bluer in the future. */
+vec3 lamps(float lit, float glow, float grain, float advanced, float midFade, out vec3 haze) {
+  // From far off, light is a wash that only crowded country fills. Closer in it breaks into
+  // points: the more light a cell has, the more of them are lit, and open country stays dark.
+  float wash = pow(lit, 1.6) * 1.5;
+  float edge = 0.92 - 0.74 * lit;
+  float points = smoothstep(edge, edge + 0.16, grain) * (0.55 + 1.1 * lit) + pow(lit, 2.2) * 0.35;
+  // The lamps of the future burn cooler and bluer than the old orange ones.
+  float cool = smoothstep(0.1, 0.75, advanced);
+  vec3 lamp = mix(vec3(1.0, 0.84, 0.56), vec3(0.66, 0.9, 1.0), cool);
+  haze = mix(vec3(1.0, 0.58, 0.24), vec3(0.3, 0.6, 1.0), cool);
+  return lamp * mix(wash, points, midFade) + haze * glow * glow * 0.8;
+}
+
 void main() {
   vec2 d = gl_FragCoord.xy - 0.5 * uView;
-  float lat = uCenter.y + d.y / uScale.y;
-  if (abs(lat) > 90.0) {
-    outColor = vec4(0.052, 0.066, 0.082, 1.0);
-    return;
+  float lat;
+  float dLon;
+  vec3 normal = vec3(0.0, 0.0, 1.0);
+  /** Share of the pixel the planet covers, for a smooth edge. */
+  float covers = 1.0;
+  if (uCurl < ${FLAT}) {
+    lat = uCenter.y + d.y / uScale.y;
+    dLon = d.x / uScale.x;
+    if (abs(lat) > 90.0) {
+      outColor = vec4(around(d), 1.0);
+      return;
+    }
+  } else {
+    float radius = degrees(uScale.y) / uCurl;
+    vec2 p = d / radius;
+    float off = length(p);
+    covers = clamp((1.0 - off) * radius + 0.5, 0.0, 1.0);
+    if (off > 1.0) p /= off;
+    normal = vec3(p, sqrt(max(0.0, 1.0 - dot(p, p))));
+    float c = uCurl * radians(uCenter.y);
+    lat = degrees(asin(clamp(normal.y * cos(c) + normal.z * sin(c), -1.0, 1.0))) / uCurl;
+    dLon = degrees(atan(normal.x, normal.z * cos(c) - normal.y * sin(c))) / uCurl * uScale.y / uScale.x;
+    if (covers <= 0.0 || abs(dLon) > 180.0 || (abs(lat) > 90.0 && uCurl < 0.35)) {
+      outColor = vec4(around(d), 1.0);
+      return;
+    }
+    // Until the sheet has closed there is a hole at the pole. The last row of the map fills it.
+    if (abs(lat) > 90.0) {
+      covers *= smoothstep(0.35, 0.7, uCurl);
+      lat = clamp(lat, -89.9, 89.9);
+    }
   }
-  float lon = mod(uCenter.x + d.x / uScale.x + 180.0, 360.0) - 180.0;
+  float lon = mod(uCenter.x + dLon + 180.0, 360.0) - 180.0;
   vec2 uv = vec2((lon + 180.0) / 360.0, (90.0 - lat) / 180.0);
   vec2 q = vec2(lon, lat);
   float cellPx = 0.25 * uPx;
@@ -223,19 +329,9 @@ void main() {
   } else if (night) {
     vec3 dark = vec3(0.066, 0.082, 0.112) * (1.0 + shade * 0.7);
     float glow = textureLod(uHuman, uv, 2.5).a;
-    // From far off, light is a wash that only crowded country fills. Closer in it breaks into
-    // points: the more light a cell has, the more of them are lit, and open country stays dark.
-    float lit = human.a;
-    float wash = pow(lit, 1.6) * 1.5;
     float grain = mix(middle.a, middle.a * 0.45 + fine.a * 0.55, fineFade);
-    float edge = 0.92 - 0.74 * lit;
-    float points = smoothstep(edge, edge + 0.16, grain) * (0.55 + 1.1 * lit) + pow(lit, 2.2) * 0.35;
-    // The lamps of the future burn cooler and bluer than the old orange ones.
-    float cool = smoothstep(0.1, 0.75, ahead.g);
-    vec3 lamp = mix(vec3(1.0, 0.84, 0.56), vec3(0.66, 0.9, 1.0), cool);
-    vec3 haze = mix(vec3(1.0, 0.58, 0.24), vec3(0.3, 0.6, 1.0), cool);
-    vec3 lights = lamp * mix(wash, points, midFade) + haze * glow * glow * 0.8;
-    color = dark + lights;
+    vec3 haze;
+    color = dark + lamps(human.a, glow, grain, ahead.g, midFade, haze);
     sea = vec3(0.030, 0.043, 0.066) + haze * glow * 0.12;
     lakeColor = vec3(0.035, 0.05, 0.075);
   } else {
@@ -309,6 +405,27 @@ void main() {
     float outline = 1.0 - smoothstep(0.0, 1.6, abs(cover - 0.5) / max(fwidth(cover), 0.00001));
     color = mix(color, vec3(0.13, 0.22, 0.28), outline * 0.55 * smoothstep(0.5, 1.6, cellPx));
   }
+
+  // The planet's own day and night, and the air seen edgewise round its rim.
+  if (uCurl >= ${FLAT}) {
+    float sun = dot(normal, uSun);
+    float day = smoothstep(-0.14, 0.26, sun);
+    if (!night) {
+      float dusk = (1.0 - day) * uCurl;
+      color *= mix(1.0, 0.86 + 0.22 * max(sun, 0.0), uCurl * day);
+      // Maps of states, faiths and numbers keep more of their colour in the dark, to be read.
+      vec3 dim = color * (uLayer == NATURAL ? vec3(0.17, 0.21, 0.34) : vec3(0.27, 0.30, 0.43));
+      float grain = mix(middle.a, middle.a * 0.45 + fine.a * 0.55, fineFade);
+      vec3 haze;
+      vec3 lit = lamps(human.a, textureLod(uHuman, uv, 2.5).a, grain, ahead.g, midFade, haze);
+      color = mix(color, dim + lit * land * (1.0 - lake), dusk);
+      // A thin red band where the sun is setting.
+      color += vec3(0.09, 0.035, 0.0) * exp(-sun * sun * 90.0) * uCurl;
+    }
+    float rim = pow(1.0 - normal.z, 2.4) * smoothstep(0.75, 1.0, uCurl);
+    color = mix(color, vec3(0.42, 0.66, 1.0), rim * (0.1 + 0.62 * day));
+    if (covers < 1.0) color = mix(around(d), color, covers);
+  }
   outColor = vec4(color, 1.0);
 }`;
 
@@ -316,7 +433,7 @@ void main() {
 export const LINE_VERTEX = `${HEAD}
 ${PROJECT}
 layout(location = 0) in vec4 aEnds;
-/** Distance along the path at the start in degrees, weight, spare, spare. */
+/** Distance along the path at the start in degrees, weight, height at each end (as in place below). */
 layout(location = 1) in vec4 aInfo;
 uniform float uOffset;
 uniform float uWidth;
@@ -325,10 +442,18 @@ uniform float uMinWeight;
 out float vAcross;
 out float vHalf;
 out float vAlong;
+out float vSeen;
+out float vNight;
 void main() {
   vec2 corner = CORNERS[gl_VertexID & 3];
-  vec2 a = vec2((aEnds.x + uOffset - uCenter.x) * uScale.x, (aEnds.y - uCenter.y) * uScale.y);
-  vec2 b = vec2((aEnds.z + uOffset - uCenter.x) * uScale.x, (aEnds.w - uCenter.y) * uScale.y);
+  // The flat map draws three copies of the world side by side; the planet has only one.
+  float from = uCurl < ${FLAT} ? aEnds.x + uOffset - uCenter.x : east(aEnds.x);
+  vec3 start = place(from, aEnds.y, aInfo.z);
+  vNight = nightfall();
+  vec3 end = place(from + aEnds.z - aEnds.x, aEnds.w, aInfo.w);
+  vec2 a = start.xy;
+  vec2 b = end.xy;
+  vSeen = horizon(mix(start.z, end.z, corner.x));
   vec2 along = b - a;
   float len = max(length(along), 0.0001);
   vec2 dir = along / len;
@@ -340,7 +465,7 @@ void main() {
   vAcross = side * (halfWidth + 1.0);
   vHalf = halfWidth;
   vAlong = aInfo.x * uScale.y + corner.x * len;
-  gl_Position = aInfo.y < uMinWeight ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(p / (0.5 * uView), 0.0, 1.0);
+  gl_Position = aInfo.y < uMinWeight || max(start.z, end.z) <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(p / (0.5 * uView), 0.0, 1.0);
 }`;
 
 export const LINE_FRAGMENT = `${HEAD}
@@ -348,9 +473,13 @@ uniform vec4 uColor;
 uniform vec4 uColor2;
 /** Period in pixels (0 for a solid line) and the share of it that is drawn. */
 uniform vec2 uDash;
+/** How much the line dims on the planet's night side. */
+uniform float uDim;
 in float vAcross;
 in float vHalf;
 in float vAlong;
+in float vSeen;
+in float vNight;
 out vec4 outColor;
 void main() {
   float alpha = clamp(vHalf + 0.5 - abs(vAcross), 0.0, 1.0);
@@ -360,7 +489,7 @@ void main() {
     float on = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(uDash.y, uDash.y + 0.08, t));
     color = mix(uColor2, uColor, on);
   }
-  outColor = vec4(color.rgb, 1.0) * (color.a * alpha);
+  outColor = vec4(color.rgb * (1.0 - uDim * vNight), 1.0) * (color.a * alpha * vSeen);
 }`;
 
 /** How many points every route is resampled to for the markers that travel along it. */
@@ -389,14 +518,21 @@ void main() {
   int i = min(int(f), ${PATH_SAMPLES - 2});
   vec2 p0 = texelFetch(uPaths, ivec2(i, int(aTrip.x)), 0).rg;
   vec2 p1 = texelFetch(uPaths, ivec2(i + 1, int(aTrip.x)), 0).rg;
-  vec2 here = nearest(mix(p0, p1, f - float(i)));
-  vec2 dir = normalize((p1 - p0) * uScale * way + vec2(0.0001, 0.0));
+  vec2 at = mix(p0, p1, f - float(i));
+  float dx = east(at.x);
+  // Rockets climb, along the same curve as their lines.
+  float lift = kind == 6 ? ${ORBIT_HEIGHT} * sin(t * 1.5708) : 0.0;
+  vec3 here = place(dx, at.y, lift);
+  float step0 = float(i) / float(${PATH_SAMPLES - 1});
+  vec3 a = place(dx + p0.x - at.x, p0.y, kind == 6 ? ${ORBIT_HEIGHT} * sin(step0 * 1.5708) : 0.0);
+  vec3 b = place(dx + p1.x - at.x, p1.y, kind == 6 ? ${ORBIT_HEIGHT} * sin((step0 + 1.0 / float(${PATH_SAMPLES - 1})) * 1.5708) : 0.0);
+  vec2 dir = normalize((b.xy - a.xy) * way + vec2(0.0001, 0.0));
   vec2 corner = CORNERS[gl_VertexID & 3] * 2.0 - 1.0;
   float size = uSize[kind];
-  vec2 p = here + (dir * corner.x + vec2(-dir.y, dir.x) * corner.y) * size;
+  vec2 p = here.xy + (dir * corner.x + vec2(-dir.y, dir.x) * corner.y) * size;
   vLocal = corner;
   vKind = kind;
-  vAlpha = uShow[kind] * step(aTrip.y, uKeep[kind]) * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.96, 1.0, t));
+  vAlpha = uShow[kind] * step(aTrip.y, uKeep[kind]) * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.96, 1.0, t)) * horizon(here.z);
   gl_Position = vAlpha <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(p / (0.5 * uView), 0.0, 1.0);
 }`;
 
@@ -457,6 +593,7 @@ out vec4 vColor;
 out float vRadius;
 out float vGrown;
 out float vAlpha;
+out float vNight;
 void main() {
   // aPlace: lon, lat, symbol radius in screen pixels, footprint radius in degrees.
   // aLook: kind, flags, seed, the zoom at which it appears.
@@ -465,13 +602,15 @@ void main() {
   float kind = aLook.x;
   float radius = kind >= 8.0 ? symbol : max(symbol, foot * 1.25);
   vec2 corner = CORNERS[gl_VertexID & 3] * 2.0 - 1.0;
-  vec2 p = nearest(aPlace.xy) + corner * (radius + 2.0);
+  vec3 here = place(east(aPlace.x), aPlace.y, 0.0);
+  vNight = nightfall();
+  vec2 p = here.xy + corner * (radius + 2.0);
   vLocal = corner * (radius + 2.0);
   vLook = aLook;
   vColor = aColor;
   vRadius = radius;
   vGrown = kind >= 8.0 ? 0.0 : smoothstep(1.15, 2.2, foot * 1.25 / symbol);
-  vAlpha = kind >= 8.0 ? 1.0 : smoothstep(aLook.w * 0.86, aLook.w, uPx);
+  vAlpha = (kind >= 8.0 ? 1.0 : smoothstep(aLook.w * 0.86, aLook.w, uPx)) * horizon(here.z);
   gl_Position = vAlpha <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(p / (0.5 * uView), 0.0, 1.0);
 }`;
 
@@ -485,6 +624,7 @@ in vec4 vColor;
 in float vRadius;
 in float vGrown;
 in float vAlpha;
+in float vNight;
 out vec4 outColor;
 
 float hash(vec2 p) {
@@ -511,17 +651,19 @@ void main() {
     float age = vLook.z;
     float d = r - vRadius * (0.25 + 0.75 * age);
     float a = ring(d, 1.6 * u) * (1.0 - age) * (1.0 - age);
-    outColor = vec4(vColor.rgb, 1.0) * a;
+    outColor = vec4(vColor.rgb, 1.0) * (a * vAlpha);
     return;
   }
   if (kind >= 8.0) {
     float a = max(ring(r - (vRadius - 2.0 * u), 1.8 * u), ring(r - (vRadius - 5.5 * u), 0.9 * u) * 0.6);
-    outColor = vec4(vColor.rgb, 1.0) * a;
+    outColor = vec4(vColor.rgb, 1.0) * (a * vAlpha);
     return;
   }
 
-  vec3 ink = mix(vec3(0.17, 0.13, 0.10), vec3(0.9, 0.86, 0.74), uGlow);
-  vec3 paper = mix(vec3(0.97, 0.94, 0.86), vec3(1.0, 0.9, 0.62), uGlow);
+  // On the night layer, and on the night side of the planet, a settlement is a light.
+  float lamp = max(uGlow, vNight);
+  vec3 ink = mix(vec3(0.17, 0.13, 0.10), vec3(0.9, 0.86, 0.74), lamp);
+  vec3 paper = mix(vec3(0.97, 0.94, 0.86), vec3(1.0, 0.9, 0.62), lamp);
   vec3 accent = vec3(0.70, 0.17, 0.13);
 
   // The map symbol, for when the place is too small on screen to show its streets.
@@ -534,7 +676,7 @@ void main() {
     vec3 c;
     if (ruined) {
       a = ring(d + 1.0 * u, 1.1 * u) * step(0.3, fract(atan(vLocal.y, vLocal.x) * 1.2732));
-      c = mix(vec3(0.34, 0.31, 0.28), ink, uGlow);
+      c = mix(vec3(0.34, 0.31, 0.28), ink, lamp);
     } else if (kind < 0.5) {
       a = ring(d + 0.8 * u, 1.0 * u);
       c = ink;
@@ -591,13 +733,13 @@ void main() {
     vec3 roof = mix(old, late, smoothstep(0.55, 0.8, uEra));
     roof *= (0.80 + 0.32 * hash(id + 3.1) - core * 0.08) * (0.94 + 0.12 * hash(quarter + 4.4));
     if (ruined) roof = vec3(0.52, 0.5, 0.46) * (0.8 + 0.3 * hash(id));
-    roof = mix(roof, vec3(1.0, 0.86, 0.55) * (0.5 + hash(id + 5.0)), uGlow * 0.85);
+    roof = mix(roof, vec3(1.0, 0.86, 0.55) * (0.5 + hash(id + 5.0)), lamp * 0.85);
     float a = block * (1.0 - smoothstep(0.95, 1.1, rr)) * (ruined ? 0.6 : 0.96);
     vec3 c = roof;
     // A pale haze of yards and lanes under the blocks ties them into one place.
     // Streets show as the paler ground between the blocks.
-    float haze = (1.0 - smoothstep(0.6, 1.02, rr)) * 0.78 * (1.0 - uGlow);
-    vec3 yard = mix(mix(vec3(0.82, 0.76, 0.64), vec3(0.80, 0.78, 0.75), uEra), vec3(0.62, 0.71, 0.50), park * (1.0 - uGlow));
+    float haze = (1.0 - smoothstep(0.6, 1.02, rr)) * 0.78 * (1.0 - lamp);
+    vec3 yard = mix(mix(vec3(0.82, 0.76, 0.64), vec3(0.80, 0.78, 0.75), uEra), vec3(0.62, 0.71, 0.50), park * (1.0 - lamp));
     c = mix(yard, c, a);
     a = max(a, haze);
     if (walled && !ruined) {
@@ -666,12 +808,13 @@ void main() {
   vec2 local = (corner - 0.5) * aRect.zw;
   float c = cos(aStyle.y);
   float s = sin(aStyle.y);
-  vec2 middle = nearest(aAnchor.xy) + aAnchor.zw;
+  vec3 here = place(east(aAnchor.x), aAnchor.y, 0.0);
+  vec2 middle = here.xy + aAnchor.zw;
   // Upright text is snapped to whole pixels so that it stays sharp.
   if (aStyle.y == 0.0) middle = floor(middle + 0.5 * uView - 0.5 * aRect.zw + 0.5) - 0.5 * uView + 0.5 * aRect.zw;
   vec2 p = middle + vec2(local.x * c - local.y * s, local.x * s + local.y * c);
   vUv = (aRect.xy + vec2(corner.x, 1.0 - corner.y) * aRect.zw) / uAtlas;
-  vAlpha = aStyle.x;
+  vAlpha = aStyle.x * horizon(here.z);
   gl_Position = vec4(p / (0.5 * uView), 0.0, 1.0);
 }`;
 

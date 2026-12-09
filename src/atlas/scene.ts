@@ -105,6 +105,9 @@ function soften(line: number[], passes: number): number[] {
   return p;
 }
 
+/** How high above the planet a climb to orbit ends, as a share of its radius. */
+export const ORBIT_HEIGHT = 0.17;
+
 /** The drawn line of a route: flights follow the globe, everything else its own points. */
 export function routeLine(route: Route): number[] {
   const p = unwrap(route.points);
@@ -143,7 +146,7 @@ export function resample(line: number[], count: number, out: Float32Array, offse
 }
 
 export interface RouteScene {
-  /** Per kind: eight floats a segment (start, end, distance along, weight, two spare). */
+  /** Per kind: eight floats a segment (start, end, distance along, weight, height at each end). */
   segments: Record<RouteKind, Float32Array>;
   /** `samples` points for each of `rows` routes, as longitude and latitude. */
   paths: Float32Array;
@@ -189,6 +192,10 @@ export function buildRoutes(routes: readonly Route[], options: RouteOptions): Ro
     const target = segments[route.kind];
     let o = cursor[route.kind];
     let along = 0;
+    // Only the climb to orbit leaves the ground; its height shows on the planet.
+    let length = 0;
+    if (route.kind === 'space') for (let k = 0; k + 3 < line.length; k += 2) length += Math.hypot(line[k + 2] - line[k], line[k + 3] - line[k + 1]);
+    const height = (at: number): number => (length > 0 ? ORBIT_HEIGHT * Math.sin((at / length) * (Math.PI / 2)) : 0);
     for (let k = 0; k + 3 < line.length; k += 2) {
       target[o] = line[k];
       target[o + 1] = line[k + 1];
@@ -196,7 +203,9 @@ export function buildRoutes(routes: readonly Route[], options: RouteOptions): Ro
       target[o + 3] = line[k + 3];
       target[o + 4] = along;
       target[o + 5] = route.weight;
+      target[o + 6] = height(along);
       along += Math.hypot(line[k + 2] - line[k], line[k + 3] - line[k + 1]);
+      target[o + 7] = height(along);
       o += 8;
     }
     cursor[route.kind] = o;

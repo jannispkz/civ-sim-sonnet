@@ -26,6 +26,7 @@ bun run dev        # http://localhost:5317
 | --- | --- |
 | Pause, watch, fast, flat out | The buttons by the date, or `Space`, `,` and `.` |
 | Move and zoom the map | Drag, scroll, arrows, `+`, `-`, `0` for the whole world |
+| See the planet | Zoom out past the whole world; drag to spin it, zoom in to unroll the map again |
 | Change what the map shows | `1` to `7`: natural, political, population, faith, culture, wealth, night |
 | Go down to a street | Keep zooming into a peopled place, or "Follow someone here" |
 | Follow anyone on Earth | `F` |
@@ -73,7 +74,7 @@ bun scripts/earth/bake.ts <raw files folder>    # rebuild the Earth data
 | --- | --- |
 | `src/earth` | Loading the baked Earth |
 | `src/history` | The history engine and its worker |
-| `src/atlas` | The WebGL2 world map |
+| `src/atlas` | The WebGL2 world map and planet |
 | `src/app` | The interface around the map, saving and the timeline |
 | `src/street` | Streets, households and followed lives |
 | `src/shared` | The grid, dates, names and the contract between the parts |

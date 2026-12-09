@@ -11,6 +11,7 @@ import type { RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { bakeNoise, bakeStatic, type StaticLayers } from './bake.ts';
 import { Camera, wrapLon } from './camera.ts';
 import { QuadBuffer, Shader, Texture, type GL } from './gl.ts';
+import { FLAT, SUN } from './globe.ts';
 import { Labels } from './labels.ts';
 import { LAYERS, RAMPS, type Layer, type Rgb } from './layers.ts';
 import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
@@ -119,6 +120,8 @@ export class AtlasMap {
   private retryAfter = 2;
   private sinceDrop = 0;
   private clocks = new Float32Array(7);
+  /** The drift of the stars behind the planet, and the view they were last moved for. */
+  private readonly sky = { x: 0, y: 0, lon: 0, lat: 0 };
   private disposed = false;
   private paintedLast = false;
   private redraw = true;
@@ -313,14 +316,16 @@ export class AtlasMap {
 
   /** What is under a point of the screen. */
   pick(x: number, y: number): Pick {
-    const [lon, lat] = this.camera.toWorld(x, y);
+    const seen = this.camera.see(x, y);
+    const [lon, lat] = seen ?? [this.camera.lon, this.camera.lat];
     const cell = cellAt(lon, Math.max(-89.99, Math.min(89.99, lat)));
     let city: PlacedCity | null = null;
     let best = Infinity;
-    const px = this.camera.scale;
+    const px = this.camera.px;
     for (const p of this.placed) {
       if (px < p.minPx) continue;
-      const [cx, cy] = this.camera.toScreen(p.lon, p.lat);
+      const { x: cx, y: cy, facing } = this.camera.locate(p.lon, p.lat);
+      if (facing <= 0.05) continue;
       const reach = Math.max(p.radius + 6, Math.min(60, p.footprint * px));
       const d = Math.hypot(cx - x, cy - y);
       if (d < reach && d / reach < best) {
@@ -328,7 +333,7 @@ export class AtlasMap {
         city = p;
       }
     }
-    return { lon, lat, cell, land: (this.earth.flags[cell] & Flag.Land) !== 0, city };
+    return { lon, lat, cell, land: seen !== null && (this.earth.flags[cell] & Flag.Land) !== 0, city };
   }
 
   /** Where a settlement is drawn (not the middle of its cell). */
@@ -440,7 +445,8 @@ export class AtlasMap {
 
   private common(shader: Shader, width: number, height: number, scale: number): void {
     const c = this.camera;
-    shader.f('uCenter', c.lon, c.lat).f('uScale', c.scaleX * scale, c.scale * scale).f('uView', width, height);
+    shader.f('uCenter', c.lon, c.lat).f('uScale', c.scaleX * scale, c.px * scale).f('uView', width, height);
+    shader.f('uCurl', c.curl).f('uSun', SUN[0], SUN[1], SUN[2]);
   }
 
   private paintGround(quality: number): void {
@@ -453,7 +459,7 @@ export class AtlasMap {
     gl.disable(gl.BLEND);
     const s = this.ground.use();
     this.common(s, width, height, (width / target.width) * this.dpr);
-    s.f('uPx', this.camera.scale).f('uQuality', (width / target.width) * this.dpr);
+    s.f('uPx', this.camera.px).f('uQuality', (width / target.width) * this.dpr).f('uSky', this.sky.x, this.sky.y);
     s.i('uLayer', LAYERS.indexOf(this.layer)).f('uEra', eraOf(this.world?.year ?? -9999));
     const ramp = this.layer === 'wealth' ? RAMPS.wealth : RAMPS.population;
     s.fv(
@@ -499,8 +505,10 @@ export class AtlasMap {
       .f('uDash', dash[0] * d, dash[1]);
     gl.bindVertexArray(batch.vao);
     // Three copies of the world side by side cover any view, also one across the date line.
-    const reachDegrees = this.camera.width / 2 / this.camera.scaleX + 0.5;
-    for (const offset of [-360, 0, 360]) {
+    // The planet has one copy, drawn whole: the vertex shader turns it to face the view.
+    const round = this.camera.curl >= FLAT;
+    const reachDegrees = round ? Infinity : this.camera.width / 2 / this.camera.scaleX + 0.5;
+    for (const offset of round ? [0] : [-360, 0, 360]) {
       const runs = segmentRuns(batch.sorted, this.camera.lon - reachDegrees - offset, this.camera.lon + reachDegrees - offset, minWeight);
       if (runs.length === 0) continue;
       this.lines.f('uOffset', offset);
@@ -518,12 +526,19 @@ export class AtlasMap {
     const resized = this.resize();
     const moved = this.camera.update(dt) || resized;
     this.absorb();
-    if (moved) this.groundDirty = true;
+    if (moved) {
+      this.groundDirty = true;
+      const { camera, sky } = this;
+      sky.x += wrapLon(camera.lon - sky.lon) * 2.2 * camera.curl;
+      sky.y += (camera.lat - sky.lat) * 2.2 * camera.curl;
+      sky.lon = camera.lon;
+      sky.lat = camera.lat;
+    }
     this.govern(dt);
     this.paintedLast = false;
 
     const c = this.camera;
-    const px = c.scale;
+    const px = c.px;
     const gl = this.gl;
     const night = this.layer === 'night';
     const plain = this.layer === 'natural';
@@ -563,6 +578,7 @@ export class AtlasMap {
 
     if (!(this.mute & 1)) {
     this.common(this.lines.use(), target.width, target.height, this.dpr);
+    this.lines.f('uDim', night ? 0 : 0.6);
     const riverColor = night ? [0.1, 0.16, 0.24, 0.9] : plain ? [0.2, 0.43, 0.56, 0.95] : [0.3, 0.5, 0.62, 0.8];
     this.drawLines(this.rivers, Math.min(1.7, 0.45 + zoom * 0.12), Math.min(2.6, 0.5 + zoom * 0.28), px < 7 ? 0.9 : px < 26 ? 0.4 : 0, riverColor);
     const r = this.routes;
@@ -581,6 +597,7 @@ export class AtlasMap {
     const maglev = night ? [0.66, 0.6, 1, 0.45] : [0.55, 0.24, 0.9, 0.7 * quiet];
     this.drawLines(r.maglev, 0.8 + Math.min(0.8, zoom * 0.1), 0.4, px < 6 ? 0.4 : 0, maglev);
     const climb = [1, 0.7, 0.24, 0.95];
+    this.lines.f('uDim', 0);
     this.drawLines(r.space, 1.3, 1.1, 0, climb, [climb[0], climb[1], climb[2], 0.15], [8, 0.55]);
     }
 
