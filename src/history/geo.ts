@@ -9,7 +9,7 @@ import { Biome, Flag, type Earth } from '../shared/earth.ts';
 import { CELLS, CELL_DEGREES, HEIGHT, WIDTH, cellLat, cellLon } from '../shared/grid.ts';
 import { roll } from '../shared/rng.ts';
 import { Heap } from './heap.ts';
-import { clamp, cos, greatCircleKm, ramp } from './math.ts';
+import { clamp, cos, greatCircleKm, pow, ramp } from './math.ts';
 
 export const EdgeKind = {
   Land: 0,
@@ -34,7 +34,14 @@ export interface Geo {
   /** Eight neighbours of each cell in `AROUND` order, -1 where there is none. */
   near: Int32Array;
   area: Float32Array;
+  /** The fertility layer of the Earth as it is, 0 to 1. */
   fert: Float32Array;
+  /** What the soil gives a field: fertility less what hot rain washes out, more than in proportion on the best land. */
+  soil: Float32Array;
+  /** How much canals multiply a harvest: on a river, or on the level plain beside a large one; 0 where there is no water to lead. */
+  canal: Float32Array;
+  /** How much of a cell is standing forest that stone tools barely dent: 1 in woods, 0 on open or river land. */
+  wooded: Float32Array;
   /** Wild food for foragers, in people. */
   forage: Float32Array;
   /** People a cell feeds by herding alone at the simplest level. */
@@ -73,6 +80,8 @@ export interface Geo {
   pWildBeasts: Uint8Array;
   pRes: Uint16Array;
   pTemp: Float32Array;
+  /** For each link, how much of the way runs along a parallel: 1 due east or west, 0 due north or south. */
+  edgeAlong: Float32Array;
   /** Which large landmass a province belongs to for independent invention, 0 for islands. */
   pGroup: Uint8Array;
   groups: number;
@@ -102,6 +111,10 @@ export function geoOf(earth: Earth): Geo {
   return geo;
 }
 
+/** What canals add to a field on a minor, a major and a great river. */
+const WATERED = [1, 1.5, 2.2, 3];
+/** How much more than in proportion good soil feeds. */
+const SOIL_POWER = 1.2;
 const FORAGE = [0, 0, 0, 0.008, 0.02, 0.06, 0.05, 0.07, 0.025, 0.003, 0.06, 0.04, 0.006];
 const GRASS = [0, 0, 0, 0.03, 0.04, 0.1, 0.3, 0.25, 0.25, 0.04, 0.2, 0.05, 0.15];
 const FOREST = [0, 0, 0, 0.02, 0.85, 0.9, 0.1, 0.45, 0.03, 0, 0.25, 0.97, 0.1];
@@ -125,6 +138,9 @@ function buildGeo(earth: Earth): Geo {
   const near = new Int32Array(n * 8).fill(-1);
   const area = new Float32Array(n);
   const fert = new Float32Array(n);
+  const soil = new Float32Array(n);
+  const canal = new Float32Array(n);
+  const wooded = new Float32Array(n);
   const forage = new Float32Array(n);
   const herd = new Float32Array(n);
   const season = new Float32Array(n);
@@ -165,24 +181,67 @@ function buildGeo(earth: Earth): Geo {
     const mean = earth.tempMean[c];
     const cold = earth.tempCold[c];
     const rain = earth.rain[c];
-    // The fertility layer already knows about rivers in dry land, so a fertile cell has water.
-    const watered = (lo: number, hi: number) => Math.max(ramp(rain, lo, hi), biome === Biome.Desert || biome === Biome.Steppe ? clamp(f * 4, 0, 1) : 0);
+    const steep = earth.rugged[c] / 255;
+    // Rain is worth what the sun leaves of it: the same shower that keeps a cool country green
+    // is gone in a week from a hot one. `wet` is rain against what the air could take up in a
+    // year, about 0.2 in a desert, 0.5 in open grassland, 1 where forest closes.
+    const wetness = (heat: number) => rain / (300 + 28 * heat + 0.9 * heat * heat);
+    // Where the rain comes with the summer, as under a monsoon, the crop gets nearly all of it.
+    const k = earth.climate[c];
+    const monsoon = k === 2 || k === 3 || (k >= 11 && k <= 13) || (k >= 21 && k <= 24) ? 1.5 : 1;
+    const wet = monsoon * wetness(Math.max(0, (2 * mean + warm) / 3));
+    // A crop sown in autumn grows through the cool half of the year and needs less.
+    const wetWinter = wetness(Math.max(0, Math.min((2 * mean + warm) / 3, (2 * mean + cold) / 3 + 3)));
+    // Level ground beside a large river is its plain: silt from every flood, and water to lead off.
+    let beside = riverSize;
+    if (!beside && steep < 0.2) {
+      for (let dy = -2; dy <= 2 && beside < 3; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= HEIGHT) continue;
+        for (let dx = -2; dx <= 2; dx++) {
+          const size = earth.river[ny * WIDTH + ((x + dx + WIDTH) % WIDTH)];
+          if (size >= 2 && (size === 3 || (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1)) && size > beside) beside = size;
+        }
+      }
+    }
+    const plain = riverSize ? 1 : beside ? 0.6 : 0;
+    // Leading water to a field is worth most where the sky gives none. Where rain already
+    // feeds the crop, a river adds its silt and a sure harvest in a bad year, no more.
+    const thirst = Math.max(0.15, 1 - ramp(wet, 0.35, 0.9));
+    canal[l] = riverSize ? 1 + (WATERED[riverSize] - 1) * thirst : beside === 3 ? 1 + 0.5 * thirst : beside === 2 ? 1 + 0.25 * thirst : 0;
+    // Silt beside a river is open and light. Grass, scrub and tropical forest burn off for a
+    // season's planting; the great trees and heavy soil of a cool forest, and the matted sod
+    // of a cold grassland, do not.
+    wooded[l] = ((biome === Biome.Forest || biome === Biome.Taiga) && cold < 14) || (biome === Biome.Grassland && cold < 5) ? 1 - plain : 0;
+    // Where it is hot all year and rains hard, the goodness is washed out of the ground as fast
+    // as it forms. Only fresh silt and young rock from the hills make it good.
+    const leached = ramp(rain, 1000, 2200) * ramp(cold, 10, 18);
+    const renewed = Math.max(plain, 0.8 * ramp(steep, 0.12, 0.4));
+    // Good land feeds more than in proportion: it is worked harder and fails less often.
+    soil[l] = pow(f * (1 - 0.82 * leached * (1 - renewed)), SOIL_POWER);
+    // A river waters its own banks. In a desert the fertility layer already knows where
+    // there is ground water, so a fertile cell there has water too. Steppe has only its rain.
+    const dry = Math.max(plain, biome === Biome.Desert ? clamp(f * 4, 0, 1) : 0);
+    const watered = (lo: number, hi: number) => Math.max(ramp(wet, lo, hi), dry);
+    // Rice gives its great harvests standing in water on level, banked fields; on a hillside in the rain it is one grain among others.
+    const paddy = Math.max(plain, (1 - 0.7 * ramp(steep, 0.1, 0.4)) * ramp(wet, 0.9, 1.2));
     const suit = [
-      /* wheat: a summer crop in cool country, a winter crop where summers are too hot */ Math.max(ramp(warm, 12, 17) * (1 - ramp(mean, 19, 25)), ramp(cold, 3, 8) * (1 - ramp(cold, 15, 21))) * watered(220, 480) * (1 - 0.7 * ramp(rain, 1400, 2400)),
-      /* rice */ ramp(warm, 20, 25) * Math.max(ramp(rain, 800, 1300), riverSize ? 0.85 : 0),
-      /* millet */ ramp(warm, 17, 22) * watered(250, 450) * (1 - ramp(rain, 1100, 1800)),
-      /* maize */ ramp(warm, 16, 21) * watered(450, 700) * (1 - 0.3 * ramp(rain, 2500, 3500)),
-      /* potato */ ramp(warm, 9, 13) * (1 - ramp(warm, 22, 27)) * watered(350, 600),
-      /* sorghum */ ramp(mean, 17, 22) * watered(300, 500) * (1 - ramp(rain, 1200, 1800)),
-      /* yam */ ramp(mean, 21, 24) * ramp(rain, 1000, 1500),
-      /* squash */ ramp(warm, 16, 20) * watered(450, 700),
+      /* wheat: a summer crop in cool country, a winter crop where summers are too hot */ Math.max(ramp(warm, 12, 17) * (1 - ramp(mean, 19, 25)) * watered(0.3, 0.55), ramp(cold, 3, 8) * (1 - ramp(cold, 15, 21)) * Math.max(ramp(wetWinter, 0.3, 0.55), dry)) * (1 - 0.7 * ramp(rain, 1400, 2400)),
+      /* rice */ ramp(warm, 20, 25) * Math.max(ramp(wet, 0.8, 1.1), plain ? 0.85 : 0) * (0.45 + 0.55 * paddy),
+      /* millet */ ramp(warm, 17, 22) * watered(0.22, 0.42) * (1 - ramp(rain, 1100, 1800)),
+      /* maize: a hot summer, or the long even season of high country in the tropics */ Math.max(ramp(warm, 18, 24), ramp(mean, 12, 16) * ramp(cold, 8, 12)) * watered(0.42, 0.72) * (1 - 0.3 * ramp(rain, 2500, 3500)),
+      /* potato */ ramp(warm, 9, 13) * (1 - ramp(warm, 22, 27)) * watered(0.45, 0.75),
+      /* sorghum */ ramp(mean, 17, 22) * watered(0.25, 0.48) * (1 - ramp(rain, 1200, 1800)),
+      /* yam */ ramp(mean, 21, 24) * ramp(wet, 0.75, 1.05),
+      /* squash */ ramp(warm, 16, 20) * watered(0.42, 0.72),
     ];
     for (let k = 0; k < 8; k++) cropSuit[l * 8 + k] = Math.round(suit[k] * 255);
-    // Hard winters shorten the working year; where it never gets cold and there is water,
-    // a second crop follows the first.
-    const short = 0.6 + 0.4 * ramp(cold, -15, 0);
-    season[l] = short;
-    second[l] = 0.9 * ramp(cold, 6, 18) * ramp(rain, 700, 1200);
+    // Hard winters shorten the working year, and where the year as a whole is below freezing
+    // the ground never thaws deep enough to plough. Where it never gets cold and there is
+    // water, a second crop follows the first.
+    // A cool summer ripens a thinner crop than a hot one.
+    season[l] = (0.6 + 0.4 * ramp(cold, -15, 0)) * ramp(mean, -4, 4) * (0.4 + 0.6 * ramp(warm, 15, 25));
+    second[l] = 0.9 * ramp(cold, 6, 18) * ramp(wet / monsoon, 0.6, 1);
     secondWet[l] = 0.9 * ramp(cold, 6, 18);
   }
 
@@ -328,7 +387,7 @@ function buildGeo(earth: Earth): Geo {
       if (earth.river[c] > pRiver[p]) pRiver[p] = earth.river[c];
       if (earth.flags[c] & Flag.Peopled) peopled++;
       pWildCrops[p] |= earth.crops[c];
-      for (let k = 0; k < 8; k++) if (cropSuit[l * 8 + k] >= 100) pCropOk[p] |= 1 << k;
+      for (let k = 0; k < 8; k++) if (cropSuit[l * 8 + k] >= 90) pCropOk[p] |= 1 << k;
       pWildBeasts[p] |= earth.beasts[c];
       pRes[p] |= earth.resources[c];
     }
@@ -637,6 +696,7 @@ function buildGeo(earth: Earth): Geo {
   const edgeKm = new Float32Array(E);
   const edgeKind = new Uint8Array(E);
   const edgeRough = new Float32Array(E);
+  const edgeAlong = new Float32Array(E);
   const edgeBack = new Int32Array(E);
   const edgePath = new Int32Array(E).fill(-1);
   const edgePathLen = new Uint8Array(E);
@@ -648,6 +708,11 @@ function buildGeo(earth: Earth): Geo {
     edgeKm[e] = entry.link.km;
     edgeKind[e] = entry.link.kind;
     edgeRough[e] = entry.link.rough;
+    const north = Math.abs(pLat[entry.from] - pLat[entry.to]);
+    let east = Math.abs(pLon[entry.from] - pLon[entry.to]);
+    if (east > 180) east = 360 - east;
+    east *= cos((((pLat[entry.from] + pLat[entry.to]) / 2) * Math.PI) / 180);
+    edgeAlong[e] = east / (east + north + 1e-6);
     const other = indexOf.get(entry.link);
     if (other === undefined) indexOf.set(entry.link, e);
     else {
@@ -683,6 +748,9 @@ function buildGeo(earth: Earth): Geo {
     second,
     secondWet,
     cropSuit,
+    soil,
+    canal,
+    wooded,
     natForest,
     coastal,
     P,
@@ -715,6 +783,7 @@ function buildGeo(earth: Earth): Geo {
     edgeKm,
     edgeKind,
     edgeRough,
+    edgeAlong,
     edgeBack,
     edgePath,
     edgePathLen,

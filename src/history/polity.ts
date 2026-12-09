@@ -205,8 +205,8 @@ function tally(w: World): void {
     let reach = 16;
     if (w.uses(cap, T.writing)) reach += 14;
     if (w.uses(cap, T.wheel)) reach += 5;
-    if (w.uses(cap, T.roads)) reach += 12;
-    if (w.uses(cap, T.coinage)) reach += 10;
+    if (w.uses(cap, T.roads)) reach += 36;
+    if (w.uses(cap, T.coinage)) reach += 26;
     if (w.uses(cap, T.riding)) reach += pol.government === 'tribe' ? 30 : 8;
     if (w.uses(cap, T.paper)) reach += 8;
     if (w.uses(cap, T.printing)) reach += 10;
@@ -248,10 +248,16 @@ function found(w: World, dt: number): void {
   for (let p = 0; p < geo.P; p++) {
     if (w.owner[p] || w.pPop[p] < 2000 || w.movedAt[p] === s.step) continue;
     const city = w.cityOf(p);
-    const town = city !== undefined && city.pop >= 3000 && w.uses(p, T.farming);
+    // A state lives on what farmers grow beyond their own needs, and can only gather it where
+    // they live close together: in watered valleys first, later wherever the plough has filled the land.
+    const density = w.pPop[p] / geo.pArea[p];
+    const town = city !== undefined && city.pop >= 1000 && density >= FOUND_DENSITY && w.uses(p, T.farming);
+    // A big town has the priests, the stores and the quarrels a state is made of; a small one may get there in time.
+    const size = city ? Math.min(1, (city.pop / 3000) ** 2) : 0;
     const biome = geo.pBiome[p];
-    const riders = w.uses(p, T.riding) && w.pPop[p] >= 3000 && (biome === Biome.Steppe || biome === Biome.Desert || biome === Biome.Grassland);
-    let hazard = town ? dt / 150 : riders ? dt / 250 : late && w.pPop[p] >= 5000 ? dt / 200 : 0;
+    // Horsemen become a power only once there is iron to arm them and towns rich enough to raid.
+    const riders = s.techFirst[T.iron] !== null && w.uses(p, T.riding) && w.pPop[p] >= 3000 && (biome === Biome.Steppe || biome === Biome.Desert || biome === Biome.Grassland);
+    let hazard = town ? (dt / 150) * size * (0.25 + 0.75 * ramp(density, FOUND_DENSITY, 2.5 * FOUND_DENSITY)) : riders ? dt / 250 : late && w.pPop[p] >= 1000 ? dt / 100 : 0;
     if (hazard === 0) continue;
     // Next door to a state, a town is more likely to be drawn into it than to found its own.
     for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
@@ -276,6 +282,10 @@ function found(w: World, dt: number): void {
     } else w.log('state', 1, government === 'tribe' ? `The riders${w.whereabouts(p)} gather under ${pol.ruler} as the ${pol.name} horde.` : `${pol.ruler} founds the ${government} of ${pol.name} at ${w.placeName(p)}.`, w.cellOfProvince(p));
   }
 }
+
+/** People per square kilometre it takes to found a state among, and to be worth a state's while to rule. */
+const FOUND_DENSITY = 10;
+const HOLD_DENSITY = 4;
 
 function atWar(a: Polity, b: Polity): boolean {
   return a.wars.includes(b.id);
@@ -317,8 +327,12 @@ function act(w: World, dt: number): void {
 
     if (!other) {
       const territorial = uses(w, pol, T.gunpowder) || uses(w, pol, T.printing) || pol.government === 'colony';
-      const need = territorial ? 0 : pol.government === 'tribe' ? 200 : 1200;
-      if (w.pPop[q] < need || journey > pol.reach * (overseas ? 2.5 : 1)) continue;
+      // Land is worth ruling when it holds enough people to tax. Riders rule thin grazing
+      // country, guns and ledgers make thinner land pay, and only states with engines and
+      // wires draw their borders across land with nobody in it. A shore across the ocean is
+      // taken for what it may become.
+      const need = overseas || uses(w, pol, T.steam) || uses(w, pol, T.telegraph) ? 0 : pol.government === 'colony' ? 0.3 : territorial ? 0.8 : pol.government === 'tribe' ? 0.25 : uses(w, pol, T.iron) ? 0.6 : HOLD_DENSITY;
+      if (w.pPop[q] < need * geo.pArea[q] || journey > pol.reach * (overseas ? 2.5 : uses(w, pol, T.telegraph) ? 3 : 1)) continue;
       // A state that draws its borders on maps takes up nobody's land as fast as it can reach it.
       const chance = dt * (territorial ? 0.3 : 0.06) * (0.5 + pol.martial + 0.5 * pol.admin) * (w.pPop[q] < 1 ? 0.3 : 1);
       if (w.roll(SALT_CLAIM, p, q) >= chance) continue;
@@ -631,7 +645,9 @@ function order(w: World, dt: number): void {
     }
     if (pol.provinces >= 8 && pol.rebel >= 0 && w.owner[pol.rebel] === pol.id) {
       // The more peoples a state holds, the more places a rising can start.
-      const hazard = dt * 0.018 * (1 - pol.stability) * (2 * (pol.far / pop) + 2 * nation * (pol.foreign / pop) + 0.1) * Math.min(4, 1 + pol.provinces / 500);
+      const hazard = dt * 0.018 * (1 - pol.stability) * (2 * (pol.far / pop) + 2 * nation * (pol.foreign / pop) + 0.1) * Math.min(4, 1 + Math.max(0, pol.provinces - 800) / 600) *
+        // Roads, couriers and written law hold distant peoples that custom alone would lose.
+        (w.uses(pol.capital, T.roads) ? 0.15 : 1);
       if (w.roll(SALT_SECEDE, pol.id, 1) < hazard) secede(w, pol, pol.rebel);
     }
     if (w.uses(cap, T.printing) && !elected && pol.stability < 0.4 && w.roll(SALT_REVOLT, pol.id) < dt * 0.02 * (0.3 + w.literacy[cap])) revolution(w, pol);

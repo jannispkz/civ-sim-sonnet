@@ -3,10 +3,14 @@
  * they earn, how long they live, what they own. Slow quantities that follow what the province
  * knows and trades, each with its own lag.
  */
-import { recomputeCapacity, refreshUse } from './field.ts';
+import { gardens, recomputeCapacity, refreshUse } from './field.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
 import { COAL, OIL, T } from './techs.ts';
 import type { World } from './world.ts';
+
+const SALT_INSTITUTIONS = 97;
+/** The bit of `World.crops` that stands for rice. */
+const RICE = 2;
 
 // Technique numbers as plain constants, and the test for one as a small function of two
 // numbers: the loop below runs for every province at every step, and written this way the
@@ -155,17 +159,31 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   const atWar = w.warUntil[p] > year;
 
   // Food brought in: a capital is fed by its realm, a trading town by its trade.
-  let imports = 0.02 * Math.max(0, w.flow[p] - w.urb[p] * pop);
+  // Steamships, rails and boxes let a great market eat from far further off than carts ever could.
+  let imports = (0.02 + 3 * Math.max(0, w.integ[p] - 0.1)) * Math.max(0, w.flow[p] - w.urb[p] * pop);
   if (pol && pol.capital === p) imports += 0.02 * pol.pop * (0.4 + 0.6 * stable);
   const localK = w.pK[p] / Math.max(1e-6, w.kmul[p]);
-  const fed = Math.min(10, imports / Math.max(1, localK));
+  const fed = Math.min(10 + 40 * w.integ[p], imports / Math.max(1, localK));
   w.kmul[p] = capacityPace * harvest * (1 + fed);
 
-  // Industry takes generations to build up once factories are known.
+  // Industry takes generations to build up, and knowing of factories is not having them. They
+  // are learnt from works already running, at the market town or the seat of government, and
+  // how far they get depends on how a people is governed.
   let ind = w.ind[p];
   if (u(lo, hi, K_FACTORIES)) {
-    const goal = clamp(0.25 + 0.3 * market + 0.2 * stable + (geo.pRes[p] & COAL ? 0.15 : 0) + 0.1 * u(lo, hi, K_ELECTRICITY) + 0.1 * u(lo, hi, K_AUTOMOBILE), 0, 1);
-    ind += dt * 0.05 * (ind + 0.03) * (goal - ind) * (atWar ? 0.3 : 1);
+    const hub = w.hub[p];
+    const shown = Math.max(hub >= 0 ? w.ind[hub] : 0, pol ? w.ind[pol.capital] : 0);
+    // Customs of property, learning and trust differ from people to people and from realm to
+    // realm, and nobody chooses theirs. A ruler of another tongue builds for itself: mines and
+    // a port, not an industry among its subjects. Fevers sap the workers until there are cures.
+    const custom = w.fixed(SALT_INSTITUTIONS, w.culture[p]) * 0.7 + (pol ? w.fixed(SALT_INSTITUTIONS + 1, pol.id) : 0.2) * 0.3;
+    const foreign = pol !== undefined && pol.culture !== w.culture[p];
+    const fever = geo.pDisease[p] * (u(lo, hi, K_ANTIBIOTICS) ? 0.3 : 1);
+    const open = ramp(custom, 0.18, 0.52) * (foreign ? 0.3 : 1) * (1 - 0.5 * fever);
+    const goal = clamp(0.02 + open * (0.6 + 0.25 * market + 0.25 * stable + (geo.pRes[p] & COAL ? 0.15 : 0)), 0, 1);
+    // Each age of cheaper carriage and talk brings the example closer.
+    const rate = dt * 0.08 * (1 + w.integ[p]) * (atWar ? 0.3 : 1);
+    ind += goal > ind ? rate * (ind + 0.004 + 0.1 * shown * open) * (goal - ind) : rate * 0.3 * (goal - ind);
   } else ind -= ind * near(dt, 0.01);
   w.ind[p] = ind = clamp(ind, 0, 1);
 
@@ -175,14 +193,16 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   else {
     town = 0.03 + 0.01 * u(lo, hi, K_MASONRY) + 0.01 * u(lo, hi, K_WRITING) + 0.01 * u(lo, hi, K_COINAGE) + 0.005 * u(lo, hi, K_ROADS) + 0.005 * u(lo, hi, K_PAPER) + 0.01 * u(lo, hi, K_PRINTING) + 0.015 * u(lo, hi, K_BANKING) + 0.03 * market;
     town += 0.8 * (fed / (1 + fed));
-    town += 0.6 * ind + 0.14 * ramp(income, 6000, 30000);
+    town += 0.62 * ind + 0.16 * ramp(income, 6000, 30000);
     if (town > 0.93) town = 0.93;
   }
   w.urb[p] += (town - w.urb[p]) * near(dt, 0.02);
 
   const old = 1 + 0.055 * bits(lo & PRE_INDUSTRIAL);
-  const base = (farms ? 520 : 430) * old * (0.8 + 0.25 * market) * (0.8 + 0.4 * stable);
-  const modern = 1 + ind * (2 + 1.5 * u(lo, hi, K_RAILWAYS) + 3 * u(lo, hi, K_ELECTRICITY) + 1.5 * u(lo, hi, K_AUTOMOBILE) + 3.5 * u(lo, hi, K_COMPUTING) + 1.5 * u(lo, hi, K_CONTAINERS) + 2.5 * w.net[p] + 2 * u(lo, hi, K_AI));
+  const base = (farms ? 520 : 475) * old * (0.8 + 0.25 * market) * (0.8 + 0.4 * stable);
+  // Half an industrial economy earns far less than half as much: plant, skills, roads and
+  // suppliers each make the others pay.
+  const modern = 1 + ind * (0.15 + 0.85 * ind) * (5.8 + 1.5 * u(lo, hi, K_RAILWAYS) + 3 * u(lo, hi, K_ELECTRICITY) + 1.5 * u(lo, hi, K_AUTOMOBILE) + 3.5 * u(lo, hi, K_COMPUTING) + 1.5 * u(lo, hi, K_CONTAINERS) + 2.5 * w.net[p] + 2 * u(lo, hi, K_AI));
   const goalIncome = base * modern * (geo.pRes[p] & OIL && u(lo, hi, K_OIL) ? 1.3 : 1) * (atWar ? 0.8 : 1);
   w.income[p] = income + (goalIncome - income) * near(dt, goalIncome > income ? 0.03 : 0.06);
 
@@ -201,14 +221,14 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     13 * germ +
     11 * drugs +
     3 * u(lo, hi, K_FERTILISER) +
-    16 * ramp(log10(income), 3.2, 4.6) +
+    21.5 * ramp(log10(income), 3.0, 4.35) +
     7 * w.elec[p] * ramp(income, 3000, 20000) +
     4 * u(lo, hi, K_COMPUTING);
   w.e0[p] += (life - w.e0[p]) * near(dt, 0.04);
   const e0 = w.e0[p];
 
   const dying = childMortality(e0);
-  const wanted = farms ? 1.45 + 4.6 * clamp(0.08 + 2.4 * dying + 0.25 * (1 - w.literacy[p]) - 0.1 * ramp(income, 15000, 45000), 0, 1) : 5.5;
+  const wanted = farms ? 1.45 + 4.6 * clamp(0.08 + 2.4 * dying + 0.25 * (1 - w.literacy[p]) - 0.2 * ramp(income, 6000, 30000), 0, 1) : 5.5;
   w.tfr[p] += (wanted - w.tfr[p]) * near(dt, 0.03);
 
   // Crude rates: a young population dies less per head than its life expectancy suggests.
@@ -216,7 +236,7 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   const deaths = young / e0 + (w.tfr[p] < 2.1 ? (2.1 - w.tfr[p]) * 0.002 : 0) + (atWar ? 0.004 : 0);
   // Before modern medicine, births rise to meet deaths and the land sets the limit: natural
   // increase is a steady trickle. Only as lives lengthen do the two come apart.
-  const steady = (farms ? 0.008 : 0.004) - (atWar ? 0.004 : 0);
+  const steady = (farms ? 0.005 : 0.003) - (atWar ? 0.004 : 0);
   let n = steady + (w.tfr[p] * 0.0069 * births - deaths - steady) * ramp(e0, 30, 45);
   if (n > 0.035) n = 0.035;
   w.growth[p] = n;
@@ -225,7 +245,7 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   if (u(lo, hi, K_ELECTRICITY)) w.elec[p] = adopt(w.elec[p], clamp(income / 6000, 0.05, 1), 0.09, dt);
   if (u(lo, hi, K_AUTOMOBILE)) w.car[p] = adopt(w.car[p], clamp((income - 1500) / 45000, 0, 0.9), 0.08, dt);
   if (u(lo, hi, K_TELEPHONE)) w.phone[p] = adopt(w.phone[p], u(lo, hi, K_MOBILE_PHONES) ? clamp(income / 2500, 0.05, 0.98) : clamp(income / 15000, 0, 0.95), u(lo, hi, K_MOBILE_PHONES) ? 0.22 : 0.07, dt);
-  if (u(lo, hi, K_INTERNET)) w.net[p] = adopt(w.net[p], clamp(0.92 * ramp(log10(income), u(lo, hi, K_MOBILE_PHONES) ? 2.8 : 3.4, 4.5), 0.03, 0.92), 0.3, dt);
+  if (u(lo, hi, K_INTERNET)) w.net[p] = adopt(w.net[p], clamp(0.92 * ramp(log10(income), u(lo, hi, K_MOBILE_PHONES) ? 2.7 : 3.3, 4.35), 0.03, 0.92), 0.3, dt);
 
   // Roads and rails are laid by states where there are people or trade to carry.
   const busy = density > 3 || w.flow[p] > 20000;
@@ -238,8 +258,13 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   if (u(lo, hi, K_FARMING)) {
     const pressure = clamp(pop / Math.max(1, w.pK[p]) - 0.5, 0, 0.5) * 2;
     const learned = 1 + 0.4 * u(lo, hi, K_WRITING) + 0.4 * u(lo, hi, K_PAPER) + 0.8 * u(lo, hi, K_PRINTING) + 2.4 * u(lo, hi, K_SCIENCE) + 6 * u(lo, hi, K_FERTILISER);
-    const ceiling = u(lo, hi, K_FERTILISER) ? 4 : u(lo, hi, K_RAILWAYS) ? 3.3 : u(lo, hi, K_SCIENCE) ? 3 : u(lo, hi, K_PRINTING) ? 2.5 : 2.2;
-    if (w.intens[p] < ceiling) w.intens[p] += (dt / 4000) * pressure * learned;
+    // Villages left to themselves grow what they need and stop. A state wants more from the
+    // land than that, and can call out the labour for terraces, dykes and raised fields.
+    // A flooded rice field takes all the labour it is given and goes on yielding more; dry
+    // fields of wheat, maize or sorghum soon stop answering.
+    const paddy = w.crops[p] & geo.pCropOk[p] & RICE ? 0.85 : 0.58;
+    const ceiling = gardens(w, p) ? (pol ? 8 : 3.5) : !pol ? 0.8 : paddy * (u(lo, hi, K_FERTILISER) ? 4.5 : u(lo, hi, K_RAILWAYS) ? 4 : u(lo, hi, K_SCIENCE) ? 3.6 : u(lo, hi, K_PRINTING) ? 3.3 : 3);
+    if (w.intens[p] < ceiling) w.intens[p] += (dt / 4000) * pressure * learned * (pol ? 4 : 1);
   }
 
 }

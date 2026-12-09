@@ -5,8 +5,9 @@
  */
 import { BEASTS, CROPS } from '../shared/earth.ts';
 import { personName } from '../shared/names.ts';
-import { canUse, recomputeCapacity, refreshUse, seedField } from './field.ts';
-import { clamp, exp, ln, pow } from './math.ts';
+import { canUse, recomputeCapacity, refreshUse, sameSky, seedField } from './field.ts';
+import { EdgeKind } from './geo.ts';
+import { clamp, exp, ln, pow, ramp } from './math.ts';
 import { addNotable } from './people.ts';
 import { CROP_WAIT, NEED_HI, NEED_LO, T, TECHS, TECH_COUNT } from './techs.ts';
 import type { World } from './world.ts';
@@ -26,26 +27,26 @@ const POPULATION: [number, number][] = [
   [-10000, 4.5],
   [-8000, 6],
   [-6000, 9],
-  [-5000, 13],
-  [-4000, 20],
-  [-3000, 35],
-  [-2000, 62],
-  [-1000, 110],
-  [-500, 160],
+  [-5000, 12],
+  [-4000, 17],
+  [-3000, 27],
+  [-2000, 48],
+  [-1000, 90],
+  [-500, 140],
   [1, 230],
   [500, 245],
   [1000, 300],
   [1300, 390],
   [1500, 470],
-  [1600, 550],
-  [1700, 640],
-  [1800, 990],
+  [1600, 580],
+  [1700, 750],
+  [1800, 1150],
   [1850, 1260],
   [1900, 1650],
   [1950, 2530],
   [1975, 4070],
-  [2000, 6140],
-  [2027, 8230],
+  [2000, 5300],
+  [2027, 6600],
   [2100, 10400],
 ];
 
@@ -347,8 +348,9 @@ function hear(w: World, p: number, lo: number, hi: number, from: number, chance:
       learnt = true;
     }
   }
-  if ((lo >>> T.farming) & 1 && w.crops[from] & ~w.crops[p] && w.roll(SALT_TAUGHT, p, salt + 100) < chance) {
-    w.crops[p] |= w.crops[from];
+  // Seed from a far market comes with no knowledge of how it does in another climate.
+  if ((lo >>> T.farming) & 1 && w.crops[from] & w.geo.pCropOk[p] & ~w.crops[p] && w.roll(SALT_TAUGHT, p, salt + 100) < chance * (1 - 0.95 * ramp(Math.abs(w.geo.pTemp[p] - w.geo.pTemp[from]), 2, 8))) {
+    w.crops[p] |= w.crops[from] & w.geo.pCropOk[p];
     learnt = true;
   }
   if ((lo >>> T.herding) & 1 && w.beasts[from] & ~w.beasts[p] && w.roll(SALT_TAUGHT, p, salt + 101) < chance) {
@@ -381,23 +383,28 @@ function spreadTo(w: World, p: number, dt: number, pace: number): void {
       for (let t = 0; t < TECH_COUNT; t++) {
         if (!(t < 32 ? (missLo >>> t) & 1 : (missHi >>> (t - 32)) & 1)) continue;
         if ((lo & NEED_LO[t]) >>> 0 !== NEED_LO[t] || (hi & NEED_HI[t]) >>> 0 !== NEED_HI[t]) continue;
-        // Farming is a way of life, not a trick: it mostly moves with farmers (see field.ts).
-        const ease = t === T.farming ? 0.1 : TECHS[t].spread * news;
+        // Farming is a way of life, not a trick: it mostly moves with farmers (see field.ts),
+        // and nobody takes it up from strangers across open water or without seed that grows here.
+        let ease = TECHS[t].spread * news;
+        if (t === T.farming) {
+          if (geo.edgeKind[e] > EdgeKind.Coast || !(w.crops[q] & geo.pCropOk[p])) continue;
+          ease = 0.1 * sameSky(geo.edgeAlong[e], geo.pLat[p]);
+        }
         if (w.roll(SALT_SPREAD + t * 131, p, q) >= pace * c * ease) continue;
         if (t < 32) lo |= 1 << t;
         else hi |= 1 << (t - 32);
         changed = true;
-        if (t === T.farming) w.crops[p] |= w.crops[q];
+        if (t === T.farming) w.crops[p] |= w.crops[q] & geo.pCropOk[p];
       }
     }
     if (farms) {
-      const crops = w.crops[q] & ~w.crops[p];
+      // Seed passes to where it will grow, and from north to south only slowly (see `sameSky`).
+      const crops = w.crops[q] & geo.pCropOk[p] & ~w.crops[p];
       if (crops) {
+        const fits = 0.03 * sameSky(geo.edgeAlong[e], geo.pLat[p]);
         for (let k = 0; k < 8; k++) {
           if (!(crops & (1 << k))) continue;
-          // A crop that will not grow here can still be carried through, but rarely.
-          const fits = geo.pCropOk[p] & (1 << k) ? 0.3 : 0.03;
-          if (w.roll(SALT_CROP + k, p, q) >= dt * c * fits * 0.1) continue;
+          if (w.roll(SALT_CROP + k, p, q) >= dt * c * fits) continue;
           w.crops[p] |= 1 << k;
           changed = true;
         }
