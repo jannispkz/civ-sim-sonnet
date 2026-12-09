@@ -14,7 +14,7 @@ import type { ActPreview, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClie
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
-import { Series } from './series.ts';
+import { Series, withPresent } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import { alignRegister, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
@@ -970,7 +970,7 @@ export class Session {
       const meta = this.meta;
       const world = {
         meta,
-        data: { id: this.id, history, register: this.register.serialize(), series: this.series.data, view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
+        data: { id: this.id, history, register: this.register.serialize(), series: withPresent(this.series.data, this.live.year, this.live.stats), view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
       };
