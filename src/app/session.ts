@@ -193,7 +193,7 @@ export class Session {
     // The followed lives this world was given (a branch gets its parent's) are what its acts make them.
     this.alignPeople();
     this.series.add(this.live.year, this.live.stats);
-    if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
+    if (this.keyframes.due(this.live.year)) this.keepFrame();
     this.unsubscribe = history.subscribe((update) => this.onUpdate(update));
     this.unregister = register.subscribe(() => {
       this.savedYear = NaN;
@@ -235,7 +235,7 @@ export class Session {
       this.live = update.snapshot;
       if ((this.live.acts?.length ?? 0) !== this.alignedActs) this.alignPeople();
       this.series.add(this.live.year, this.live.stats);
-      if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
+      if (this.keyframes.due(this.live.year)) this.keepFrame();
       // Ages and deaths in the list of followed people go by the world's date.
       if (this.sheet === 'people') dateRegister(this.register, this.live.year);
       if (!this.replay) {
@@ -991,6 +991,13 @@ export class Session {
   }
 
   /** Stops everything. The world is saved first by `Shell.leave`. */
+  /** Packs a picture of the present for the timeline. A picture lost because the world was closed meanwhile is no loss. */
+  private keepFrame(): void {
+    this.keyframes.add(this.live).catch((error: unknown) => {
+      if (!this.closed) console.error(error);
+    });
+  }
+
   close(): void {
     this.closed = true;
     clearInterval(this.autosave);
