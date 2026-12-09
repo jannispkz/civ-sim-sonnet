@@ -240,6 +240,14 @@ describe('comparing two worlds', () => {
     expect(verdict(c)).toBe('Only the original had a smaller meteor (300 CE), but in 500 CE the two worlds are still close.');
   });
 
+  test('does not call two worlds close that differ in more than people', async () => {
+    const meteor = record(100, 300, 'A smaller meteor');
+    const c = await compare({ ...side('o', 500, () => 100e6), acts: [meteor] }, side('b', 500, () => 100e6), 500);
+    expect(verdict({ ...c, states: [205, 143] })).toBe('Only the original had a smaller meteor (300 CE). The branch has 62 fewer states in 500 CE.');
+    const printing = TECHNIQUES.indexOf('printing');
+    expect(verdict({ ...c, lacks: [{ index: printing, name: 'Printing', original: 400, branch: null }] })).toBe('Only the original had a smaller meteor (300 CE). The original has printing by 400 CE and the branch still lacks it in 500 CE.');
+  });
+
   test('words gifts and meddling from their own titles, keeping the names of states', async () => {
     const merge: ActRecord = { act: { kind: 'merge', cell: 1, other: 2 }, year: 300, step: 100, title: 'Riru joined to Reda', result: 'x', event: 1 };
     const teach: ActRecord = { act: { kind: 'teach', cell: 1, tech: 'printing' }, year: 300, step: 100, title: 'Printing given to Divul', result: 'x', event: 1 };
