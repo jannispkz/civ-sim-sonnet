@@ -148,34 +148,44 @@ export function actsIn(list: readonly ActRecord[]): string {
 }
 
 /**
- * The first act that only one of the worlds has: the two did not do the same, so the worlds were
- * not given the same history. Says nothing of what it caused; the numbers beside it say how far apart the worlds are.
+ * The acts that only one of the worlds has, the first done first: the two did not do the same, so
+ * the worlds were not given the same history. Says nothing of what they caused; the numbers beside
+ * it say how far apart the worlds are.
  */
-function onlyOne(c: Comparison): { side: 'original' | 'branch'; record: ActRecord } | null {
+function onlyOne(c: Comparison): { side: 'original' | 'branch'; record: ActRecord }[] {
   const [original, branch] = c.acts;
   const lone: { side: 'original' | 'branch'; record: ActRecord }[] = [
     ...original.filter((x) => !branch.some((y) => sameAct(x, y))).map((record) => ({ side: 'original' as const, record })),
     ...branch.filter((x) => !original.some((y) => sameAct(x, y))).map((record) => ({ side: 'branch' as const, record })),
   ];
-  lone.sort((x, y) => x.record.step - y.record.step);
-  return lone[0] ?? null;
+  return lone.sort((x, y) => x.record.step - y.record.step);
 }
 
-/** One plain sentence on how the two worlds differ, worked out from the numbers. */
+/** A fate on someone history does not remember changes their life, not the world. */
+const oneLife = (record: ActRecord): boolean => record.act.kind === 'fate' && record.act.notable === undefined;
+
+/** One or two plain sentences on how the two worlds differ, worked out from the numbers. */
 export function verdict(c: Comparison): string {
   const [a, b] = c.people;
   const when = formatYear(c.year);
   const found = difference(c);
   // Worlds that were not done the same things to: say so, with how far apart they are. No cause is claimed.
-  const apart = onlyOne(c);
-  if (apart) {
+  const lone = onlyOne(c);
+  if (lone.length > 0) {
+    const [apart, ...others] = lone;
     const only = `Only the ${apart.side} had ${inSentence(apart.record)} (${formatYear(apart.record.year)})`;
     const gap = (b - a) / Math.max(a, b, 1);
-    if (Math.abs(gap) >= 0.02) return `${only}, and in ${when} the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people.`;
+    const people = Math.abs(gap) >= 0.02 ? `the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people` : null;
+    // With more than one act apart, the first sentence counts them and the second says how far apart the worlds are.
+    if (others.length > 0) {
+      const more = `${WORDS[others.length] ?? others.length} other ${others.length === 1 ? 'act differs' : 'acts differ'}`;
+      const so = people ? `In ${when} ${people}.` : (found ?? `In ${when} the two worlds are ${lone.every((x) => oneLife(x.record)) ? 'otherwise' : 'still'} close.`);
+      return `${only}, and ${more} too. ${so}`;
+    }
+    if (people) return `${only}, and in ${when} ${people}.`;
     // As many people, but not otherwise alike: say how, and do not call them close.
     if (found) return `${only}. ${found}`;
-    // A fate on someone history does not remember changes their life, not the world.
-    if (apart.record.act.kind === 'fate' && apart.record.act.notable === undefined) return `${only}. That changed one life; in ${when} the two worlds are otherwise close.`;
+    if (oneLife(apart.record)) return `${only}. That changed one life; in ${when} the two worlds are otherwise close.`;
     return `${only}, but in ${when} the two worlds are still close.`;
   }
   if (found) return found;

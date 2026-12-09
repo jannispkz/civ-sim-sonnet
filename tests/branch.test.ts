@@ -304,6 +304,23 @@ describe('comparing two worlds', () => {
     expect(verdict(ruler)).toBe('Only the branch had an early death laid on Thothen (1201), but in 1300 the two worlds are still close.');
   });
 
+  test('says how many other acts differ, when more than one does', async () => {
+    const meteor = record(100, 300, 'A smaller meteor');
+    const quake = record(120, 320, 'An earthquake at Weto');
+    const plague = record(140, 340, 'A plague at Reda');
+    const original = { ...side('o', 500, () => 100e6), acts: [meteor, plague] };
+    const two = await compare(original, { ...side('b', 500, () => 60e6), acts: [quake] }, 500);
+    expect(verdict(two)).toBe('Only the original had a smaller meteor (300 CE), and two other acts differ too. In 500 CE the branch has 40 million fewer people.');
+    const one = await compare(original, side('b', 500, () => 100e6), 500);
+    expect(verdict(one)).toBe('Only the original had a smaller meteor (300 CE), and one other act differs too. In 500 CE the two worlds are still close.');
+    expect(verdict({ ...one, states: [205, 143] })).toBe('Only the original had a smaller meteor (300 CE), and one other act differs too. The branch has 62 fewer states in 500 CE.');
+    // An act both did is not counted among those that differ.
+    const shared = await compare(original, { ...side('b', 500, () => 100e6), acts: [meteor] }, 500);
+    expect(verdict(shared)).toBe('Only the original had a plague at Reda (340 CE), but in 500 CE the two worlds are still close.');
+    const many = await compare({ ...side('o', 500, () => 100e6), acts: Array.from({ length: 13 }, (_, i) => record(100 + i, 300 + i, 'A smaller meteor')) }, side('b', 500, () => 100e6), 500);
+    expect(verdict(many)).toContain('and 12 other acts differ too.');
+  });
+
   test('puts numbers in words', () => {
     expect(roughly(2e9)).toBe('two billion');
     expect(roughly(1.4e9)).toBe('1.4 billion');
