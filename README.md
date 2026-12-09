@@ -128,7 +128,11 @@ kind, from that moment, with a neutral temper so that the switch is smooth. The 
 reads "Like real history, until you stepped in" and the Today card says when. A meteor can never
 leave fewer than one person in a hundred alive, however many are stacked. Winters from several
 acts take the strongest, not the sum. In **Anything can happen** nothing needs switching.
-The engine of the powers is `src/history/gods.ts`; the numbers each power uses, which the
+A branch of a world with acts (see rewind and branch) does the acts that came before its moment at
+the steps they were done at, and none after it; an act at the very step of the branch moment is
+not done, since that step is what the branch is made from. A checkpoint is taken just before every
+act, so the world as it was before you did it is always cheap to go back to, and the Today card
+offers "Undo: branch from just before it". The engine of the powers is `src/history/gods.ts`; the numbers each power uses, which the
 page quotes before you agree, are in `src/shared/acts.ts`.
 
 ## What it is not

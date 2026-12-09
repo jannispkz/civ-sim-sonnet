@@ -1,7 +1,7 @@
 /** The branch against the world it came from: one chart, a table at one year, and a sentence. */
 import { useState } from 'preact/hooks';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import { commonYear, compare, loadPair, showIncome, showLife, showPeople, showStates, showWarming, verdict, type Comparison, type Pair, type Side, type TechRow } from './compare.ts';
+import { actsIn, commonYear, compare, loadPair, showIncome, showLife, showPeople, showStates, showWarming, verdict, type Comparison, type Pair, type Side, type TechRow } from './compare.ts';
 import { count } from './format.ts';
 import { useMountEffect } from './hooks.ts';
 import type { Session, Shell } from './session.ts';
@@ -90,6 +90,7 @@ function Rows({ c }: { c: Comparison }) {
     ['People', showPeople(c.people[0]), showPeople(c.people[1])],
     ['States', showStates(c.states[0]), showStates(c.states[1])],
     ['Towns over a million', cities('original'), cities('branch')],
+    ['What you did', actsIn(c.acts[0]), actsIn(c.acts[1])],
     ['Income a head', showIncome(c.income[0]), showIncome(c.income[1])],
     ['Life expectancy', showLife(c.life[0]), showLife(c.life[1])],
     ['Warming', showWarming(c.warming[0]), showWarming(c.warming[1])],

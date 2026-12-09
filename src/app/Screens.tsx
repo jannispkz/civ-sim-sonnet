@@ -2,6 +2,7 @@
 import { useState } from 'preact/hooks';
 import { TODAY, formatYear } from '../shared/time.ts';
 import type { ChronicleEvent, EventKind, Mode } from '../shared/world.ts';
+import { beforeAct, branchFromCheckpoint } from './branch.ts';
 import { inFamilies, worldTitle } from './branches.ts';
 import { tally } from './Chrome.tsx';
 import { ago, area, count, money, percent } from './format.ts';
@@ -246,6 +247,7 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
             <ul>
               {acts.map((record) => {
                 const event = session.eventOf(record);
+                const before = beforeAct(session, record);
                 return (
                   <li key={record.event}>
                     <button
@@ -260,6 +262,18 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
                       {record.title}
                     </button>
                     <span>{formatYear(record.year)}</span>
+                    {before && (
+                      <button
+                        class="link undo"
+                        title="Start a new world from the moment just before you did this, and leave this one as it is"
+                        onClick={() => {
+                          close();
+                          void branchFromCheckpoint(shell, before);
+                        }}
+                      >
+                        Undo: branch from just before it
+                      </button>
+                    )}
                   </li>
                 );
               })}

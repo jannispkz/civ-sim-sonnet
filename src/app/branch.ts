@@ -5,7 +5,7 @@
  * touched: a history is only its seed, its mode, its changes and the time it has run.
  */
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { HistoryClient, Mode } from '../shared/world.ts';
+import type { ActRecord, HistoryClient } from '../shared/world.ts';
 import type { Keyframe } from './keyframes.ts';
 import type { SeriesData } from './series.ts';
 import { Session, type Shell } from './session.ts';
@@ -24,38 +24,37 @@ export function offerFor(session: Session): Offer {
   return from ? { kind: 'ready', from, years: year - from.year } : { kind: 'rebuild' };
 }
 
-/** What is known of the acts of the world being branched from, which the world it makes must do again (see `runForward`). */
-export interface RecordedAct {
-  act: unknown;
-  year: number;
-  step: number;
+/**
+ * Does again an act the world being copied did: the history must stand at the act's year, which
+ * is its step (a year never repeats between two steps), and the act must land on the same step
+ * as before. Says what is wrong if it cannot.
+ */
+export async function redo(client: HistoryClient, record: ActRecord): Promise<void> {
+  if (client.status.year !== record.year) throw new Error(`A change made in the world could not be made again: the history stands at ${formatYear(client.status.year)}, not where the change was made.`);
+  const result = await client.act(record.act);
+  if (!result.ok) throw new Error(`A change made in the world could not be made again: ${result.reason}`);
+  if (result.record.step !== record.step) throw new Error('A change made in the world did not land on the same moment as before.');
 }
-
-/** A history that can be asked to do something to the world, as one that has acts can. */
-type Acting = HistoryClient & { act?: (act: never) => Promise<{ ok: boolean; reason?: string }> };
 
 /**
  * Runs a history that stands at a checkpoint on to a year, doing again the acts the world it
- * is copying did in between (a checkpoint holds none of the acts made after it). Returns the year it
- * stopped at: the first step at or after the one asked for.
+ * is copying did in between. A checkpoint holds the acts made before it and none after it (one is
+ * taken just before every act), so those from the checkpoint's own step on are the ones still to do.
+ * Each is made at its own step: running to its year lands on that step.
+ *
+ * The rule for an act at the very step the branch stops at: it is not made. A branch moment is the
+ * world as it stands on reaching that step, before anything is done to it; an act at that step is
+ * what comes next, and a branch is a different future. So an act is made only if its year is before
+ * the year the branch stops at (years rise with every step, so that is the same as an earlier step).
+ * Returns the year it stopped at: the first step at or after the one asked for.
  */
-export async function runForward(client: HistoryClient, from: { step: number }, acts: readonly RecordedAct[], target: number): Promise<number> {
-  const doing = acts.filter((a) => a.step >= from.step).sort((a, b) => a.step - b.step);
-  const act = (client as Acting).act;
-  if (doing.length > 0 && !act) throw new Error('This world has been changed, and this copy of the app cannot do those changes again.');
-  let next = 0;
-  const apply = async (record: RecordedAct): Promise<void> => {
-    const result = await act!.call(client, record.act as never);
-    if (!result.ok) throw new Error(`A change made in the world could not be made again: ${result.reason ?? 'refused'}`);
-  };
-  // Each change is made at the step it was made at: running to its year lands on that step.
-  while (next < doing.length && doing[next].year <= target) {
-    await client.advanceTo(doing[next].year);
-    await apply(doing[next++]);
+export async function runForward(client: HistoryClient, from: { step: number }, acts: readonly ActRecord[], target: number): Promise<number> {
+  const doing = acts.filter((a) => a.step >= from.step && a.year < target).sort((a, b) => a.step - b.step);
+  for (const record of doing) {
+    await client.advanceTo(record.year);
+    await redo(client, record);
   }
   await client.advanceTo(target);
-  // The step that reached the year may be one that a change was made at: it is part of the world as it stood.
-  while (next < doing.length && doing[next].year <= client.status.year) await apply(doing[next++]);
   return client.status.year;
 }
 
@@ -66,7 +65,7 @@ async function unpack(shell: Shell, ref: CheckpointRef): Promise<Uint8Array> {
   return shell.codec.unsqueeze(packed);
 }
 
-const ofParent = (session: Session): RecordedAct[] => ((session.live as { acts?: RecordedAct[] }).acts ?? []).slice();
+const ofParent = (session: Session): ActRecord[] => session.acts.slice();
 
 /** The shared past of a branch: what the parent had of the timeline up to the year. */
 function sharedPast(parent: Session, year: number): { frames: Keyframe[]; routes: Map<string, Uint8Array>; series: SeriesData } {
@@ -90,10 +89,27 @@ export async function branchFromHere(shell: Shell): Promise<Session | null> {
   const parent = shell.session;
   const year = parent ? branchYear(parent) : null;
   if (!parent || year === null || shell.progress) return null;
+  return makeBranch(shell, parent, year, null);
+}
+
+/**
+ * Makes a branch from the exact moment a checkpoint holds, which is how an act is undone: the
+ * checkpoint taken just before it has none of it, and the branch stops at once, doing no act.
+ */
+export async function branchFromCheckpoint(shell: Shell, from: CheckpointRef): Promise<Session | null> {
+  const parent = shell.session;
+  if (!parent || shell.progress) return null;
+  return makeBranch(shell, parent, from.year, from);
+}
+
+/** The checkpoint taken just before an act, if the world still has it. */
+export const beforeAct = (session: Session, record: ActRecord): CheckpointRef | null => session.checkpoints.list.find((c) => c.step === record.step) ?? null;
+
+async function makeBranch(shell: Shell, parent: Session, year: number, exact: CheckpointRef | null): Promise<Session | null> {
   let client: HistoryClient | undefined;
   try {
     await parent.checkpoints.settled();
-    const from = parent.checkpoints.at(year);
+    const from = exact ?? parent.checkpoints.at(year);
     if (!from) throw new Error('This world has no moment saved that early.');
     report(shell, `Going back to ${formatYear(year)}`);
     // The world it comes from is kept as it is before anything is made from it.
@@ -129,8 +145,8 @@ export async function branchFromHere(shell: Shell): Promise<Session | null> {
 async function describe(shell: Shell, parent: Session, client: HistoryClient, at: number): Promise<SavedWorld> {
   const id = `${parent.seed}-${Date.now().toString(36)}`;
   const past = sharedPast(parent, at);
-  const wild = !!client.snapshot.wild;
-  const mode: Mode = wild ? 'wild' : 'real';
+  // What it was begun as, not what it is now: a real world that an act freed is still a real world, rebuilt as one.
+  const mode = parent.mode;
   const view = parent.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 };
   const stats = client.snapshot.stats;
   return {

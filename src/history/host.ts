@@ -40,10 +40,13 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
 
   /** The year at which the next checkpoint is due. */
   let due = Infinity;
+  /** The step of the last checkpoint handed over, so that none is taken twice at one moment. */
+  let keptStep = -1;
 
   /** An engine save of exactly now, handed to the page. Taken between steps, so that resuming from it is exact. */
   const keep = (): void => {
     const e = engine!;
+    keptStep = e.world.s.step;
     const bytes = e.save();
     post({ type: 'checkpoint', year: e.year, step: e.world.s.step, bytes }, [bytes.buffer as ArrayBuffer]);
     due = nextCheckpoint(e.year);
@@ -154,6 +157,9 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         post({ type: 'answer', id: request.id, value: e.somewhere(request.salt) }, []);
         break;
       case 'act': {
+        // The world just before the act is kept, exactly, so that it is always cheap to go back to and branch from.
+        // A checkpoint already stands at this step when one was due, or when another act came first.
+        if (e.world.s.step !== keptStep) keep();
         const result = e.act(request.act);
         // The page sees what it did at once, and the answer comes after the snapshot that shows it.
         if (result.ok) send(true);
