@@ -2,6 +2,7 @@
 import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, tint, type Layer } from '../atlas/layers.ts';
 import { TODAY, formatYear } from '../shared/time.ts';
 import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
+import { BranchOffer } from './Branching.tsx';
 import { count } from './format.ts';
 import { useStore } from './hooks.ts';
 import { FastIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
@@ -71,6 +72,7 @@ export function Masthead({ session }: { session: Session }) {
           <span class="pace-name">{session.status.finished && active === 'paused' && year < TODAY + 0.5 ? 'Today' : PACES.find((p) => p.pace === active)?.doing}</span>
         </div>
       )}
+      {past && <BranchOffer session={session} />}
     </div>
   );
 }

@@ -6,6 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { TODAY, watchYearsPerSecond } from '../shared/time.ts';
 import type { HistoryStatus, Pace, WorldSnapshot } from '../shared/world.ts';
+import { nextCheckpoint } from './checkpoints.ts';
 import { createEngine, stepLength, type Engine } from './engine.ts';
 import { wildPace } from './wild.ts';
 import type { Reply, Request } from './protocol.ts';
@@ -36,6 +37,24 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
   const targets: { id: number; year: number }[] = [];
   /** Requests that arrived before the engine was built. */
   const early: Request[] = [];
+
+  /** The year at which the next checkpoint is due. */
+  let due = Infinity;
+
+  /** An engine save of exactly now, handed to the page. Taken between steps, so that resuming from it is exact. */
+  const keep = (): void => {
+    const e = engine!;
+    const bytes = e.save();
+    post({ type: 'checkpoint', year: e.year, step: e.world.s.step, bytes }, [bytes.buffer as ArrayBuffer]);
+    due = nextCheckpoint(e.year);
+  };
+
+  /** One step of the engine, and a checkpoint if the step carried the year over a boundary. */
+  const stepOn = (): void => {
+    const e = engine!;
+    e.step();
+    if (e.year >= due) keep();
+  };
 
   const status = (): HistoryStatus => ({ year: engine!.year, pace, finished: engine!.finished });
 
@@ -75,7 +94,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
     const target = targets[0];
     if (target) {
       // Asked for a year: flat out until it is reached, whatever the pace, and past today if need be.
-      while (e.year < target.year && performance.now() - began < SLICE) e.step();
+      while (e.year < target.year && performance.now() - began < SLICE) stepOn();
       if (e.year >= target.year) {
         targets.shift();
         report(true);
@@ -87,14 +106,14 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
       // History halts once, at today; set going again it runs on for as long as it is let.
       const limit = e.year < TODAY ? TODAY : Infinity;
       if (pace === 'max') {
-        while (e.year < limit && performance.now() - began < SLICE) e.step();
+        while (e.year < limit && performance.now() - began < SLICE) stepOn();
       } else {
         const rate = (e.mode === 'wild' ? wildPace(e.world) : watchYearsPerSecond(e.year)) * (pace === 'fast' ? FAST : 1);
         // After a long pause of the thread (a hidden tab) do not try to catch up all at once.
         owed = Math.min(owed + ((began - last) / 1000) * rate, rate);
         while (e.year < limit && owed >= stepLength(e.year) && performance.now() - began < SLICE) {
           owed -= stepLength(e.year);
-          e.step();
+          stepOn();
         }
       }
       last = began;
@@ -146,6 +165,9 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         post({ type: 'answer', id: request.id, value: bytes }, [bytes.buffer as ArrayBuffer]);
         break;
       }
+      case 'fingerprint':
+        post({ type: 'answer', id: request.id, value: { year: e.year, hash: e.hash() } }, []);
+        break;
       case 'start':
         break;
     }
@@ -167,6 +189,9 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
           try {
             engine = createEngine(await loadEarth(), request.seed, request.saved, request.mode);
             send(true);
+            // A new world keeps its first moment; a resumed one has had its own.
+            if (request.saved) due = nextCheckpoint(engine.year);
+            else keep();
             for (const waiting of early.splice(0)) guarded(waiting);
           } catch (error) {
             post({ type: 'failed', message: error instanceof Error ? error.message : String(error) }, []);

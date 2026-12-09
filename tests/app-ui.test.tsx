@@ -392,6 +392,8 @@ describe('the atlas interface', () => {
         place: () => session().history.place(0),
         somewhere: async () => 0,
         save: async () => new Uint8Array(),
+        fingerprint: async () => ({ year, hash: 0 }),
+        checkpoints: () => () => {},
         dispose() {},
       };
       const own = new Session(apart, client, createRegister('test'), null);
@@ -526,6 +528,102 @@ describe('the atlas interface', () => {
     expect(find('.powers')).toBeNull();
     await shell.leave();
   }, 120_000);
+
+
+  // Rewinding and branching, in the one page these tests share.
+  let originalId = '';
+  let parentFrames = 0;
+
+
+  test('rewind: runs a world a while, keeping checkpoints on the way', async () => {
+    for (const w of await vault.list()) await shell.remove(w.id);
+    await until(() => !find('.saved'));
+    const seed = find('#seed') as HTMLInputElement;
+    seed.value = 'branching';
+    seed.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await page.frames(2);
+    (all('.modes input')[1] as HTMLInputElement).click();
+    await page.frames(2);
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    originalId = session().id;
+    await session().history.advanceTo(-6000);
+    await page.frames(3);
+    await until(() => session().checkpoints.list.length >= 5 && !session().checkpoints.busy);
+    expect(session().checkpoints.list[0].year).toBeLessThan(-9990);
+    parentFrames = session().keyframes.frames.length;
+    expect(parentFrames).toBeGreaterThan(5);
+  }, 90_000);
+
+  test('rewind: offers a branch when looking back, and makes one at that year', async () => {
+    expect(find('.branch-offer')).toBeNull();
+    session().scrub(-8000);
+    await until(() => session().replay);
+    await page.frames(3);
+    expect(find('.branch-offer')).not.toBeNull();
+    await click('Branch from here');
+    await until(() => session().id !== originalId, 60_000);
+    await page.frames(3);
+
+    // A new world, paused where the old one was looked at, which is not the original.
+    expect(session().parent).toEqual({ id: originalId, year: expect.any(Number) });
+    expect(session().parent!.year).toBeLessThanOrEqual(-7990);
+    expect(session().parent!.year).toBeGreaterThan(-8200);
+    expect(session().status.pace).toBe('paused');
+    expect(session().live.year).toBe(session().parent!.year);
+    expect(session().replay).toBeNull();
+    // It is saved as a world of its own, named for where it began.
+    const listed = await vault.list();
+    expect(listed.length).toBe(2);
+    expect(listed.find((w) => w.id === session().id)?.parent?.id).toBe(originalId);
+    expect(find('.branch-banner')?.textContent).toContain('branched from');
+    expect(find('.branch-banner')?.textContent).toContain(formatYear(session().parent!.year));
+
+    // The timeline before the branch is the original's, kept as it was.
+    expect(session().keyframes.frames.length).toBeGreaterThan(1);
+    expect(session().keyframes.frames.length).toBeLessThan(parentFrames);
+    expect(session().series.years.length).toBeGreaterThan(3);
+    // The original is the way it was left, and nothing the branch does reaches it.
+    expect((await vault.load(originalId))!.meta.year).toBeGreaterThanOrEqual(-6000);
+  }, 120_000);
+
+  test('rewind: runs on, and compares with the original', async () => {
+    const branchYear = session().live.year;
+    await session().history.advanceTo(branchYear + 400);
+    await page.frames(3);
+    await click('Close');
+    expect(find('.branch-banner')).toBeNull();
+    session().openSheet('compare');
+    await until(() => find('.compare'));
+    await until(() => find('.compare .verdict'));
+    expect(find('.compare')?.textContent).toContain('Branched');
+    expect(all('.compare table tr').length).toBeGreaterThanOrEqual(5);
+    expect(find('.compare .verdict')?.textContent?.length).toBeGreaterThan(10);
+    expect(find('.compare svg')).not.toBeNull();
+    // No acts yet in this build, so no row for them.
+    expect(find('.compare')?.textContent).not.toContain('Acts');
+  }, 60_000);
+
+  test('rewind: opens the original, which lists its branch, and a branch can be deleted', async () => {
+    const branchId = session().id;
+    await click('Open the original');
+    await until(() => shell.session && session().id === originalId, 60_000);
+    await page.frames(3);
+    expect(session().parent).toBeUndefined();
+    expect(session().live.year).toBeGreaterThanOrEqual(-6000);
+    session().openSheet('menu');
+    await page.frames(3);
+    expect(find('.sheet')?.textContent).toContain('Branches of this world');
+    await shell.leave();
+    await until(() => find('.saved li'));
+    // The branch is listed under its original.
+    expect(all('.saved li').length).toBe(2);
+    expect(all('.saved li')[1].classList.contains('branch')).toBe(true);
+    await shell.remove(branchId);
+    await until(() => all('.saved li').length === 1);
+    expect((await vault.load(originalId))?.checkpoints?.length).toBeGreaterThan(3);
+    expect(await vault.load(branchId)).toBeNull();
+  }, 60_000);
 
   test('raised no errors on the way', () => {
     expect(errors).toEqual([]);

@@ -1,6 +1,8 @@
 /** The whole page: the map behind, and in front of it the start screen or the world being watched. */
 import { LAYERS } from '../atlas/layers.ts';
 import { Chronicle } from './Chronicle.tsx';
+import { CompareSheet } from './CompareSheet.tsx';
+import { BranchBanner, Working } from './Branching.tsx';
 import { Herald, LayerBar, Legend, Masthead, Toolbar } from './Chrome.tsx';
 import { useMountEffect, useStore } from './hooks.ts';
 import { MapView } from './MapView.tsx';
@@ -15,7 +17,7 @@ import { StreetScreen } from './wiring.ts';
 /** What a key does. Returns false for keys that mean nothing here, which are left to the browser. */
 export function pressKey(shell: Shell, key: string): boolean {
   const session = shell.session;
-  if (!session || session.street) return false;
+  if (!session || session.street || shell.progress) return false;
   const camera = shell.map?.camera;
   const layer = Number(key);
   if (layer >= 1 && layer <= LAYERS.length) {
@@ -122,6 +124,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
         <div class="top-middle">
           <LayerBar session={session} />
           <Herald session={session} />
+          <BranchBanner session={session} />
         </div>
         <Toolbar session={session} />
       </div>
@@ -135,6 +138,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
       {session.sheet === 'stats' && <StatsSheet session={session} />}
       {session.sheet === 'people' && <PeopleSheet session={session} />}
       {session.sheet === 'help' && <HelpSheet session={session} />}
+      {session.sheet === 'compare' && <CompareSheet session={session} shell={shell} />}
       {session.sheet === 'menu' && <MenuSheet session={session} shell={shell} />}
       <Today session={session} shell={shell} />
       <Tour session={session} />
@@ -170,6 +174,7 @@ export function App({ shell }: { shell: Shell }) {
   return (
     <div class="app">
       <MapView shell={shell} />
+      <Working shell={shell} />
       {session ? <World key={session.id} session={session} shell={shell} /> : <StartScreen shell={shell} />}
     </div>
   );

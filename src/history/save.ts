@@ -54,3 +54,12 @@ export function load(w: World, data: Uint8Array): void {
   }
   w.s = state;
 }
+
+/** What a save says without loading it into a world: where it stands and which techniques its world has worked out. */
+export function peek(data: Uint8Array): { year: number; step: number; techFirst: (number | null)[] } {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data[0] !== 0x48 || data[1] !== 0x53 || data[2] !== 0x54 || data[3] !== 0x32) throw new Error('not a saved history');
+  const head = JSON.parse(new TextDecoder().decode(data.subarray(12, 12 + view.getUint32(8, true)))) as { state: Named };
+  const { year, step, techFirst } = head.state;
+  return { year, step, techFirst };
+}
