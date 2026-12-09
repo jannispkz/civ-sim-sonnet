@@ -189,6 +189,8 @@ describe('send someone great', () => {
     expect(after).toBeGreaterThan(before);
     const farewell = engine.events.find((e) => e.kind === 'person' && e.text.startsWith(`${person.name} of`) && e.text.includes('dies'));
     expect(farewell?.text).toContain(sent.gave[0]);
+    // The chronicle and the person's panel date it alike.
+    expect(Math.floor(farewell!.year)).toBe(engine.notable(person.id)!.died);
   }, 120_000);
 
   test('a conqueror takes the state, makes it stronger and marches', () => {

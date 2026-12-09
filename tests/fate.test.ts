@@ -281,7 +281,9 @@ describe('a fate as an act of the history', () => {
     expect(two.died).not.toBe(-1);
     expect(two.died).toBeGreaterThanOrEqual(Math.floor(year));
     expect(two.died).toBeLessThanOrEqual(year + EARLY_DEATH_SOONEST + EARLY_DEATH_WITHIN);
-    expect(e.events.some((x) => x.text === `${two.name} dies, as you willed.`)).toBe(true);
+    const told = e.events.find((x) => x.text === `${two.name} dies, as you willed.`)!;
+    // The chronicle and the person's panel date it alike.
+    expect(Math.floor(told.year)).toBe(two.died);
     expect(e.notable(two.id)?.died).toBe(two.died);
     expect(one.died).toBe(-1);
     // The dead are past blessing.

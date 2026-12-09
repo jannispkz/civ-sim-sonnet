@@ -57,7 +57,10 @@ export function mourn(w: World): void {
   for (let i = 0; i < s.living.length; i++) {
     const record = s.notables[s.living[i] - 1];
     if (record.dies <= s.year) {
-      record.died = deathYear(record.dies);
+      // A death the chronicle tells of (a curse, or one the user sent) is kept under the year it
+      // is told in, which is the step after the moment it fell due.
+      const told = record.doomed || s.sent?.some((g) => g.id === record.id);
+      record.died = deathYear(told ? s.year : record.dies);
       if (record.doomed) w.log('person', 2, `${record.name} dies, as you willed.`, record.cell);
     } else s.living[kept++] = s.living[i];
   }
