@@ -245,6 +245,12 @@ describe('what each power does', () => {
     expect(sea.ok && sea.summary).toContain('wave');
   });
 
+  test('smiting a city says the fire takes the country too, as its toll does', () => {
+    const w = fresh();
+    const result = w.act({ kind: 'smite', cell: target.cell });
+    expect(result.ok && w.events.find((e) => e.id === result.record.event)!.text).toContain('people and the country round about.');
+  });
+
   test('the supervolcano is smaller than the largest meteor', () => {
     const volcano = fresh().act({ kind: 'supervolcano', cell: target.cell });
     const rock = fresh().act({ kind: 'meteor', cell: target.cell, size: 'extinction' });
