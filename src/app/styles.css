@@ -1348,8 +1348,8 @@ kbd {
   }
 }
 
-/* Too narrow for the date, the layers and the tools side by side: the layers go under the tools. */
-@media (max-width: 1279px) {
+/* Too narrow for the date, the layers and the tools side by side: the layers go under the tools. Not for phones. */
+@media (min-width: 820px) and (max-width: 1279px) {
   .top {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
