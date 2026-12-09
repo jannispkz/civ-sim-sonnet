@@ -8,6 +8,21 @@ import type { Mode } from '../shared/world.ts';
 import type { Keyframe } from './keyframes.ts';
 import type { SeriesData } from './series.ts';
 
+/**
+ * An exact moment of a world kept for going back (see `checkpoints.ts`). The engine save is a
+ * "blob" of its own, shared by every world that has it, so that a branch costs nothing for the past it
+ * shares with the world it came from. A blob goes when the last world that refers to it does.
+ */
+export interface CheckpointRef {
+  blob: string;
+  year: number;
+  step: number;
+  /** Bytes of the packed engine save. */
+  size: number;
+  /** Present while the bytes are in memory; absent for one that only the vault holds. */
+  bytes?: Uint8Array;
+}
+
 /** What the start screen lists. */
 export interface WorldMeta {
   id: string;
@@ -19,6 +34,8 @@ export interface WorldMeta {
   states: number;
   finished: boolean;
   savedAt: number;
+  /** Set on a branch: the world it was made from, and the year it was made at. */
+  parent?: { id: string; year: number };
 }
 
 export interface WorldData {
@@ -37,6 +54,8 @@ export interface SavedWorld {
   data: WorldData;
   frames: Keyframe[];
   routes: Map<string, Uint8Array>;
+  /** Left out by a caller that does not deal in checkpoints: saving leaves the stored ones alone. Loading gives references without bytes. */
+  checkpoints?: CheckpointRef[];
 }
 
 export interface Vault {
@@ -44,7 +63,10 @@ export interface Vault {
   load(id: string): Promise<SavedWorld | null>;
   /** Writes the world. Keyframes and routes already stored are left alone; ones no longer kept are removed. */
   save(world: SavedWorld): Promise<void>;
+  /** Removes one world and what only it holds. Branches of it, and what they share with it, stay. */
   remove(id: string): Promise<void>;
+  /** The packed engine save of a checkpoint. */
+  blob(id: string): Promise<Uint8Array | null>;
 }
 
 const newestFirst = (a: WorldMeta, b: WorldMeta): number => b.savedAt - a.savedAt;
@@ -52,11 +74,31 @@ const newestFirst = (a: WorldMeta, b: WorldMeta): number => b.savedAt - a.savedA
 /** Keeps worlds in memory: for tests, and for browsers that refuse a database. */
 export function memoryVault(): Vault {
   const worlds = new Map<string, SavedWorld>();
+  const blobs = new Map<string, Uint8Array>();
+  /** Drops the blobs no world refers to any more. */
+  const sweep = (): void => {
+    const used = new Set<string>();
+    for (const w of worlds.values()) for (const c of w.checkpoints ?? []) used.add(c.blob);
+    for (const id of blobs.keys()) if (!used.has(id)) blobs.delete(id);
+  };
   return {
     list: async () => [...worlds.values()].map((w) => w.meta).sort(newestFirst),
-    load: async (id) => worlds.get(id) ?? null,
-    save: async (world) => void worlds.set(world.meta.id, { ...world, frames: [...world.frames], routes: new Map(world.routes) }),
-    remove: async (id) => void worlds.delete(id),
+    load: async (id) => {
+      const w = worlds.get(id);
+      return w ? { ...w, checkpoints: (w.checkpoints ?? []).map(({ bytes: _, ...ref }) => ref) } : null;
+    },
+    save: async (world) => {
+      const before = worlds.get(world.meta.id);
+      const refs = (world.checkpoints ?? before?.checkpoints ?? []).filter((c) => blobs.has(c.blob) || c.bytes);
+      for (const c of refs) if (c.bytes && !blobs.has(c.blob)) blobs.set(c.blob, c.bytes);
+      worlds.set(world.meta.id, { ...world, frames: [...world.frames], routes: new Map(world.routes), checkpoints: refs.map(({ bytes: _, ...ref }) => ref) });
+      sweep();
+    },
+    remove: async (id) => {
+      worlds.delete(id);
+      sweep();
+    },
+    blob: async (id) => blobs.get(id) ?? null,
   };
 }
 
@@ -69,25 +111,77 @@ const request = <T>(r: IDBRequest<T>): Promise<T> =>
 const done = (t: IDBTransaction): Promise<void> =>
   new Promise((resolve, reject) => {
     t.oncomplete = () => resolve();
-    t.onerror = t.onabort = () => reject(t.error);
+    // A refusal for lack of room comes with the abort, so that is the error to report.
+    t.onerror = (event) => reject((event.target as IDBRequest | null)?.error ?? t.error);
+    t.onabort = () => reject(t.error);
   });
 
-const STORES = ['worlds', 'data', 'frames', 'routes'] as const;
+/** Whether the browser has no room for what was being written. */
+export const noRoom = (error: unknown): boolean => error instanceof Error && error.name === 'QuotaExceededError';
+
+const STORES = ['worlds', 'data', 'frames', 'routes', 'checkpoints', 'blobs'] as const;
+
+/** What a checkpoint row holds: where its bytes are, and enough to choose one without reading them. */
+type CheckpointRow = Omit<CheckpointRef, 'bytes'>;
 
 function open(): Promise<IDBDatabase> {
-  const opening = indexedDB.open('hearth-2', 1);
+  const opening = indexedDB.open('hearth-2', 2);
   opening.onupgradeneeded = () => {
     const db = opening.result;
-    db.createObjectStore('worlds', { keyPath: 'id' });
-    db.createObjectStore('data', { keyPath: 'id' });
+    const make = (name: string, options?: IDBObjectStoreParameters) => {
+      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, options);
+    };
+    make('worlds', { keyPath: 'id' });
+    make('data', { keyPath: 'id' });
     // Keyed by world and then by year or fingerprint, so that one world's rows form a range.
-    db.createObjectStore('frames');
-    db.createObjectStore('routes');
+    make('frames');
+    make('routes');
+    // Version 2: the rows of a world's checkpoints (world, year), and their bytes by id.
+    make('checkpoints');
+    make('blobs');
   };
-  return request(opening);
+  return request(opening).then((db) => {
+    db.onversionchange = () => db.close();
+    return db;
+  });
 }
 
 const ofWorld = (id: string): IDBKeyRange => IDBKeyRange.bound([id], [id, []]);
+
+/**
+ * Makes the stored checkpoints of a world those in the list: new rows and blobs are written, rows
+ * no longer wanted go, and so does every blob that nothing refers to afterwards.
+ */
+async function writeCheckpoints(t: IDBTransaction, id: string, wanted: CheckpointRef[]): Promise<void> {
+  const rows = t.objectStore('checkpoints');
+  const blobs = t.objectStore('blobs');
+  const have = new Map(((await request(rows.getAll(ofWorld(id)))) as CheckpointRow[]).map((row) => [row.year, row]));
+  const loose = new Set<string>();
+  const keep = new Set<number>();
+  for (const ref of wanted) {
+    const before = have.get(ref.year);
+    if (before?.blob === ref.blob) {
+      keep.add(ref.year);
+      continue;
+    }
+    const stored = (await request(blobs.count(ref.blob))) > 0;
+    // A reference to bytes that are neither in memory nor in the vault is no use to anyone.
+    if (!stored && !ref.bytes) continue;
+    if (!stored) blobs.put(ref.bytes!, ref.blob);
+    rows.put({ blob: ref.blob, year: ref.year, step: ref.step, size: ref.size } satisfies CheckpointRow, [id, ref.year]);
+    keep.add(ref.year);
+    if (before) loose.add(before.blob);
+  }
+  for (const [year, row] of have) {
+    if (keep.has(year)) continue;
+    rows.delete([id, year]);
+    loose.add(row.blob);
+  }
+  if (loose.size === 0) return;
+  // Whatever is left after the changes above still refers to its blobs; the rest are let go.
+  const used = new Set(((await request(rows.getAll())) as CheckpointRow[]).map((row) => row.blob));
+  for (const blob of loose) if (!used.has(blob)) blobs.delete(blob);
+}
 
 export function databaseVault(): Vault {
   let db: Promise<IDBDatabase> | undefined;
@@ -99,15 +193,16 @@ export function databaseVault(): Vault {
     },
     async load(id) {
       const t = (await database()).transaction(STORES);
-      const [meta, data, frames, routeKeys, routeValues] = await Promise.all([
+      const [meta, data, frames, routeKeys, routeValues, rows] = await Promise.all([
         request(t.objectStore('worlds').get(id)) as Promise<WorldMeta | undefined>,
         request(t.objectStore('data').get(id)) as Promise<WorldData | undefined>,
         request(t.objectStore('frames').getAll(ofWorld(id))) as Promise<Keyframe[]>,
         request(t.objectStore('routes').getAllKeys(ofWorld(id))) as Promise<[string, string][]>,
         request(t.objectStore('routes').getAll(ofWorld(id))) as Promise<Uint8Array[]>,
+        request(t.objectStore('checkpoints').getAll(ofWorld(id))) as Promise<CheckpointRow[]>,
       ]);
       if (!meta || !data) return null;
-      return { meta, data, frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])) };
+      return { meta, data, frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])), checkpoints: rows };
     },
     async save(world) {
       const id = world.meta.id;
@@ -128,6 +223,7 @@ export function databaseVault(): Vault {
       const haveRoutes = new Set(routeKeys.map((k) => k[1]));
       for (const [key, bytes] of world.routes) if (!haveRoutes.has(key)) t.objectStore('routes').put(bytes, [id, key]);
       for (const key of haveRoutes) if (!world.routes.has(key)) t.objectStore('routes').delete([id, key]);
+      if (world.checkpoints) await writeCheckpoints(t, id, world.checkpoints);
       await done(t);
     },
     async remove(id) {
@@ -136,7 +232,12 @@ export function databaseVault(): Vault {
       t.objectStore('data').delete(id);
       t.objectStore('frames').delete(ofWorld(id));
       t.objectStore('routes').delete(ofWorld(id));
+      await writeCheckpoints(t, id, []);
       await done(t);
+    },
+    async blob(id) {
+      const t = (await database()).transaction('blobs');
+      return ((await request(t.objectStore('blobs').get(id))) as Uint8Array | undefined) ?? null;
     },
   };
 }

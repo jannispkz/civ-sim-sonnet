@@ -1,8 +1,9 @@
 /** The sheets that open over the middle of the map: statistics, people, shortcuts and the menu. */
 import type { ComponentChildren } from 'preact';
 import { TODAY, formatYear } from '../shared/time.ts';
+import { worldTitle } from './branches.ts';
 import { ago, area, count, money, percent } from './format.ts';
-import { useStore } from './hooks.ts';
+import { useMountEffect, useStore } from './hooks.ts';
 import { CloseIcon } from './icons.tsx';
 import type { SeriesKey } from './series.ts';
 import type { Session, Shell } from './session.ts';
@@ -172,6 +173,11 @@ export function HelpSheet({ session }: { session: Session }) {
 
 export function MenuSheet({ session, shell }: { session: Session; shell: Shell }) {
   useStore(session.ui);
+  useStore(shell.store);
+  // Branches made since the list was last read.
+  useMountEffect(() => void shell.refresh());
+  const branches = shell.worlds.filter((world) => world.parent?.id === session.id);
+  const kept = session.checkpoints.size;
   return (
     <Sheet title={`The world of "${session.seed}"`} sub={session.saving ? 'Saving' : session.savedAt ? `Saved ${ago(session.savedAt)}. It is saved by itself as history goes on.` : 'Not saved yet. It is saved by itself as history goes on.'} onClose={() => session.openSheet(null)}>
       <div class="menu">
@@ -187,8 +193,31 @@ export function MenuSheet({ session, shell }: { session: Session; shell: Shell }
         >
           Take the guided tour
         </button>
+        {session.parent && <button onClick={() => session.openSheet('compare')}>Compare with the original</button>}
+        {session.parent && <button onClick={() => void shell.switchTo(session.parent!.id)}>Open the original</button>}
         <button onClick={() => void shell.leave()}>Save and leave this world</button>
       </div>
+      {branches.length > 0 && (
+        <>
+          <h3>Branches of this world</h3>
+          <ul class="followed">
+            {branches.map((world) => (
+              <li key={world.id}>
+                <button class="person" onClick={() => void shell.switchTo(world.id)}>
+                  <strong>From {formatYear(world.parent!.year)}</strong>
+                  <span>
+                    {worldTitle(world)}: {formatYear(world.year)}, {count(world.population)} people
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p class="note">
+        {session.checkpoints.list.length} moments of the past are kept for going back ({(kept.all / 1e6).toFixed(0)} MB).
+        {session.checkpoints.trimmed ? ' The browser had no room for all of them, so the oldest are further apart.' : ''}
+      </p>
     </Sheet>
   );
 }

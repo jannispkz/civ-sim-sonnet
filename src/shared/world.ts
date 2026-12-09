@@ -535,7 +535,22 @@ export interface HistoryClient {
   somewhere(salt: number): Promise<number>;
   /** A compact save of the whole run. */
   save(): Promise<Uint8Array>;
+  /** The year and the fingerprint of the whole state now: two runs of one history agree on it at every year. */
+  fingerprint(): Promise<{ year: number; hash: number }>;
+  /**
+   * Hands over the checkpoints the history takes as it runs (see `checkpoints.ts`), the ones already
+   * taken first. Only one listener is served; the checkpoints are given away, not copied.
+   */
+  checkpoints(listener: (checkpoint: Checkpoint) => void): () => void;
   dispose(): void;
+}
+
+/** An exact moment of a history: a full engine save, taken between two steps. Resuming from it and running on gives the same history. */
+export interface Checkpoint {
+  year: number;
+  /** The engine step it was taken after. */
+  step: number;
+  bytes: Uint8Array;
 }
 
 export interface HistoryOptions {
