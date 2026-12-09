@@ -53,6 +53,18 @@ export const TECHNIQUES = [
   'mobile-phones',
   'renewables',
   'ai',
+  // From here on the future: none of these can be thought of before today.
+  'robotics',
+  'gene-medicine',
+  'maglev',
+  'rockets',
+  'vertical-farming',
+  'fusion',
+  'climate-engineering',
+  'arcologies',
+  'sea-cities',
+  'neural-links',
+  'space-colonies',
 ] as const;
 export type Technique = (typeof TECHNIQUES)[number];
 
@@ -102,6 +114,15 @@ export interface CityInfo {
   walled: boolean;
   /** Abandoned or destroyed. */
   ruined: boolean;
+  // The future only. Absent before today.
+  /** A wall holds back the risen sea. */
+  seawall?: boolean;
+  /** The city has put out onto the water. */
+  afloat?: boolean;
+  /** Much of it lives inside a few vast buildings. */
+  arcology?: boolean;
+  /** Rockets leave from here. */
+  spaceport?: boolean;
 }
 
 export interface CultureInfo {
@@ -133,7 +154,7 @@ export interface FaithInfo {
   followers: number;
 }
 
-export type RouteKind = 'track' | 'road' | 'rail' | 'sea' | 'air';
+export type RouteKind = 'track' | 'road' | 'rail' | 'sea' | 'air' | 'maglev' | 'space';
 
 export interface Route {
   kind: RouteKind;
@@ -160,7 +181,9 @@ export type EventKind =
   | 'revolution'
   | 'disaster'
   | 'person'
-  | 'milestone';
+  | 'milestone'
+  | 'space'
+  | 'climate';
 
 export interface ChronicleEvent {
   id: number;
@@ -226,6 +249,24 @@ export interface CellLayers {
   wealth: Uint8Array;
   /** `Strife` bits. */
   strife: Uint8Array;
+  /** The future only: 0 to 255, share of the cell lost to the risen sea. */
+  flood?: Uint8Array;
+  /** The future only: 0 to 255, how far the ways of the future have reached the cell. */
+  advanced?: Uint8Array;
+}
+
+/** What only a world past today has. */
+export interface FutureInfo {
+  /** A name for the age this particular world is in. */
+  age: string;
+  /** Metres the sea has risen since today. */
+  seaRise: number;
+  /** People who have had to leave drowned land, in all. */
+  displaced: number;
+  /** People living in orbit, on the Moon and on Mars. */
+  orbit: number;
+  moon: number;
+  mars: number;
 }
 
 export interface WorldSnapshot {
@@ -237,6 +278,8 @@ export interface WorldSnapshot {
   faiths: FaithInfo[];
   routes: Route[];
   stats: WorldStats;
+  /** Present once history has run past today. */
+  future?: FutureInfo;
 }
 
 /** Everything needed to build a street in one cell at one moment. */
@@ -279,6 +322,14 @@ export interface PlaceContext {
   keeps: string[];
   /** Notable people living here now. */
   notables: Notable[];
+  /** Present once history has run past today. */
+  future?: {
+    /** Metres the sea has risen since today, and the share of this cell it has taken. */
+    seaRise: number;
+    flooded: number;
+    /** Degrees Celsius above the pre-industrial world. */
+    warming: number;
+  };
 }
 
 export type Pace = 'paused' | 'watch' | 'fast' | 'max';

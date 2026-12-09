@@ -2,7 +2,7 @@
 
 # civ-sim: Hearth
 
-The real Earth, from 10,000 BCE to today, with a history that never happened. A few million
+The real Earth, from 10,000 BCE to today and on into the future, with a history that never happened. A few million
 foragers, no farms, no towns, no states. Watch farming, cities, borders, roads, sea lanes,
 railways, flights and night lights appear, then zoom into any place, click anyone and follow
 them through their day.
@@ -34,6 +34,15 @@ bun run dev        # http://localhost:5317
 
 At watching speed history takes about forty minutes; flat out it takes a few.
 
+## After today
+
+History halts once at today. "Let history run on", or any speed button, carries it on for as long
+as you like. Machines, new medicine, rockets, fusion and the rest are invented and spread; births
+fall and then recover; the climate warms and the sea rises, so coastal cities build walls, float,
+move inland or are lost; states join, split and fight; there are plagues, rare disasters, and
+people on the Moon and Mars. Watching speed is two years a second there. History up to today is
+the same as before, and the future has been run to the year 2500.
+
 ## How it holds billions
 
 - **The field** counts people, land use, culture, faith, knowledge and states across a grid of
@@ -47,7 +56,7 @@ Looking never changes history: where you point the camera cannot decide who live
 
 ## What it is not
 
-It is a model, not the past and not a forecast. Soil, wild plants, animals and ore fields are
+It is a model, not the past and not a forecast (the future part least of all). Soil, wild plants, animals and ore fields are
 hand drawn approximations. Ordinary people's choices do not steer events; numbers and notable
 individuals do. `bun run scorecard` shows how close a set of histories comes to real figures.
 

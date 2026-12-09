@@ -1,6 +1,6 @@
 /** The screens that stand in front of the map: the start, the guided tour and "Today". */
 import { useState } from 'preact/hooks';
-import { formatYear } from '../shared/time.ts';
+import { TODAY, formatYear } from '../shared/time.ts';
 import type { ChronicleEvent, EventKind } from '../shared/world.ts';
 import { tally } from './Chrome.tsx';
 import { ago, area, count, money, percent } from './format.ts';
@@ -63,7 +63,7 @@ export function StartScreen({ shell }: { shell: Shell }) {
                   <button class="world" onClick={() => void shell.resume(world.id)} disabled={busy}>
                     <strong>{world.seed}</strong>
                     <span>
-                      {world.finished ? 'Reached today' : formatYear(world.year)}, {count(world.population)} people
+                      {world.finished && world.year < TODAY + 1 ? 'Reached today' : formatYear(world.year)}, {count(world.population)} people
                     </span>
                     <span class="minor">Saved {ago(world.savedAt)}</span>
                   </button>

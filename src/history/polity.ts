@@ -199,6 +199,7 @@ function tally(w: World): void {
     if (w.uses(cap, T.railways)) arms *= 1.2;
     if (w.uses(cap, T.automobile)) arms *= 1.3;
     if (w.uses(cap, T.flight)) arms *= 1.25;
+    if (w.uses(cap, T.robotics)) arms *= 1.4;
     pol.power = pow(Math.max(1, pol.pop), 0.85) * arms * (0.5 + pol.stability) * (0.75 + 0.5 * pol.martial) * Math.sqrt(pol.income / 600);
     if (w.uses(cap, T.nuclear) && pol.pop > 0.01 * s.worldPop) pol.nuclear = true;
     // How many days away a province can be and still be governed.
@@ -463,7 +464,7 @@ function conquer(w: World, q: number, holder: Polity, winner: Polity, loser: Pol
   if (city && w.roll(SALT_SACK, q) < 0.35) {
     const size = city.pop;
     sack(w, city, 0.35 + 0.35 * w.roll(SALT_SACK, q, 1));
-    if (size >= 20000) w.log('war', size >= 300000 ? 2 : 1, `${city.name} is sacked by the armies of ${winner.name}.`, w.cityCell(city));
+    if (size >= 20000) w.log('war', size >= (w.s.future ? 5e6 : 300000) ? 2 : 1, `${city.name} is sacked by the armies of ${winner.name}.`, w.cityCell(city));
   }
   const wasCapital = loser.capital === q;
   take(w, q, holder, days);
@@ -504,7 +505,7 @@ function moveCapital(w: World, pol: Polity): void {
   if (best >= 0) pol.capital = best;
 }
 
-function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean): void {
+export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean): void {
   if (atWar(a, b) || a === b) return;
   const s = w.s;
   a.wars.push(b.id);
@@ -597,6 +598,12 @@ function absorb(w: World, loser: Polity, winner: Polity): void {
   const geo = w.geo;
   for (let p = 0; p < geo.P; p++) if (w.owner[p] === loser.id) take(w, p, winner, w.days[p]);
   loser.ended = w.s.year;
+}
+
+/** One state joins another of its own free will, with its colonies. */
+export function unify(w: World, joining: Polity, into: Polity): void {
+  absorb(w, joining, into);
+  for (const id of w.s.alive) if (w.s.polities[id - 1].overlord === joining.id) w.s.polities[id - 1].overlord = into.id;
 }
 
 /** Stability, changes of government, breakaways and collapse. */
@@ -758,7 +765,7 @@ function secede(w: World, pol: Polity, seed: number): void {
 }
 
 /** A state falls apart into successors around its largest towns. */
-function fragment(w: World, pol: Polity): void {
+export function fragment(w: World, pol: Polity): void {
   const geo = w.geo;
   const s = w.s;
   const mine: number[] = [];

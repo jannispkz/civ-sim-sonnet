@@ -9,6 +9,7 @@ import { T } from './techs.ts';
 import type { City, World } from './world.ts';
 
 const SALT_NAME = 41;
+const SALT_ARCOLOGY = 43;
 const SHARE = [1, 0.22, 0.1];
 
 const taken = new WeakMap<World, Set<string>>();
@@ -87,7 +88,7 @@ function settleProvince(w: World, p: number, dt: number): number {
     const due = weights > 0 ? (gathered * SHARE[k]) / (city.ruined ? weights + SHARE[k] : weights) : 0;
     if (city.ruined) {
       // People drift back to a good site in the end.
-      if (due >= Math.max(400, 0.2 * city.peak)) {
+      if (!city.lost && due >= Math.max(400, 0.2 * city.peak)) {
         city.ruined = false;
         city.vigor = 0.5;
         city.peak = due * 0.5;
@@ -104,12 +105,12 @@ function settleProvince(w: World, p: number, dt: number): number {
       const was = city.peak;
       city.peak = now;
       if (was < 5000 && now >= 5000) firstCity(w, city, p);
-      else if (was < 100000 && now >= 100000 && now >= 0.0004 * s.worldPop) w.log('city', 1, `${city.name} now holds a hundred thousand people.`, w.cityCell(city));
-      else if (was < 1e6 && now >= 1e6) {
+      else if (!s.future && was < 100000 && now >= 100000 && now >= 0.0004 * s.worldPop) w.log('city', 1, `${city.name} now holds a hundred thousand people.`, w.cityCell(city));
+      else if (was < 1e6 && now >= 1e6 && !s.future) {
         const first = s.firsts.million === undefined;
         if (first) s.firsts.million = s.year;
         w.log('city', first ? 3 : 1, first ? `${city.name} is the first city of a million people.` : `${city.name} passes a million people.`, w.cityCell(city));
-      } else if (was < 1e7 && now >= 1e7) w.log('city', 2, `${city.name} has grown into a city of ten million.`, w.cityCell(city));
+      } else if (was < 1e7 && now >= 1e7) w.log('city', s.future ? 1 : 2, `${city.name} has grown into a city of ten million.`, w.cityCell(city));
     } else if (city.peak >= 2500 && now < 0.1 * city.peak && before > 0) {
       city.ruined = true;
       city.pop = 0;
@@ -117,6 +118,12 @@ function settleProvince(w: World, p: number, dt: number): number {
       w.log('collapse', 1, `${city.name}, once home to ${round(city.peak)}, lies abandoned.`, w.cityCell(city));
     }
     if (!city.walled && now >= 2000 && w.uses(p, T.masonry)) city.walled = true;
+    if (!city.arcology && now >= 2e6 && w.uses(p, T.arcologies) && w.fixed(SALT_ARCOLOGY, city.id) < 0.22) {
+      city.arcology = true;
+      const first = s.firsts.arcology === undefined;
+      if (first) s.firsts.arcology = s.year;
+      if (first || now >= 1.5e7) w.log('city', first ? 3 : 1, first ? `${city.name} closes the roof on the first arcology: a town of a quarter of a million inside one building.` : `Towers as big as towns now rise over ${city.name}.`, w.cityCell(city));
+    }
     if (now >= 5000) urban += now;
   }
   w.cityShare[p] = Math.min(0.98, inTowns / pop);

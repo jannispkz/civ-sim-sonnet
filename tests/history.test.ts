@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { CELLS, cellAt, distanceKm } from '../src/shared/grid.ts';
 import { START_YEAR, TODAY } from '../src/shared/time.ts';
-import type { HistoryClient, HistoryUpdate } from '../src/shared/world.ts';
+import type { HistoryClient, HistoryUpdate, WorldSnapshot } from '../src/shared/world.ts';
 import { connect } from '../src/history/client.ts';
 import type { WorkerLike } from '../src/history/protocol.ts';
 import type { Job, JobReply, Mark, Report } from '../scripts/history-job.ts';
@@ -127,6 +127,74 @@ async function live(): Promise<Live> {
   };
 }
 
+interface Ahead {
+  stoppedAt: number;
+  stoppedPace: string;
+  /** The year and pace seen after letting history run on at each pace. */
+  ran: { pace: string; seen: string; year: number }[];
+  future: WorldSnapshot['future'];
+  stats: WorldSnapshot['stats'];
+  finite: boolean;
+  drowned: number;
+  kinds: string[];
+  early: string;
+  resumed: string;
+  later: string;
+  laterResumed: string;
+}
+
+/** From shortly before today, through the stop there, on at every pace, and through a save in the future. */
+async function ahead(): Promise<Ahead> {
+  let saved: Uint8Array | undefined;
+  await run({ seed: SEED, years: [2020], saveAt: 2020 }, (bytes) => {
+    saved = bytes;
+  });
+  const client = await connect(liveWorker(), { seed: SEED, saved });
+  client.setPace('max');
+  await until(client, (update) => update.status.finished && update.status.pace === 'paused');
+  const stoppedAt = client.status.year;
+  const stoppedPace = client.status.pace;
+  const ran: Ahead['ran'] = [];
+  for (const [pace, year] of [['watch', TODAY + 1], ['fast', TODAY + 8], ['max', TODAY + 40]] as const) {
+    client.setPace(pace);
+    const update = await until(client, (u) => u.status.year >= year);
+    ran.push({ pace, seen: update.status.pace, year: update.status.year });
+  }
+  client.setPace('paused');
+  await until(client, (update) => update.status.pace === 'paused');
+
+  const tell = (c: HistoryClient) => {
+    const { snapshot } = c;
+    let flood = 0;
+    for (const share of snapshot.cells.flood ?? []) flood += share;
+    return JSON.stringify([snapshot.year, snapshot.stats, snapshot.future, flood, snapshot.cities, snapshot.polities.length, snapshot.routes.length, c.events]);
+  };
+  await client.advanceTo(2150);
+  const second = await connect(liveWorker(), { seed: SEED, saved: await client.save() });
+  const early = tell(client);
+  const resumed = tell(second);
+  await Promise.all([client.advanceTo(2300), second.advanceTo(2300)]);
+  const { snapshot } = client;
+  const result: Ahead = {
+    stoppedAt,
+    stoppedPace,
+    ran,
+    future: snapshot.future,
+    stats: snapshot.stats,
+    finite: snapshot.cells.population.every(Number.isFinite) && Object.values(snapshot.stats).every(Number.isFinite),
+    drowned: (snapshot.cells.flood ?? new Uint8Array()).reduce((n, share) => n + (share > 0 ? 1 : 0), 0),
+    kinds: [...new Set(client.events.filter((e) => e.year > TODAY).map((e) => e.kind))],
+    early,
+    resumed,
+    later: tell(client),
+    laterResumed: tell(second),
+  };
+  client.dispose();
+  second.dispose();
+  return result;
+}
+
+let beyond: Ahead;
 let whole: Report;
 let watched: Report;
 let resumed: Report;
@@ -151,10 +219,11 @@ beforeAll(async () => {
     // The same seed on an Earth without coal.
     run({ seed: SEED, years: [1900], noCoal: true }),
     live(),
+    ahead(),
   ]);
-  [whole, watched, coalless, driven] = all;
+  [whole, watched, coalless, driven, beyond] = all;
   resumed = await resume!;
-}, 240_000);
+}, 360_000);
 
 describe('one seed, one history', () => {
   test('two runs agree at every year, and looking at the world does not change it', () => {
@@ -263,5 +332,38 @@ describe('the client and its worker', () => {
     expect(driven.resumedYear).toBe(driven.advancedSnapshotYear);
     expect(driven.eventsResumed).toBe(driven.eventsBefore);
     expect(driven.futureB).toBe(driven.futureA);
+  });
+});
+
+describe('after today', () => {
+  test('history halts at today and then runs on at every pace', () => {
+    expect(beyond.stoppedAt).toBe(TODAY);
+    expect(beyond.stoppedPace).toBe('paused');
+    for (const run of beyond.ran) {
+      expect(run.seen).toBe(run.pace);
+      expect(run.year).toBeGreaterThan(TODAY);
+    }
+  });
+
+  test('a world saved in the future carries on exactly the same', () => {
+    expect(beyond.resumed).toBe(beyond.early);
+    expect(beyond.laterResumed).toBe(beyond.later);
+  });
+
+  test('centuries on, the world is still peopled and its numbers are sane', () => {
+    expect(beyond.finite).toBe(true);
+    expect(beyond.stats.population).toBeGreaterThan(2e9);
+    expect(beyond.stats.population).toBeLessThan(2e10);
+    expect(beyond.stats.warming).toBeGreaterThan(-1);
+    expect(beyond.stats.warming).toBeLessThan(8);
+    expect(beyond.stats.incomePerHead).toBeLessThan(250_000);
+    expect(beyond.stats.lifeExpectancy).toBeLessThan(110);
+    expect(beyond.future!.seaRise).toBeGreaterThan(0.5);
+    expect(beyond.future!.seaRise).toBeLessThan(15);
+    expect(beyond.drowned).toBeGreaterThan(100);
+  });
+
+  test('and still makes news of its own', () => {
+    for (const kind of ['space', 'climate', 'invention', 'war', 'state', 'milestone']) expect(beyond.kinds).toContain(kind);
   });
 });

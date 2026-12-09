@@ -83,20 +83,21 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
       last = performance.now();
       owed = 0;
     } else if (pace !== 'paused') {
+      // History halts once, at today; set going again it runs on for as long as it is let.
+      const limit = e.year < TODAY ? TODAY : Infinity;
       if (pace === 'max') {
-        while (e.year < TODAY && performance.now() - began < SLICE) e.step();
+        while (e.year < limit && performance.now() - began < SLICE) e.step();
       } else {
         const rate = watchYearsPerSecond(e.year) * (pace === 'fast' ? FAST : 1);
         // After a long pause of the thread (a hidden tab) do not try to catch up all at once.
         owed = Math.min(owed + ((began - last) / 1000) * rate, rate);
-        while (e.year < TODAY && owed >= stepLength(e.year) && performance.now() - began < SLICE) {
+        while (e.year < limit && owed >= stepLength(e.year) && performance.now() - began < SLICE) {
           owed -= stepLength(e.year);
           e.step();
         }
       }
       last = began;
-      if (e.year >= TODAY) {
-        // History stops at today. Only a request for a later year takes it further.
+      if (limit === TODAY && e.year >= TODAY) {
         pace = 'paused';
         report(true);
       } else report(false);
@@ -116,8 +117,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
     const e = engine!;
     switch (request.type) {
       case 'pace':
-        // Past today the world only moves when asked for a year.
-        pace = e.year >= TODAY && request.pace !== 'paused' ? 'paused' : request.pace;
+        pace = request.pace;
         last = performance.now();
         owed = 0;
         report(false);

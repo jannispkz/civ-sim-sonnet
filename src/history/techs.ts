@@ -8,6 +8,8 @@ import { TECHNIQUES, type Technique } from '../shared/world.ts';
 
 export const T = Object.fromEntries(TECHNIQUES.map((name, i) => [name, i])) as Record<Technique, number>;
 export const TECH_COUNT = TECHNIQUES.length;
+/** The first technique of the future. It and everything after it waits until history has reached today. */
+export const FUTURE_TECH = T.robotics;
 
 const beasts = (...list: Beast[]) => list.reduce((mask, b) => mask | (1 << BEASTS.indexOf(b)), 0);
 const ores = (...list: Resource[]) => list.reduce((mask, r) => mask | (1 << RESOURCES.indexOf(r)), 0);
@@ -33,6 +35,8 @@ export interface TechDef {
   ores: number;
   /** Only useful on a coast (1) or a river (2). */
   water: 0 | 1 | 2;
+  /** Income a head below which people cannot afford to use it. Only the future's techniques ask. */
+  income: number;
   /** Size of town it takes to think of it. */
   town: number;
   /** How readily it passes between neighbours. */
@@ -43,7 +47,7 @@ export interface TechDef {
 }
 
 function def(name: Technique, ref: number, needs: Technique[], did: string, extra: Partial<TechDef> = {}): TechDef {
-  return { index: T[name], name, ref, needs: needs.map((n) => T[n]), wait: 0, beasts: 0, ores: 0, water: 0, town: 0, spread: 1, importance: 2, did, ...extra };
+  return { index: T[name], name, ref, needs: needs.map((n) => T[n]), wait: 0, beasts: 0, ores: 0, water: 0, income: 0, town: 0, spread: 1, importance: 2, did, ...extra };
 }
 
 export const TECHS: TechDef[] = [
@@ -96,6 +100,18 @@ export const TECHS: TechDef[] = [
   def('mobile-phones', 1987, ['computing', 'telephone', 'radio'], 'carry telephones in their pockets', { spread: 4 }),
   def('renewables', 2000, ['computing', 'electricity'], 'draw cheap power from sun and wind', { spread: 3 }),
   def('ai', 2014, ['internet'], 'teach machines to write and reason', { importance: 3, spread: 4 }),
+  // The future. The years are guesses that only size the waits; every world stretches them its own way.
+  def('robotics', 2036, ['ai', 'computing'], 'put tireless machines to work in place of human hands', { town: 200000, importance: 3, spread: 2, income: 8000 }),
+  def('gene-medicine', 2042, ['ai', 'antibiotics'], 'cure inherited disease by rewriting the body\'s own code', { town: 200000, importance: 3, spread: 2, income: 9000 }),
+  def('maglev', 2040, ['railways', 'renewables'], 'run trains that float on magnets faster than the old aircraft', { town: 400000, spread: 1.5, income: 10000 }),
+  def('rockets', 2034, ['satellites', 'ai'], 'fly a rocket to orbit and land it to fly again', { town: 200000, importance: 3, spread: 1, income: 7000 }),
+  def('vertical-farming', 2056, ['renewables', 'robotics'], 'raise harvests in towers under lamps, with no field at all', { town: 400000, spread: 2, income: 10000 }),
+  def('fusion', 2062, ['nuclear', 'ai'], 'light a city with the fire of the sun, made on Earth', { town: 300000, importance: 3, spread: 1.2, income: 11000 }),
+  def('climate-engineering', 2055, ['satellites', 'ai'], 'set about cooling the whole planet on purpose', { town: 400000, importance: 3, spread: 1, income: 9000 }),
+  def('arcologies', 2085, ['robotics', 'vertical-farming'], 'raise a whole town inside one building', { town: 1000000, spread: 1.5, income: 18000 }),
+  def('sea-cities', 2074, ['robotics', 'containers'], 'build towns that float on the open sea', { town: 200000, water: 1, spread: 1.5, income: 13000 }),
+  def('neural-links', 2075, ['gene-medicine', 'mobile-phones'], 'join a human mind straight to the network', { town: 500000, importance: 3, spread: 2, income: 15000 }),
+  def('space-colonies', 2092, ['rockets', 'robotics', 'fusion'], 'build homes beyond the Earth where children can be born', { town: 500000, importance: 3, spread: 0.8, income: 17000 }),
 ];
 
 // The wait is the real gap to the latest thing it builds on, so a world at the usual pace keeps

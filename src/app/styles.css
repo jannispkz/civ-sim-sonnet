@@ -286,6 +286,21 @@ button.link:hover:not(:disabled) {
   color: var(--gold);
   font-style: italic;
 }
+.masthead.ahead {
+  border-color: rgba(130, 218, 240, 0.55);
+}
+.masthead.ahead:not(.past) .date-number {
+  color: #a6e6f5;
+}
+.beyond {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 3px;
+  color: #8fd6e8;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
 .age {
   margin-top: 1px;
   color: var(--muted);
@@ -657,6 +672,37 @@ button.key {
 .key i.line-air {
   border-top: 1px solid rgba(255, 255, 255, 0.7);
 }
+.key i.line-maglev {
+  border-top: 2px solid #a371f0;
+}
+.key i.line-space {
+  border-top: 2px dashed #ffb33d;
+}
+.key i.mark {
+  width: 10px;
+  height: 10px;
+}
+.key i.mark-flood {
+  background: #21ccdb;
+}
+.key i.mark-spaceport {
+  background: #ffc238;
+  clip-path: polygon(50% 0, 63% 37%, 100% 50%, 63% 63%, 50% 100%, 37% 63%, 0 50%, 37% 37%);
+  width: 13px;
+  height: 13px;
+}
+.key i.mark-seawall {
+  border: 2px solid #eef7fa;
+  border-radius: 50%;
+}
+.key i.mark-afloat {
+  border: 2px dotted #40edf2;
+  border-radius: 50%;
+}
+.key i.mark-arcology {
+  background: #8547db;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
 .key i.hatch {
   width: 15px;
   background-color: #cdbf78;
@@ -827,6 +873,9 @@ button.key {
 .chart .guide {
   stroke: rgba(239, 231, 216, 0.09);
   vector-effect: non-scaling-stroke;
+}
+.chart .guide.now {
+  stroke: rgba(160, 228, 245, 0.6);
 }
 .chart .axis {
   stroke: rgba(239, 231, 216, 0.25);

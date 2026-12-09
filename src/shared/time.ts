@@ -12,8 +12,12 @@ export function formatYear(year: number): string {
   return y < 1000 ? `${y} CE` : String(y);
 }
 
-/** Watching speed in years per second: about 40 minutes for all of history, slower near today. */
+/**
+ * Watching speed in years per second: about 40 minutes for all of history, slower near today,
+ * and brisk again beyond it, where there is no known end to count down to.
+ */
 export function watchYearsPerSecond(year: number): number {
+  if (year >= TODAY) return 2;
   if (year < -3999) return 16.7;
   if (year < 1) return 8.3;
   if (year < 1500) return 2.8;

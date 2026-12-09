@@ -13,9 +13,9 @@ import { tint, type Rgb } from './layers.ts';
 const RAD = Math.PI / 180;
 
 /** Marker kinds, in the order the marker shader numbers them. */
-export const MARKER_KINDS = ['caravan', 'cart', 'train', 'ship', 'plane'] as const;
-const ROUTE_MARKER: Record<RouteKind, number> = { track: 0, road: 1, rail: 2, sea: 3, air: 4 };
-export const ROUTE_KINDS: readonly RouteKind[] = ['sea', 'track', 'road', 'rail', 'air'];
+export const MARKER_KINDS = ['caravan', 'cart', 'train', 'ship', 'plane', 'pod', 'rocket'] as const;
+const ROUTE_MARKER: Record<RouteKind, number> = { track: 0, road: 1, rail: 2, sea: 3, air: 4, maglev: 5, space: 6 };
+export const ROUTE_KINDS: readonly RouteKind[] = ['sea', 'track', 'road', 'rail', 'air', 'maglev', 'space'];
 
 /** Longitudes made continuous, so that a lane across the date line does not run round the world. */
 export function unwrap(points: ArrayLike<number>): number[] {
@@ -110,6 +110,8 @@ export function routeLine(route: Route): number[] {
   const p = unwrap(route.points);
   // A sea course is found square by square; ships do not turn in right angles.
   if (route.kind === 'sea') return soften(thin(p, 0.4), 2);
+  // The climb to orbit is a curve.
+  if (route.kind === 'space') return soften(p, 2);
   if (route.kind !== 'air' || p.length < 4) return p;
   const out: number[] = [];
   for (let i = 0; i + 3 < p.length; i += 2) {
@@ -153,9 +155,9 @@ export interface RouteScene {
 }
 
 /** How fast each kind crosses the map, in degrees a second at world zoom. */
-const SPEED = [0.22, 0.3, 0.75, 0.55, 2.6];
+const SPEED = [0.22, 0.3, 0.75, 0.55, 2.6, 1.9, 4];
 /** Markers per degree of route at full traffic. */
-const TRAFFIC = [0.35, 0.5, 0.6, 0.3, 0.05];
+const TRAFFIC = [0.35, 0.5, 0.6, 0.3, 0.05, 0.25, 0.1];
 
 export interface RouteOptions {
   samples: number;
@@ -168,10 +170,10 @@ export interface RouteOptions {
 
 export function buildRoutes(routes: readonly Route[], options: RouteOptions): RouteScene {
   const lines = routes.map(routeLine);
-  const counts: Record<RouteKind, number> = { track: 0, road: 0, rail: 0, sea: 0, air: 0 };
+  const counts: Record<RouteKind, number> = { track: 0, road: 0, rail: 0, sea: 0, air: 0, maglev: 0, space: 0 };
   routes.forEach((r, i) => (counts[r.kind] += Math.max(0, lines[i].length / 2 - 1)));
   const segments = Object.fromEntries(ROUTE_KINDS.map((k) => [k, new Float32Array(counts[k] * 8)])) as Record<RouteKind, Float32Array>;
-  const cursor: Record<RouteKind, number> = { track: 0, road: 0, rail: 0, sea: 0, air: 0 };
+  const cursor: Record<RouteKind, number> = { track: 0, road: 0, rail: 0, sea: 0, air: 0, maglev: 0, space: 0 };
 
   // The heaviest routes get the rows, so that when there are too many the busy ones still move.
   const order = routes.map((_, i) => i).sort((a, b) => routes[b].weight - routes[a].weight);
@@ -204,7 +206,8 @@ export function buildRoutes(routes: readonly Route[], options: RouteOptions): Ro
     if (lines[i].length < 4) continue;
     lengths[row] = resample(lines[i], options.samples, paths, row * options.samples * 2);
     const kind = ROUTE_MARKER[routes[i].kind];
-    wanted[row] = kind === 4 ? 0.6 + routes[i].weight * 2.4 : lengths[row] * TRAFFIC[kind] * (0.25 + routes[i].weight);
+    // Flights and launches go by how busy they are, not by how far they reach.
+    wanted[row] = kind === 4 || kind === 6 ? 0.6 + routes[i].weight * 2.4 : lengths[row] * TRAFFIC[kind] * (0.25 + routes[i].weight);
     total += wanted[row];
   }
 
@@ -225,7 +228,8 @@ export function buildRoutes(routes: readonly Route[], options: RouteOptions): Ro
       const speed = (SPEED[kind] * (0.8 + 0.4 * roll(key, 1))) / lengths[row];
       markers[count * 4] = row;
       markers[count * 4 + 1] = roll(key, 2);
-      markers[count * 4 + 2] = roll(key, 3) < 0.5 ? speed : -speed;
+      // Rockets only ever go up.
+      markers[count * 4 + 2] = kind === 6 || roll(key, 3) < 0.5 ? speed : -speed;
       markers[count * 4 + 3] = kind;
       count++;
     }
@@ -305,7 +309,8 @@ export function placeCities(cities: readonly CityInfo[], year: number, onLand: (
       city,
       lon,
       lat,
-      radius: KIND_RADIUS[kind] + (city.capital ? 0.9 : 0),
+      // Marks of the future need a little room round the symbol.
+      radius: KIND_RADIUS[kind] + (city.capital ? 0.9 : 0) + (futureFlags(city) ? 3 : 0),
       footprint: footprintKm / 111.3,
       minPx: LAST_TIER,
       importance: (city.population + 50) * (city.capital ? 3 : 1) * (city.ruined ? 0.02 : 1),
@@ -326,7 +331,17 @@ export function placeCities(cities: readonly CityInfo[], year: number, onLand: (
       break;
     }
   });
+  // Spaceports show from any height, and coasts that fight the sea from not much closer.
+  for (const p of placed) {
+    if (p.city.spaceport) p.minPx = 0;
+    else if (p.city.seawall || p.city.afloat) p.minPx = Math.min(p.minPx, 6.5);
+  }
   return placed;
+}
+
+/** Bits 16 to 128 of a settlement sprite: afloat, behind a sea wall, an arcology, a spaceport. */
+function futureFlags(c: CityInfo): number {
+  return (c.afloat ? 16 : 0) | (c.seawall ? 32 : 0) | (c.arcology ? 64 : 0) | (c.spaceport ? 128 : 0);
 }
 
 /** Twelve floats an instance, as the sprite shader reads them. */
@@ -339,7 +354,7 @@ export function citySprites(placed: readonly PlacedCity[], out: Float32Array): n
     out[o + 2] = p.radius;
     out[o + 3] = p.footprint;
     out[o + 4] = KIND_INDEX[c.kind];
-    out[o + 5] = (c.capital ? 1 : 0) | (c.port ? 2 : 0) | (c.walled ? 4 : 0) | (c.ruined ? 8 : 0);
+    out[o + 5] = (c.capital ? 1 : 0) | (c.port ? 2 : 0) | (c.walled ? 4 : 0) | (c.ruined ? 8 : 0) | futureFlags(c);
     out[o + 6] = roll(c.id, 5);
     out[o + 7] = p.minPx;
     out[o + 8] = out[o + 9] = out[o + 10] = out[o + 11] = 0;
@@ -429,6 +444,8 @@ export class CellPacker {
   /** War, plague, famine, wealth. */
   readonly social = new Uint8Array(CELLS * 4);
   readonly density = new Uint8Array(CELLS);
+  /** Share under the risen sea, and how far the ways of the future have taken hold. Zero before today. */
+  readonly ahead = new Uint8Array(CELLS * 2);
   readonly polity = new Uint16Array(CELLS);
   readonly category = new Uint16Array(CELLS);
   private readonly logArea: Float32Array;
@@ -487,6 +504,18 @@ export class CellPacker {
     }
     this.spread(out, 4);
     this.spread(density, 1);
+  }
+
+  packAhead(snapshot: WorldSnapshot): void {
+    const { flood, advanced } = snapshot.cells;
+    const out = this.ahead;
+    const land = this.layers.land;
+    for (let i = 0; i < land.length; i++) {
+      const c = land[i];
+      out[c * 2] = flood ? flood[c] : 0;
+      out[c * 2 + 1] = advanced ? advanced[c] : 0;
+    }
+    this.spread(out, 2);
   }
 
   packIds(source: Uint16Array, into: Uint16Array): void {

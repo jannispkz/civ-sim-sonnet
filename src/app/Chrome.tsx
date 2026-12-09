@@ -1,6 +1,6 @@
 /** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
 import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, tint, type Layer } from '../atlas/layers.ts';
-import { formatYear } from '../shared/time.ts';
+import { TODAY, formatYear } from '../shared/time.ts';
 import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { count } from './format.ts';
 import { useStore } from './hooks.ts';
@@ -23,18 +23,30 @@ export function Masthead({ session }: { session: Session }) {
   const stats = session.shown.stats;
   const past = session.replay !== null;
   const active = past ? 'paused' : session.status.pace;
+  const future = year > TODAY + 0.5 ? session.shown.future : undefined;
   return (
-    <div class={`masthead panel${past ? ' past' : ''}`} data-tour="date">
+    <div class={`masthead panel${past ? ' past' : ''}${future ? ' ahead' : ''}`} data-tour="date">
       <div class="date">
         <span class="date-number">{number}</span>
         {era.length > 0 && <span class="date-era">{era.join(' ')}</span>}
       </div>
       <div class="age">
-        {ageOf(year)}
+        {ageOf(year, future?.age)}
         <span class="dot" />
         {count(stats.population)} people
         {stats.states > 0 ? ` in ${stats.states} ${stats.states === 1 ? 'state' : 'states'}` : ''}
       </div>
+      {future && (
+        <div class="beyond">
+          <span>Sea +{future.seaRise.toFixed(1)} m</span>
+          <span>
+            {stats.warming >= 0 ? '+' : ''}
+            {stats.warming.toFixed(1)} °C
+          </span>
+          {future.moon > 0 && <span>Moon {count(future.moon)}</span>}
+          {future.mars > 0 && <span>Mars {count(future.mars)}</span>}
+        </div>
+      )}
       {past ? (
         <div class="pace">
           <button class="primary small" onClick={() => session.leaveReplay(true)}>
@@ -51,7 +63,7 @@ export function Masthead({ session }: { session: Session }) {
               </button>
             ))}
           </div>
-          <span class="pace-name">{session.status.finished && active === 'paused' ? 'Today' : PACES.find((p) => p.pace === active)?.doing}</span>
+          <span class="pace-name">{session.status.finished && active === 'paused' && year < TODAY + 0.5 ? 'Today' : PACES.find((p) => p.pace === active)?.doing}</span>
         </div>
       )}
     </div>
@@ -133,15 +145,24 @@ export function tally(session: Session, kind: CardKind): [number, number][] {
   return ranked;
 }
 
-const LINE_NAMES: Record<RouteKind, string> = { track: 'Track', road: 'Road', rail: 'Railway', sea: 'Sea lane', air: 'Flight' };
+const LINE_NAMES: Record<RouteKind, string> = { track: 'Track', road: 'Road', rail: 'Railway', sea: 'Sea lane', air: 'Flight', maglev: 'Maglev', space: 'To orbit' };
 
 function kindsOfRoute(snapshot: WorldSnapshot): RouteKind[] {
   const seen = new Set<RouteKind>();
-  for (const route of snapshot.routes) {
-    seen.add(route.kind);
-    if (seen.size === 5) break;
-  }
-  return (['track', 'road', 'rail', 'sea', 'air'] as const).filter((k) => seen.has(k));
+  for (const route of snapshot.routes) seen.add(route.kind);
+  return (['track', 'road', 'rail', 'sea', 'air', 'maglev', 'space'] as const).filter((k) => seen.has(k));
+}
+
+/** The signs of the future that are on the map just now. */
+function futureMarks(snapshot: WorldSnapshot): [string, string][] {
+  if (!snapshot.future) return [];
+  const out: [string, string][] = [];
+  if (snapshot.future.seaRise > 0.2) out.push(['flood', 'Lost to the sea']);
+  if (snapshot.cities.some((c) => c.spaceport)) out.push(['spaceport', 'Spaceport']);
+  if (snapshot.cities.some((c) => c.seawall)) out.push(['seawall', 'Sea wall']);
+  if (snapshot.cities.some((c) => c.afloat)) out.push(['afloat', 'Floating city']);
+  if (snapshot.cities.some((c) => c.arcology)) out.push(['arcology', 'Arcology']);
+  return out;
 }
 
 /** Ranked legends are counted afresh at most this often, however fast snapshots arrive. */
@@ -223,6 +244,7 @@ export function Legend({ session }: { session: Session }) {
     );
   } else {
     const lines = kindsOfRoute(session.shown);
+    const marks = futureMarks(session.shown);
     body = (
       <div class="legend-keys">
         <span class="key">
@@ -237,6 +259,12 @@ export function Legend({ session }: { session: Session }) {
           <i style={{ background: '#b3a797' }} />
           Built up
         </span>
+        {marks.map(([mark, name]) => (
+          <span key={mark} class="key">
+            <i class={`mark mark-${mark}`} />
+            {name}
+          </span>
+        ))}
         {lines.map((kind) => (
           <span key={kind} class="key">
             <i class={`line line-${kind}`} />

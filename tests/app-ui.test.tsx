@@ -4,16 +4,17 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { openPage } from './dom.ts';
+import type { HistoryClient } from '../src/shared/world.ts';
 
 const page = openPage(1280, 720);
 const { render } = await import('preact');
 const { App } = await import('../src/app/App.tsx');
-const { Shell } = await import('../src/app/session.ts');
+const { Session, Shell } = await import('../src/app/session.ts');
 const { memoryVault } = await import('../src/app/storage.ts');
 const { connect } = await import('../src/history/client.ts');
 const { createRegister } = await import('../src/street/index.ts');
 const { readEarth } = await import('../src/earth/node.ts');
-const { formatYear } = await import('../src/shared/time.ts');
+const { formatYear, TODAY } = await import('../src/shared/time.ts');
 const { secondsAt, yearAtSeconds } = await import('../src/app/timeline.ts');
 
 const earth = readEarth();
@@ -360,6 +361,62 @@ describe('the atlas interface', () => {
     await session().save();
     expect((await vault.list())[0].year).toBe(year + 20);
   }, 60_000);
+
+  test('shows the card about today once, and never over a street', () => {
+    const base = session().live;
+    // A shell of its own, so nothing here lands among the saved worlds of the other tests.
+    const apart = new Shell(earth, memoryVault(), { createHistoryClient: history, createRegister });
+    /** A session over a history that goes wherever the test says. */
+    const at = (year: number) => {
+      let listener: Parameters<HistoryClient['subscribe']>[0] = () => {};
+      const client: { -readonly [K in keyof HistoryClient]: HistoryClient[K] } = {
+        seed: 'test',
+        status: { year, pace: 'paused', finished: year >= TODAY },
+        snapshot: { ...base, year },
+        events: [],
+        subscribe: (f) => ((listener = f), () => {}),
+        setPace(pace) {
+          client.status = { ...client.status, pace };
+        },
+        advanceTo: async () => {},
+        place: () => session().history.place(0),
+        somewhere: async () => 0,
+        save: async () => new Uint8Array(),
+        dispose() {},
+      };
+      const own = new Session(apart, client, createRegister('test'), null);
+      const move = (to: number) => {
+        client.status = { year: to, pace: client.status.pace, finished: to >= TODAY };
+        client.snapshot = { ...base, year: to };
+        listener({ status: client.status, snapshot: client.snapshot });
+      };
+      return { own, move };
+    };
+
+    const once = at(2020);
+    once.move(TODAY);
+    expect(once.own.today).toBe(true);
+    once.own.setPace('watch');
+    expect(once.own.today).toBe(false);
+    once.move(TODAY + 2);
+    once.move(TODAY + 60);
+    expect(once.own.today).toBe(false);
+
+    const near = at(2020);
+    near.own.enterStreet(0);
+    near.move(TODAY);
+    expect(near.own.today).toBe(false);
+    near.own.exitStreet();
+    expect(near.own.today).toBe(true);
+
+    const far = at(2020);
+    far.own.enterStreet(0);
+    far.move(2090);
+    far.own.exitStreet();
+    expect(far.own.today).toBe(false);
+    expect(far.own.sawToday).toBe(true);
+    for (const own of [once.own, near.own, far.own]) own.close();
+  });
 
   test('forgets a saved world when asked', async () => {
     await shell.leave();
