@@ -610,6 +610,13 @@ describe('the atlas interface', () => {
     await page.frames(3);
     expect(find('.herald.you')?.className).toContain('g-meddling');
     expect(session().turning.filter((e) => e.act).map((e) => e.group)).toEqual(['gifts', 'meddling']);
+    // The bar lists what was done, in each family's colour, with a way back from each, long before today.
+    await until(() => session().acts.every((a) => session().checkpoints.list.some((c) => c.step === a.step)) && !session().checkpoints.busy);
+    session().ui.emit();
+    await page.frames(2);
+    expect(all('.powers-done li').map((li) => li.className)).toEqual(['g-gifts', 'g-meddling']);
+    expect(all('.powers-done button.undo').length).toBe(2);
+    expect(find('.powers-done')?.textContent).toContain(session().acts[1].title);
     await shell.leave();
   }, 120_000);
 

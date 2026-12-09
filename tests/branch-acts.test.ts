@@ -8,7 +8,7 @@ import { redo, runForward } from '../src/app/branch.ts';
 import { connect } from '../src/history/client.ts';
 import type { WorkerLike } from '../src/history/protocol.ts';
 import { peek } from '../src/history/save.ts';
-import type { ActRecord, Checkpoint, HistoryClient, Mode } from '../src/shared/world.ts';
+import type { Act, ActRecord, Checkpoint, HistoryClient, Mode } from '../src/shared/world.ts';
 
 const worker = (): WorkerLike => new Worker(new URL('../scripts/history-worker-bun.ts', import.meta.url).href) as unknown as WorkerLike;
 const hashOf = async (client: HistoryClient) => (await client.fingerprint()).hash;
@@ -92,6 +92,108 @@ describe.each<[string, Mode, number, number]>([
       await expect(redo(wrong, record)).rejects.toThrow();
 
       for (const client of [run.parent, fromBefore, fromAfter, farther, early, without, wrong]) client.dispose();
+    },
+    600_000,
+  );
+});
+
+/** A cell of each of two states whose land meets, from a snapshot, by the grid. */
+function touching(client: HistoryClient): [number, number][] {
+  const poly = client.snapshot.cells.polity;
+  const pairs: [number, number][] = [];
+  const seen = new Set<string>();
+  for (let c = 0; c < poly.length - 1440; c++) {
+    const a = poly[c];
+    if (!a) continue;
+    for (const d of [1, 1440]) {
+      const b = poly[c + d];
+      if (!b || b === a || seen.has(`${a}:${b}`)) continue;
+      seen.add(`${a}:${b}`);
+      pairs.push([c, c + d]);
+    }
+  }
+  return pairs;
+}
+
+describe('a branch of a world with a gift and a meddling', () => {
+  test(
+    'before, between and after them, and rebuilt from the seed, it is the world the original was',
+    async () => {
+      const seed = 'hearth';
+      const parent = await connect(worker(), { seed, mode: 'real' });
+      const taken: Checkpoint[] = [];
+      parent.checkpoints((checkpoint) => taken.push(checkpoint));
+      await parent.advanceTo(-1000);
+      // A gift: an art with something under it, taught at the largest town.
+      const city = parent.snapshot.cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+      const options = await parent.teachable(city.cell);
+      const gift = options.find((o) => !o.reason && o.also.length > 0) ?? options.find((o) => !o.reason)!;
+      const teach = await parent.act({ kind: 'teach', cell: city.cell, tech: gift.tech });
+      if (!teach.ok) throw new Error(teach.reason);
+      await parent.advanceTo(teach.record.year + 6);
+      // A meddling with two targets: two states that touch are joined, or failing that set at war.
+      let two: Act | null = null;
+      for (const [a, b] of touching(parent)) {
+        for (const kind of ['merge', 'war'] as const) {
+          const act: Act = { kind, cell: a, other: b };
+          if ((await parent.preview(act)).reason === null) two = act;
+          if (two) break;
+        }
+        if (two) break;
+      }
+      expect(two).not.toBeNull();
+      const atSecond = await parent.fingerprint();
+      const meddle = await parent.act(two!);
+      if (!meddle.ok) throw new Error(meddle.reason);
+      const records = [teach.record as ActRecord, meddle.record as ActRecord];
+      // On past the next checkpoint (one every 400 years in this age, the next at 799 BCE).
+      await parent.advanceTo(-780);
+      const later = await parent.fingerprint();
+      const bytes = await parent.save();
+      expect(peek(bytes).acts.map((a) => a.act.kind)).toEqual(['teach', two!.kind]);
+
+      // Checkpoints just before each act hold only what came before it.
+      const preTeach = taken.find((c) => c.step === teach.record.step)!;
+      const preMeddle = taken.find((c) => c.step === meddle.record.step)!;
+      const after = taken.find((c) => c.step > meddle.record.step)!;
+      expect(peek(preTeach.bytes).acts).toEqual([]);
+      expect(peek(preMeddle.bytes).acts.map((a) => a.act.kind)).toEqual(['teach']);
+      expect(peek(after.bytes).acts.map((a) => a.act.kind)).toEqual(['teach', two!.kind]);
+
+      // From before the gift: both are done again, the two-state one included, and it ends as the original did.
+      const before = await resumed(seed, preTeach.bytes);
+      expect(await runForward(before, preTeach, records, later.year)).toBe(later.year);
+      expect(await hashOf(before)).toBe(later.hash);
+      expect(peek(await before.save()).acts.map((a) => JSON.stringify(a.act))).toEqual(records.map((r) => JSON.stringify(r.act)));
+
+      // Between them, stopping at the meddling's own moment: the gift is there and the meddling is not.
+      const between = await resumed(seed, preTeach.bytes);
+      await runForward(between, preTeach, records, meddle.record.year);
+      expect(peek(await between.save()).acts.map((a) => a.act.kind)).toEqual(['teach']);
+      expect(await hashOf(between)).toBe(atSecond.hash);
+
+      // Undoing the meddling: from the checkpoint just before it, nothing more is done.
+      const undo = await resumed(seed, preMeddle.bytes);
+      await runForward(undo, preMeddle, records, preMeddle.year);
+      expect(await hashOf(undo)).toBe(atSecond.hash);
+      expect(peek(await undo.save()).acts.length).toBe(1);
+
+      // From after both: neither is done twice.
+      const late = await resumed(seed, after.bytes);
+      expect(await runForward(late, after, records, later.year)).toBe(later.year);
+      expect(await hashOf(late)).toBe(later.hash);
+
+      // Rebuilt from the seed, as for a world saved without checkpoints: the acts are done on the way, and the fingerprints agree.
+      const { rebuildPast } = await import('../src/app/rebuild.ts');
+      const { Checkpoints } = await import('../src/app/checkpoints.ts');
+      const { inPlace } = await import('../src/app/squeeze.ts');
+      const session = { history: parent, seed, mode: 'real' as Mode, acts: records, checkpoints: new Checkpoints(inPlace), rebuilding: null as unknown, ui: { emit() {} } };
+      const shell = { sources: { createHistoryClient: (options: { seed: string; mode?: Mode }) => connect(worker(), options) }, codec: inPlace, session };
+      await rebuildPast(shell as never, session as never);
+      expect(session.rebuilding).toBeNull();
+      expect(session.checkpoints.list.some((c) => c.step === meddle.record.step)).toBe(true);
+
+      for (const client of [parent, before, between, undo, late]) client.dispose();
     },
     600_000,
   );

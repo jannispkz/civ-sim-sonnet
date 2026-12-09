@@ -240,6 +240,19 @@ describe('comparing two worlds', () => {
     expect(verdict(c)).toBe('Only the original had a smaller meteor (300 CE), but in 500 CE the two worlds are still close.');
   });
 
+  test('words gifts and meddling from their own titles, keeping the names of states', async () => {
+    const merge: ActRecord = { act: { kind: 'merge', cell: 1, other: 2 }, year: 300, step: 100, title: 'Riru joined to Reda', result: 'x', event: 1 };
+    const teach: ActRecord = { act: { kind: 'teach', cell: 1, tech: 'printing' }, year: 300, step: 100, title: 'Printing given to Divul', result: 'x', event: 1 };
+    const war: ActRecord = { act: { kind: 'war', cell: 1, other: 2 }, year: 300, step: 100, title: 'Reda set against Kagon', result: 'x', event: 1 };
+    expect(actsIn([merge])).toBe('one: Riru joined to Reda');
+    expect(actsIn([teach, war])).toBe('2, the first printing given to Divul');
+    const c = await compare({ ...side('o', 500, () => 100e6), acts: [teach] }, { ...side('b', 500, () => 100e6), acts: [teach, war] }, 500);
+    expect(verdict(c)).toBe('Only the branch had Reda set against Kagon (300 CE), but in 500 CE the two worlds are still close.');
+    // The same two-state act aimed at other places is not the same act.
+    const elsewhere = await compare({ ...side('o', 500, () => 100e6), acts: [war] }, { ...side('b', 500, () => 100e6), acts: [{ ...war, act: { kind: 'war', cell: 1, other: 3 } }] }, 500);
+    expect(verdict(elsewhere)).toContain('Only the original had Reda set against Kagon');
+  });
+
   test('puts numbers in words', () => {
     expect(roughly(2e9)).toBe('two billion');
     expect(roughly(1.4e9)).toBe('1.4 billion');

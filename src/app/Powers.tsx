@@ -1,6 +1,7 @@
 /** The user's powers: the bar above the timeline, the hint while aiming, and the card that asks before it is done. */
 import { GREAT_NAMES, GREATNESS_LIST, METEOR_SIZES, PLAGUE_SEVERITIES, SEA_STEPS, SEA_TOP } from '../shared/acts.ts';
 import type { MeteorSize, PlagueSeverity, TeachOption } from '../shared/world.ts';
+import { ActList } from './ActList.tsx';
 import { useStore } from './hooks.ts';
 import { GROUPS, POWERS, consequences, groupOf, previewLines, reachLine } from './powers.ts';
 import type { Session } from './session.ts';
@@ -49,6 +50,12 @@ export function PowerBar({ session }: { session: Session }) {
           </p>
         )}
         {!off && !aiming && !session.plan && <p class="powers-hint">{session.live.wild ? 'Choose a power.' : 'Choose a power. The first one ends the steering of history: from then on the world goes its own way.'}</p>}
+        {!aiming && !session.plan && session.acts.length > 0 && (
+          <section class="turns acts powers-done" aria-label="What you did">
+            <h3>What you did{session.acts.length > 3 ? `, the last 3 of ${session.acts.length}` : ''}</h3>
+            <ActList session={session} last={3} />
+          </section>
+        )}
       </div>
     </>
   );

@@ -1421,6 +1421,35 @@ kbd {
 .powers-note {
   color: #f3b7a8;
 }
+/* The last few acts, on the bar, each with a way back. */
+.powers-done {
+  margin: 6px 4px 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--edge);
+}
+.powers-done h3 {
+  margin: 0 0 3px;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.powers-done ul {
+  flex-direction: column;
+  gap: 1px;
+}
+.powers-done li {
+  font-size: 13px;
+}
+.powers-done button.link {
+  font-size: 13px;
+}
+.turns button.link.undo {
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration-color: rgba(181, 169, 147, 0.35);
+}
 .power-card {
   width: min(500px, 100%);
   max-height: calc(100vh - 340px);
