@@ -617,6 +617,13 @@ describe('the atlas interface', () => {
     expect(all('.powers-done li').map((li) => li.className)).toEqual(['g-gifts', 'g-meddling']);
     expect(all('.powers-done button.undo').length).toBe(2);
     expect(find('.powers-done')?.textContent).toContain(session().acts[1].title);
+    // Both were done at one step, the world being paused. Undoing the war keeps the gift.
+    expect(session().acts[0].step).toBe(session().acts[1].step);
+    const before = session().id;
+    all('.powers-done button.undo')[1].click();
+    await until(() => session().id !== before, 120_000);
+    await page.frames(3);
+    expect(session().acts.map((a) => a.act.kind)).toEqual(['teach']);
     await shell.leave();
   }, 120_000);
 

@@ -58,6 +58,16 @@ export async function runForward(client: HistoryClient, from: { step: number }, 
   return client.status.year;
 }
 
+/**
+ * Undoing one act of several done at the same step. There is one checkpoint for a step, taken
+ * before the first act at it, so a branch from it lacks all of them; the ones done before the act
+ * being undone, in the order they were done, are done again. The history must stand at that step.
+ */
+export async function redoBefore(client: HistoryClient, acts: readonly ActRecord[], undone: ActRecord): Promise<void> {
+  const at = acts.findIndex((a) => a.step === undone.step && a.event === undone.event);
+  for (const record of acts.slice(0, Math.max(0, at))) if (record.step === undone.step) await redo(client, record);
+}
+
 /** The packed bytes of a checkpoint, from memory or from the vault. */
 async function unpack(shell: Shell, ref: CheckpointRef): Promise<Uint8Array> {
   const packed = ref.bytes ?? (await shell.vault.blob(ref.blob));
@@ -98,18 +108,19 @@ export async function branchFromHere(shell: Shell): Promise<Session | null> {
 
 /**
  * Makes a branch from the exact moment a checkpoint holds, which is how an act is undone: the
- * checkpoint taken just before it has none of it, and the branch stops at once, doing no act.
+ * checkpoint taken just before it has none of it, and the branch stops at once. Given the act
+ * being undone, the acts done at that same step before it are done again, so only it is undone.
  */
-export async function branchFromCheckpoint(shell: Shell, from: CheckpointRef): Promise<Session | null> {
+export async function branchFromCheckpoint(shell: Shell, from: CheckpointRef, undone?: ActRecord): Promise<Session | null> {
   const parent = shell.session;
   if (!parent || shell.progress) return null;
-  return makeBranch(shell, parent, from.year, from);
+  return makeBranch(shell, parent, from.year, from, undone ?? null);
 }
 
 /** The checkpoint taken just before an act, if the world still has it. */
 export const beforeAct = (session: Session, record: ActRecord): CheckpointRef | null => session.checkpoints.list.find((c) => c.step === record.step) ?? null;
 
-async function makeBranch(shell: Shell, parent: Session, year: number, exact: CheckpointRef | null): Promise<Session | null> {
+async function makeBranch(shell: Shell, parent: Session, year: number, exact: CheckpointRef | null, undone: ActRecord | null = null): Promise<Session | null> {
   let client: HistoryClient | undefined;
   try {
     await parent.checkpoints.settled();
@@ -125,6 +136,7 @@ async function makeBranch(shell: Shell, parent: Session, year: number, exact: Ch
     let at: number;
     try {
       at = await runForward(running, from, ofParent(parent), year);
+      if (undone) await redoBefore(running, ofParent(parent), undone);
     } finally {
       stop();
     }

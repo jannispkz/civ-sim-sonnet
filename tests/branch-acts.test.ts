@@ -4,7 +4,7 @@
  * world it came from stood (the same hash). A checkpoint is taken just before every act.
  */
 import { describe, expect, test } from 'bun:test';
-import { redo, runForward } from '../src/app/branch.ts';
+import { redo, redoBefore, runForward } from '../src/app/branch.ts';
 import { connect } from '../src/history/client.ts';
 import type { WorkerLike } from '../src/history/protocol.ts';
 import { peek } from '../src/history/save.ts';
@@ -130,6 +130,11 @@ describe('a branch of a world with a gift and a meddling', () => {
       const gift = options.find((o) => !o.reason && o.also.length > 0) ?? options.find((o) => !o.reason)!;
       const teach = await parent.act({ kind: 'teach', cell: city.cell, tech: gift.tech });
       if (!teach.ok) throw new Error(teach.reason);
+      // A second gift at the very same step, as when the world is paused: both share the one checkpoint before them.
+      const withTeach = await parent.fingerprint();
+      const send = await parent.act({ kind: 'send', cell: city.cell, role: 'genius' });
+      if (!send.ok) throw new Error(send.reason);
+      expect(send.record.step).toBe(teach.record.step);
       await parent.advanceTo(teach.record.year + 6);
       // A meddling with two targets: two states that touch are joined, or failing that set at war.
       let two: Act | null = null;
@@ -145,20 +150,20 @@ describe('a branch of a world with a gift and a meddling', () => {
       const atSecond = await parent.fingerprint();
       const meddle = await parent.act(two!);
       if (!meddle.ok) throw new Error(meddle.reason);
-      const records = [teach.record as ActRecord, meddle.record as ActRecord];
+      const records = [teach.record as ActRecord, send.record as ActRecord, meddle.record as ActRecord];
       // On past the next checkpoint (one every 400 years in this age, the next at 799 BCE).
       await parent.advanceTo(-780);
       const later = await parent.fingerprint();
       const bytes = await parent.save();
-      expect(peek(bytes).acts.map((a) => a.act.kind)).toEqual(['teach', two!.kind]);
+      expect(peek(bytes).acts.map((a) => a.act.kind)).toEqual(['teach', 'send', two!.kind]);
 
       // Checkpoints just before each act hold only what came before it.
       const preTeach = taken.find((c) => c.step === teach.record.step)!;
       const preMeddle = taken.find((c) => c.step === meddle.record.step)!;
       const after = taken.find((c) => c.step > meddle.record.step)!;
       expect(peek(preTeach.bytes).acts).toEqual([]);
-      expect(peek(preMeddle.bytes).acts.map((a) => a.act.kind)).toEqual(['teach']);
-      expect(peek(after.bytes).acts.map((a) => a.act.kind)).toEqual(['teach', two!.kind]);
+      expect(peek(preMeddle.bytes).acts.map((a) => a.act.kind)).toEqual(['teach', 'send']);
+      expect(peek(after.bytes).acts.map((a) => a.act.kind)).toEqual(['teach', 'send', two!.kind]);
 
       // From before the gift: both are done again, the two-state one included, and it ends as the original did.
       const before = await resumed(seed, preTeach.bytes);
@@ -169,14 +174,26 @@ describe('a branch of a world with a gift and a meddling', () => {
       // Between them, stopping at the meddling's own moment: the gift is there and the meddling is not.
       const between = await resumed(seed, preTeach.bytes);
       await runForward(between, preTeach, records, meddle.record.year);
-      expect(peek(await between.save()).acts.map((a) => a.act.kind)).toEqual(['teach']);
+      expect(peek(await between.save()).acts.map((a) => a.act.kind)).toEqual(['teach', 'send']);
       expect(await hashOf(between)).toBe(atSecond.hash);
 
       // Undoing the meddling: from the checkpoint just before it, nothing more is done.
       const undo = await resumed(seed, preMeddle.bytes);
       await runForward(undo, preMeddle, records, preMeddle.year);
       expect(await hashOf(undo)).toBe(atSecond.hash);
-      expect(peek(await undo.save()).acts.length).toBe(1);
+      expect(peek(await undo.save()).acts.length).toBe(2);
+
+      // Undoing the second of two acts at one step: the first is done again, and only the second is gone.
+      const second = await resumed(seed, preTeach.bytes);
+      await runForward(second, preTeach, records, preTeach.year);
+      expect(peek(await second.save()).acts).toEqual([]);
+      await redoBefore(second, records, records[1]);
+      expect(peek(await second.save()).acts.map((a) => a.act.kind)).toEqual(['teach']);
+      expect(await hashOf(second)).toBe(withTeach.hash);
+      // Undoing the first: nothing is done again.
+      const first = await resumed(seed, preTeach.bytes);
+      await redoBefore(first, records, records[0]);
+      expect(peek(await first.save()).acts).toEqual([]);
 
       // From after both: neither is done twice.
       const late = await resumed(seed, after.bytes);
@@ -193,7 +210,7 @@ describe('a branch of a world with a gift and a meddling', () => {
       expect(session.rebuilding).toBeNull();
       expect(session.checkpoints.list.some((c) => c.step === meddle.record.step)).toBe(true);
 
-      for (const client of [parent, before, between, undo, late]) client.dispose();
+      for (const client of [parent, before, between, undo, late, second, first]) client.dispose();
     },
     600_000,
   );

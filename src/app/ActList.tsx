@@ -31,7 +31,7 @@ export function ActList({ session, last, leave }: { session: Session; last: numb
                 title="Start a new world from the moment just before you did this, and leave this one as it is"
                 onClick={() => {
                   leave?.();
-                  void branchFromCheckpoint(session.shell, before);
+                  void branchFromCheckpoint(session.shell, before, record);
                 }}
               >
                 Undo: branch from just before it
