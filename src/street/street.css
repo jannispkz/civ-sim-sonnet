@@ -293,7 +293,9 @@
   font-size: 12px;
   color: #64705f;
   margin-top: 5px;
-  text-transform: capitalize;
+}
+.hs-person-id p::first-letter {
+  text-transform: uppercase;
 }
 .hs-tabs {
   gap: 4px;

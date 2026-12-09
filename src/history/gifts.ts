@@ -417,7 +417,7 @@ function farewell(w: World, g: Sent, name: string, cell: number): void {
     if (pol.drive) delete pol.drive;
     const now = pol.ended ? 0 : provincesOf(w, pol);
     const gain = now - g.start;
-    w.log('person', 2, pol.ended ? `${name} dies, and ${pol.name}, which they led through ${g.wars} ${g.wars === 1 ? 'war' : 'wars'}, no longer stands.` : `${name} dies. ${pol.name} holds ${group(now)} provinces now, ${gain >= 0 ? `${group(gain)} more` : `${group(-gain)} fewer`} than when they took command, after ${g.wars} ${g.wars === 1 ? 'war' : 'wars'}.`, cell);
+    w.log('person', 2, pol.ended ? `${name} dies, and ${pol.name}, which they led through ${g.wars} ${g.wars === 1 ? 'war' : 'wars'}, no longer stands.` : `${name} dies. ${pol.name} holds ${group(now)} provinces now, ${gain === 0 ? 'as many as' : gain > 0 ? `${group(gain)} more than` : `${group(-gain)} fewer than`} when they took command, after ${g.wars} ${g.wars === 1 ? 'war' : 'wars'}.`, cell);
   } else {
     const faith = s.faiths[g.faith - 1];
     const meta = s.faithMeta[g.faith - 1];
