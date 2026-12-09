@@ -134,15 +134,21 @@ function succession(w: World): void {
   for (const id of s.alive) {
     const pol = s.polities[id - 1];
     if (pol.ended || s.year < pol.rulerDies) continue;
-    if (pol.rulerId) s.notables[pol.rulerId - 1].dies = Math.min(s.notables[pol.rulerId - 1].dies, s.year + (ELECTED.includes(pol.government) ? 20 : 0));
-    const old = pol.ruler;
-    crown(w, pol);
-    if (ELECTED.includes(pol.government) || pol.government === 'colony') continue;
-    // Thrones do not always pass quietly, least of all among the tribes.
-    const shock = (pol.government === 'tribe' ? 0.25 : 0.12) * w.roll(SALT_RULER, id);
-    pol.stability = Math.max(0.02, pol.stability - shock);
-    if (pol.hailed && shock > 0.08) w.log('person', 1, `${old} of ${pol.name} dies; ${pol.ruler} takes the throne against rivals.`, w.cellOfProvince(pol.capital));
+    succeed(w, pol);
   }
+}
+
+/** The ruler is gone, and the state takes another. */
+export function succeed(w: World, pol: Polity): void {
+  const s = w.s;
+  if (pol.rulerId) s.notables[pol.rulerId - 1].dies = Math.min(s.notables[pol.rulerId - 1].dies, s.year + (ELECTED.includes(pol.government) ? 20 : 0));
+  const old = pol.ruler;
+  crown(w, pol);
+  if (ELECTED.includes(pol.government) || pol.government === 'colony') return;
+  // Thrones do not always pass quietly, least of all among the tribes.
+  const shock = (pol.government === 'tribe' ? 0.25 : 0.12) * w.roll(SALT_RULER, pol.id);
+  pol.stability = Math.max(0.02, pol.stability - shock);
+  if (pol.hailed && shock > 0.08) w.log('person', 1, `${old} of ${pol.name} dies; ${pol.ruler} takes the throne against rivals.`, w.cellOfProvince(pol.capital));
 }
 
 function uses(w: World, pol: Polity, tech: number): boolean {

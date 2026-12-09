@@ -64,6 +64,16 @@ export function mourn(w: World): void {
   s.living.length = kept;
 }
 
+/** Takes a notable at once, between two steps, so that the page need not wait for the next one to know. */
+export function perish(w: World, id: number): void {
+  const s = w.s;
+  const record = s.notables[id - 1];
+  if (!record || record.died !== -1) return;
+  record.dies = s.year;
+  record.died = deathYear(s.year);
+  s.living = s.living.filter((other) => other !== id);
+}
+
 export function kill(w: World, id: number): void {
   const record = w.s.notables[id - 1];
   if (record && record.died === -1) record.dies = w.s.year;

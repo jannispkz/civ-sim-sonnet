@@ -112,7 +112,9 @@ each in a colour of its own.
 
 - **Wrath** (coral): a meteor (a city, a country, or an extinction), a supervolcano, a plague
   (you pick patient zero and how bad it is), an earthquake, a deluge, raising or lowering the
-  sea, and fire from the sky on one city.
+  sea, and fire from the sky on one city. Whoever history remembers in a smitten city, or at the
+  heart of a meteor or a supervolcano, dies in the fire, and so does a ruler who held court there.
+  Their states take new rulers, and the chronicle says who died.
 - **Gifts** (green): teach a people an invention, or hand back an art the world has lost. The
   gift brings the arts under it that the place lacks, at most five in all, and then spreads as
   any art does. A first printing from your hand does not bring its age at once: the new states of
