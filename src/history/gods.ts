@@ -691,7 +691,7 @@ const smite: Power<Extract<Act, { kind: 'smite' }>> = {
     w.income[p] *= 0.7;
     const years = Math.round(w.ashUntil[p] - w.s.year);
     const sky = w.s.techFirst[T.nuclear] !== null ? 'Fire brighter than any bomb falls' : 'Fire falls out of a clear sky';
-    return { title: `Fire on ${name}`, deed: `You smote ${name}. ${sky} on its ${round(size)} people.`, lasts: [`The ground there stays burnt and barren for about ${years} years.`], cell };
+    return { title: `Fire on ${name}`, deed: `You smote ${name}. ${sky} on its ${round(size)} people and the country round about.`, lasts: [`The ground there stays burnt and barren for about ${years} years.`], cell };
   },
 };
 

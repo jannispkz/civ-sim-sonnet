@@ -7,7 +7,7 @@
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import type { ActRecord, HistoryClient } from '../shared/world.ts';
 import type { Keyframe } from './keyframes.ts';
-import type { SeriesData } from './series.ts';
+import { withPresent, type SeriesData } from './series.ts';
 import { Session, type Shell } from './session.ts';
 import { noRoom, type CheckpointRef, type SavedWorld } from './storage.ts';
 
@@ -167,7 +167,7 @@ async function describe(shell: Shell, parent: Session, client: HistoryClient, at
   const stats = client.snapshot.stats;
   return {
     meta: { id, seed: parent.seed, mode, year: at, population: stats.population, states: stats.states, finished: client.status.finished, savedAt: Date.now(), parent: { id: parent.id, year: at } },
-    data: { id, history: await client.save(), register: parent.register.serialize(), series: past.series, view: { ...view }, layer: parent.layer, sawToday: client.status.finished },
+    data: { id, history: await client.save(), register: parent.register.serialize(), series: withPresent(past.series, at, stats), view: { ...view }, layer: parent.layer, sawToday: client.status.finished },
     frames: past.frames,
     routes: past.routes,
     checkpoints: parent.checkpoints.upTo(at),

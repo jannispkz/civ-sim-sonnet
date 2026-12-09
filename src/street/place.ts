@@ -1,4 +1,4 @@
-import type { Earth } from '../shared/earth.ts';
+import { BIOME_NAMES, type Earth } from '../shared/earth.ts';
 import { cellLat } from '../shared/grid.ts';
 import { hashString, mix, roll } from '../shared/rng.ts';
 import type { ChronicleEvent, PlaceContext } from '../shared/world.ts';
@@ -131,6 +131,24 @@ export function conditions(place: PlaceContext, earth: Earth, offset = 0): Weath
 }
 
 const SPREAD = [[1.7, 5.5], [2.3, 8], [3, 11.5], [3.7, 15], [4.3, 18.5], [5, 22], [6, 26], [7, 30]];
+
+/**
+ * The first two things the street's header says of a place: what has become of it, and how many
+ * live there. The crowd is drawn from everyone in the district, so a town with nobody left in it
+ * says who is round about, not "nobody".
+ */
+export function townLine(place: PlaceContext, ground: Ground): [string, string] {
+  const town = place.settlement;
+  const said = (n: number) => Math.round(n).toLocaleString('en-US') + ' people';
+  // A wild world says what has happened to a town. Only a town that took fire itself was bombed or
+  // burnt; ash from elsewhere (a rock, a mountain, a neighbour's bomb) leaves poisoned ground.
+  const what = ground.scorch > 0.5
+    ? place.wild!.struck ? 'Burnt' : place.wild!.burnt >= 0 ? 'Bombed' : 'Poisoned ground'
+    : place.wild && town?.ruined ? 'Ruins' : town?.kind || BIOME_NAMES[ground.biome];
+  const here = town?.population ?? place.population;
+  return [what, here >= 1 ? said(here) : place.population >= 1 ? said(place.population) + ' round about' : 'nobody'];
+}
+
 /** How far the streets reach for a settlement of a given size, in half steps. */
 export function radiusFor(population: number) {
   const x = Math.log10(Math.max(1, population));

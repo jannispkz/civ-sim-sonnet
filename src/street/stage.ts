@@ -81,11 +81,12 @@ export class Stage {
       : this.place.techniques.includes('pottery')
       ? 'Potter'
       : 'Forager';
-    const notable = this.walkers.find((w) => w.p.notable);
-    // An ordinary life first; the person history remembers is the next one offered.
-    if (this.choice === 1 && notable) {
+    // An ordinary life first; then each person history remembers here, one after another, so that
+    // none of them is out of reach (someone great the user sent comes after the local ruler).
+    const remembered = this.choice > 0 ? this.walkers.filter((w) => w.p.notable)[this.choice - 1] : undefined;
+    if (remembered) {
       this.choice++;
-      return notable.p;
+      return remembered.p;
     }
     // Someone up and about is worth watching; sleepers and the sick are not a first choice.
     // The plan is read by the clock because nobody has taken a step yet when the street opens.

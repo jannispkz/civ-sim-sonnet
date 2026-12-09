@@ -17,7 +17,7 @@ import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type Bar
 import { Series, withPresent } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
-import { alignRegister, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
+import { alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
 export class Store {
@@ -229,6 +229,14 @@ export class Session {
     alignRegister(this.register, this.shell.earth, this.live.acts);
   }
 
+  /** Ages and deaths in the list of followed people go by the world's date, and a notable's by the engine's word. */
+  private datePeople(): void {
+    dateRegister(this.register, this.live.year);
+    askAfterNotables(this.register, this.history).catch((error: unknown) => {
+      if (!this.closed) console.error(error);
+    });
+  }
+
   private onUpdate(update: HistoryUpdate): void {
     this.status = { ...update.status };
     if (update.snapshot) {
@@ -236,8 +244,7 @@ export class Session {
       if ((this.live.acts?.length ?? 0) !== this.alignedActs) this.alignPeople();
       this.series.add(this.live.year, this.live.stats);
       if (this.keyframes.due(this.live.year)) this.keepFrame();
-      // Ages and deaths in the list of followed people go by the world's date.
-      if (this.sheet === 'people') dateRegister(this.register, this.live.year);
+      if (this.sheet === 'people') this.datePeople();
       if (!this.replay) {
         this.show(this.live);
         this.refreshPlace();
@@ -538,7 +545,7 @@ export class Session {
 
   openSheet(sheet: Sheet | null): void {
     this.sheet = this.sheet === sheet ? null : sheet;
-    if (this.sheet === 'people') dateRegister(this.register, this.live.year);
+    if (this.sheet === 'people') this.datePeople();
     this.ui.emit();
   }
 

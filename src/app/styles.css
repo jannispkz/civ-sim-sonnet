@@ -1348,6 +1348,34 @@ kbd {
   }
 }
 
+/* Too narrow for the date, the layers and the tools side by side: the layers go under the tools. Not for phones. */
+@media (min-width: 820px) and (max-width: 1279px) {
+  .top {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: 8px 12px;
+  }
+  .masthead {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+  .toolbar {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+  .top-middle {
+    grid-area: 2 / 2;
+    align-items: flex-end;
+  }
+  .layers {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .side.right {
+    top: 112px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .app * {
     animation: none !important;

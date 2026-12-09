@@ -6,7 +6,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { createEngine, replayActs } from '../src/history/engine.ts';
+import { addNotable, mourn } from '../src/history/people.ts';
 import { EARLY_DEATH_SOONEST, EARLY_DEATH_WITHIN, EXTRA_CHILDREN, LONG_LIFE_JITTER, LONG_LIFE_YEARS } from '../src/shared/acts.ts';
+import { formatYear } from '../src/shared/time.ts';
 import type { Act, ActRecord, FateKind, PlaceContext } from '../src/shared/world.ts';
 import { illYear } from '../src/street/day.ts';
 import { examplePlace } from '../src/street/examples.ts';
@@ -310,4 +312,35 @@ describe('a fate as an act of the history', () => {
     d.advanceTo(-1490);
     expect(d.hash()).not.toBe(a.hash());
   }, 120_000);
+});
+
+describe('a notable who died in 2 BCE', () => {
+  // -1 is both a year and the mark of the living.
+  const buried = () => {
+    const engine = createEngine(earth, 'two-bce');
+    const w = engine.world;
+    w.s.year = -57;
+    const n = addNotable(w, { name: 'Yagui', female: false, role: 'ruler', age: 0, cell: adult.adultCell, polity: 0, deed: 'ruled' });
+    n.dies = -1;
+    w.s.year = 0;
+    mourn(w);
+    return { engine, n };
+  };
+  const act = (id: number): Act => fateAct(adult, 'long-life', { name: 'Yagui', place: '', notable: id });
+
+  test('is dead to the page, and no fate can be laid on them', () => {
+    const { engine, n } = buried();
+    expect(engine.notable(n.id)!.died).not.toBe(-1);
+    expect(formatYear(engine.notable(n.id)!.died)).toBe('2 BCE');
+    expect(engine.act(act(n.id))).toEqual({ ok: false, reason: 'Yagui is dead.' });
+  });
+
+  test('is dead too in a world an older engine saved', () => {
+    const { engine, n } = buried();
+    // As it was written then.
+    n.died = -1;
+    const again = createEngine(earth, 'two-bce', engine.save());
+    expect(formatYear(again.notable(n.id)!.died)).toBe('2 BCE');
+    expect(again.hash()).toBe(engine.hash());
+  });
 });

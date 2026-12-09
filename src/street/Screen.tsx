@@ -9,7 +9,7 @@ import { useMountEffect } from './hooks.ts';
 import { PLAN_NAMES } from './layout.ts';
 import { ageAt, deadAt, type Life, livesAt } from './lives.ts';
 import { LANDMARK_NAMES } from './monuments.ts';
-import { pastOf } from './place.ts';
+import { pastOf, townLine } from './place.ts';
 import { Person } from './Person.tsx';
 import { StreetRegister } from './register.ts';
 import { View } from './renderer.ts';
@@ -410,7 +410,6 @@ function Street(
   const since = gone >= 1 ? gone.toLocaleString('en-US') + (gone === 1 ? ' year' : ' years') + ' since you arrived' : 'Time is racing';
   const crisis = [place.strife.war ? 'War' : null, place.strife.famine ? 'Food shortage' : null, place.strife.plague ? 'Epidemic' : null].filter(Boolean)
     .join(' · ');
-  const people = city?.population ?? place.population;
   const known = ground.camp || ground.ruined || ground.radius <= 0 ? [] : [
     PLAN_NAMES[ground.layout.kind],
     ground.landmark ? 'known for ' + LANDMARK_NAMES[ground.landmark] : null,
@@ -436,9 +435,7 @@ function Street(
           <h1>{title}</h1>
           <p>
             {[
-              // A wild world says what has happened to a town.
-              ground.scorch > 0.5 ? (place.wild?.struck ? 'Burnt' : 'Bombed') : place.wild && city?.ruined ? 'Ruins' : city?.kind || BIOME_NAMES[ground.biome],
-              people >= 1 ? Math.round(people).toLocaleString('en-US') + ' people' : 'nobody',
+              ...townLine(place, ground),
               place.polity?.name || place.culture.name,
               ...known,
             ].filter(Boolean).join(' · ')}

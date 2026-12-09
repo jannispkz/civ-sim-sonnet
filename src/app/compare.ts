@@ -11,7 +11,7 @@ import { formatYear } from '../shared/time.ts';
 import { TECHNIQUES, type ActRecord } from '../shared/world.ts';
 import { count, money } from './format.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { withPresent, type SeriesData, type SeriesKey } from './series.ts';
+import { withPresent, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
 
 export { withPresent };
 import type { Session, Shell } from './session.ts';
@@ -166,18 +166,27 @@ function onlyOne(c: Comparison): { side: 'original' | 'branch'; record: ActRecor
 /** One plain sentence on how the two worlds differ, worked out from the numbers. */
 export function verdict(c: Comparison): string {
   const [a, b] = c.people;
+  const when = formatYear(c.year);
+  const found = difference(c);
   // Worlds that were not done the same things to: say so, with how far apart they are. No cause is claimed.
   const apart = onlyOne(c);
   if (apart) {
-    const title = inSentence(apart.record);
+    const only = `Only the ${apart.side} had ${inSentence(apart.record)} (${formatYear(apart.record.year)})`;
     const gap = (b - a) / Math.max(a, b, 1);
-    const people = Math.abs(gap) >= 0.02 ? `, and in ${formatYear(c.year)} the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people` : `, but in ${formatYear(c.year)} the two worlds are still close`;
+    if (Math.abs(gap) >= 0.02) return `${only}, and in ${when} the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people.`;
+    // As many people, but not otherwise alike: say how, and do not call them close.
+    if (found) return `${only}. ${found}`;
     // A fate on someone history does not remember changes their life, not the world.
-    if (apart.record.act.kind === 'fate' && apart.record.act.notable === undefined && Math.abs(gap) < 0.02) {
-      return `Only the ${apart.side} had ${title} (${formatYear(apart.record.year)}). That changed one life; in ${formatYear(c.year)} the two worlds are otherwise close.`;
-    }
-    return `Only the ${apart.side} had ${title} (${formatYear(apart.record.year)})${people}.`;
+    if (apart.record.act.kind === 'fate' && apart.record.act.notable === undefined) return `${only}. That changed one life; in ${when} the two worlds are otherwise close.`;
+    return `${only}, but in ${when} the two worlds are still close.`;
   }
+  if (found) return found;
+  return Math.abs((b - a) / Math.max(a, b, 1)) < 0.001 && c.lacks.length === 0 ? `The two worlds are still the same in ${when}.` : `The two worlds are close in ${when}: no great difference yet.`;
+}
+
+/** The clearest difference the numbers show, as a sentence, or null where the worlds are close. */
+function difference(c: Comparison): string | null {
+  const [a, b] = c.people;
   const larger = Math.max(a, b, 1);
   const share = (b - a) / larger;
   const when = formatYear(c.year);
@@ -207,7 +216,7 @@ export function verdict(c: Comparison): string {
   const [before, after] = [Math.round(c.states[0]), Math.round(c.states[1])];
   const gap = Math.abs(after - before);
   if (gap >= Math.max(6, 0.12 * Math.max(before, after))) return `The branch has ${gap} ${after < before ? 'fewer' : 'more'} states in ${when}.`;
-  return Math.abs(share) < 0.001 && c.lacks.length === 0 ? `The two worlds are still the same in ${when}.` : `The two worlds are close in ${when}: no great difference yet.`;
+  return null;
 }
 
 export const showStates = (n: number): string => String(Math.round(n));
@@ -256,7 +265,8 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
   const original: Side = {
     name: 'The original',
     present: parent.meta.year,
-    series: parent.data.series,
+    // Samples are years apart: without this one a short comparison has to guess across the branch.
+    series: withSampleOf(parent.data.series, branch.series, session.parent!.year),
     techFirst: peek(parent.data.history).techFirst,
     acts: peek(parent.data.history).acts,
     millionCities: millions(keyframes),

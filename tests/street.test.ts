@@ -3,12 +3,12 @@ import { readEarth } from '../src/earth/node.ts';
 import { createEngine } from '../src/history/engine.ts';
 import { Flag } from '../src/shared/earth.ts';
 import { cellAt } from '../src/shared/grid.ts';
-import type { PlaceContext } from '../src/shared/world.ts';
+import type { HistoryClient, PlaceContext } from '../src/shared/world.ts';
 import { position } from '../src/street/day.ts';
 import { exampleHistory, examplePlace, examples } from '../src/street/examples.ts';
 import { ageAt, deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
-import { conditions, Ground } from '../src/street/place.ts';
-import { createRegister, StreetRegister } from '../src/street/register.ts';
+import { conditions, Ground, townLine } from '../src/street/place.ts';
+import { askAfterNotables, createRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
 import { nextTarget, SPEEDS, yearsPerSecond } from '../src/street/time.ts';
 import { occupation } from '../src/street/work.ts';
@@ -200,6 +200,59 @@ describe('the place and its day', () => {
     const moved = { ...p.notables[0], cell: p.cell + 1 };
     book.observe({ ...p, year: p.year + 1, cell: moved.cell, notables: [moved] });
     expect(book.followed()[0].cell).toBe(moved.cell);
+  });
+
+  test('the followed list hears from the history that a notable has died, with no street open', async () => {
+    const p = examplePlace(2), book = new StreetRegister(p.seed), stage = new Stage(p, earth, book);
+    stage.select(stage.walkers.find((w) => w.p.notable)!.p);
+    let record = { ...p.notables[0] };
+    const history = { notable: async () => record } as unknown as HistoryClient;
+    let told = 0;
+    book.subscribe(() => told++);
+    await askAfterNotables(book, history);
+    expect(told).toBe(0);
+    record = { ...record, died: Math.floor(p.year) + 3 };
+    book.asOf(p.year + 10);
+    expect(book.followed()[0].died).toBe(-1);
+    told = 0;
+    await askAfterNotables(book, history);
+    expect(told).toBe(1);
+    expect(book.followed()[0].died).toBe(record.died);
+    expect(book.followed()[0].note).toStartWith('Died in ');
+  });
+
+  test('"Follow someone" offers every person history remembers in a street, not only the first', () => {
+    const p = examplePlace(2);
+    const [first] = p.notables;
+    const others = [{ ...first, id: first.id + 1, name: 'Deyala' }, { ...first, id: first.id + 2, name: 'Vechun' }];
+    const stage = new Stage({ ...p, notables: [first, ...others] }, earth, new StreetRegister(p.seed));
+    const offered = Array.from({ length: 5 }, () => {
+      const someone = stage.interesting()!;
+      stage.select(someone);
+      return someone;
+    });
+    expect(offered[0].notable).toBeUndefined();
+    expect(offered.slice(1, 4).map((o) => o.name)).toEqual([first.name, 'Deyala', 'Vechun']);
+    expect(offered[4].notable).toBeUndefined();
+  });
+});
+
+describe('the header of a struck town', () => {
+  const base = examplePlace(2);
+  const town = { ...base.settlement!, population: 0, ruined: true };
+  const struck = (wild: Partial<NonNullable<PlaceContext['wild']>>, extra: Partial<PlaceContext> = {}) => {
+    const place: PlaceContext = { ...base, settlement: town, wild: { burnt: -1, fallout: true, dark: false, peak: 90000, ...wild }, ...extra };
+    return townLine(place, new Ground(place, earth));
+  };
+
+  test('does not say nobody while the district\'s people walk its streets', () => {
+    expect(struck({ burnt: 0, struck: true }, { population: 33227 })).toEqual(['Burnt', '33,227 people round about']);
+    expect(struck({ burnt: 0, struck: true }, { population: 0 })).toEqual(['Burnt', 'nobody']);
+  });
+
+  test('speaks of bombs only where one fell', () => {
+    expect(struck({ burnt: 3 })[0]).toBe('Bombed');
+    expect(struck({})[0]).toBe('Poisoned ground');
   });
 });
 

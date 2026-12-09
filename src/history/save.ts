@@ -6,6 +6,7 @@
  * bytes (each padded to 8), in the order the JSON lists them.
  */
 import type { ActRecord } from '../shared/world.ts';
+import { deathYear } from './people.ts';
 import type { Named, World } from './world.ts';
 
 const VERSION = 1;
@@ -53,6 +54,9 @@ export function load(w: World, data: Uint8Array): void {
     const list: (number | null)[] = state[key];
     while (list.length < fresh[key].length) list.push(fresh[key][list.length]);
   }
+  // An older engine wrote a death in 2 BCE as -1, which is what the living carry.
+  const living = new Set<number>(state.living);
+  for (const n of state.notables) if (n.died === -1 && !living.has(n.id)) n.died = deathYear(n.dies);
   w.s = state;
 }
 
