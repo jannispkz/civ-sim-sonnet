@@ -7,6 +7,7 @@ import { MAX_SCALE, wrapLon } from '../atlas/camera.ts';
 import type { Layer, Rgb } from '../atlas/layers.ts';
 import type { Earth } from '../shared/earth.ts';
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
+import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
 import type { ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
@@ -48,6 +49,8 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   famine: [214, 170, 96],
   disaster: [214, 170, 96],
   faith: [150, 200, 255],
+  climate: [80, 220, 230],
+  space: [196, 168, 255],
 };
 const GOLD: Rgb = [255, 214, 107];
 
@@ -176,13 +179,23 @@ export class Session {
       this.absorb(update.events, true);
       this.chronicle.emit();
     }
-    if (this.status.finished && !this.sawToday) {
-      this.sawToday = true;
-      this.today = true;
+    // The card about today does not stay up over a world that has moved on.
+    if (this.today && this.status.year > TODAY + 1) {
+      this.today = false;
       this.ui.emit();
-      void this.save();
     }
+    this.reachToday();
     this.clock.emit();
+  }
+
+  /** The first time history gets to today it is said so, once, and never over a street. */
+  private reachToday(): void {
+    if (!this.status.finished || this.sawToday || this.street) return;
+    this.sawToday = true;
+    // A world that got there and ran on while a street was open has left that day behind.
+    this.today = this.status.year < TODAY + 1;
+    this.ui.emit();
+    void this.save();
   }
 
   private absorb(events: readonly ChronicleEvent[], fresh: boolean): void {
@@ -251,7 +264,13 @@ export class Session {
 
   setPace(pace: Pace): void {
     if (this.replay) this.leaveReplay(false);
-    if (pace !== 'paused') this.lastPace = pace;
+    if (pace !== 'paused') {
+      this.lastPace = pace;
+      if (this.today) {
+        this.today = false;
+        this.ui.emit();
+      }
+    }
     this.history.setPace(pace);
     this.status = { ...this.history.status };
     this.clock.emit();
@@ -560,6 +579,7 @@ export class Session {
     this.street = { cell, follow, meet, pace, view: this.map?.camera.view ?? { lon: cellLon(cell), lat: cellLat(cell), scale: MAX_SCALE } };
     this.dive = null;
     this.sheet = null;
+    this.today = false;
     if (this.map) this.map.motion = 0;
     this.clock.emit();
     this.ui.emit();
@@ -584,6 +604,7 @@ export class Session {
     this.world.emit();
     this.clock.emit();
     this.ui.emit();
+    this.reachToday();
     void this.save();
   }
 

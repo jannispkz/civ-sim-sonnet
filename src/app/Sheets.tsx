@@ -1,6 +1,6 @@
 /** The sheets that open over the middle of the map: statistics, people, shortcuts and the menu. */
 import type { ComponentChildren } from 'preact';
-import { formatYear } from '../shared/time.ts';
+import { TODAY, formatYear } from '../shared/time.ts';
 import { ago, area, count, money, percent } from './format.ts';
 import { useStore } from './hooks.ts';
 import { CloseIcon } from './icons.tsx';
@@ -69,8 +69,8 @@ function Chart({ session, chart }: { session: Session; chart: (typeof CHARTS)[nu
         <strong>{chart.show(now)}</strong>
       </figcaption>
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${chart.title} over time`}>
-        {GUIDES.map((year) => (
-          <line key={year} x1={x(year)} x2={x(year)} y1="0" y2={H} class="guide" />
+        {[...GUIDES, ...(end > TODAY ? [TODAY] : [])].map((year) => (
+          <line key={year} x1={x(year)} x2={x(year)} y1="0" y2={H} class={year === TODAY ? 'guide now' : 'guide'} />
         ))}
         <line x1="0" x2={W} y1={H - 0.5} y2={H - 0.5} class="axis" />
         {years.length > 1 && (
@@ -89,7 +89,7 @@ export function StatsSheet({ session }: { session: Session }) {
   useStore(session.world);
   useStore(session.clock);
   return (
-    <Sheet title="The world in numbers" sub={`${formatYear(session.year)}. Each chart runs from 10,000 BCE to the present, with marks at 4000 BCE, 1 CE, 1500 and 1900.`} onClose={() => session.openSheet(null)} wide>
+    <Sheet title="The world in numbers" sub={`${formatYear(session.year)}. Each chart runs from 10,000 BCE to the present, with marks at 4000 BCE, 1 CE, 1500 and 1900${session.status.year > TODAY + 1 ? ', and a bright one at today' : ''}.`} onClose={() => session.openSheet(null)} wide>
       <div class="charts">
         {CHARTS.map((chart) => (
           <Chart key={chart.key} session={session} chart={chart} />

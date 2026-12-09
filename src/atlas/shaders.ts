@@ -60,6 +60,8 @@ uniform sampler2D uNoise;
 uniform sampler2D uPalette;
 uniform usampler2D uPolity;
 uniform usampler2D uCategory;
+/** Share under the risen sea, and how far the future has taken hold. */
+uniform sampler2D uAhead;
 out vec4 outColor;
 
 const vec2 GRID = vec2(1440.0, 720.0);
@@ -179,6 +181,7 @@ void main() {
   float cleared = max(0.0, base.a - human.g);
   float built = human.b;
   float standing = min(base.a, human.g);
+  vec2 ahead = texture(uAhead, at).rg;
 
   vec3 color;
   if (uLayer == NATURAL) {
@@ -213,6 +216,7 @@ void main() {
     }
     ground = distant;
     vec3 builtTone = mix(vec3(0.69, 0.60, 0.50), vec3(0.70, 0.69, 0.68), uEra);
+    builtTone = mix(builtTone, vec3(0.72, 0.84, 0.92), ahead.g);
     ground = mix(ground, builtTone * (0.92 + (fine.a - 0.5) * 0.3 * fineFade), clamp(built * 1.8, 0.0, 0.85));
     ground = shade > 0.0 ? mix(ground, vec3(1.0, 0.98, 0.92), shade * 0.38) : ground * (1.0 + shade * 0.62);
     color = ground;
@@ -226,9 +230,13 @@ void main() {
     float grain = mix(middle.a, middle.a * 0.45 + fine.a * 0.55, fineFade);
     float edge = 0.92 - 0.74 * lit;
     float points = smoothstep(edge, edge + 0.16, grain) * (0.55 + 1.1 * lit) + pow(lit, 2.2) * 0.35;
-    vec3 lights = vec3(1.0, 0.84, 0.56) * mix(wash, points, midFade) + vec3(1.0, 0.58, 0.24) * glow * glow * 0.8;
+    // The lamps of the future burn cooler and bluer than the old orange ones.
+    float cool = smoothstep(0.1, 0.75, ahead.g);
+    vec3 lamp = mix(vec3(1.0, 0.84, 0.56), vec3(0.66, 0.9, 1.0), cool);
+    vec3 haze = mix(vec3(1.0, 0.58, 0.24), vec3(0.3, 0.6, 1.0), cool);
+    vec3 lights = lamp * mix(wash, points, midFade) + haze * glow * glow * 0.8;
     color = dark + lights;
-    sea = vec3(0.030, 0.043, 0.066) + vec3(1.0, 0.58, 0.24) * glow * 0.12;
+    sea = vec3(0.030, 0.043, 0.066) + haze * glow * 0.12;
     lakeColor = vec3(0.035, 0.05, 0.075);
   } else {
     // Thematic layers sit on pale paper that keeps the relief.
@@ -285,6 +293,14 @@ void main() {
     float row = floor(sp.y / 6.0);
     float dash = (1.0 - smoothstep(0.5, 1.2, abs(fract(sp.y / 6.0) - 0.5) * 6.0)) * step(0.45, fract(sp.x / 11.0 + row * 0.5));
     color = mix(color, vec3(0.42, 0.29, 0.08), dash * famine * 0.75);
+  }
+
+  // Land the sea has taken since today: bright shallow water, with the last dry ground in patches.
+  if (ahead.r > 0.004) {
+    float grain = mix(middle.b, middle.b * 0.5 + fine.b * 0.5, fineFade);
+    float pool = smoothstep(-0.07, 0.07, ahead.r * 1.15 + 0.12 - grain);
+    float drown = smoothstep(0.012, 0.1, ahead.r) * mix(0.88, 0.25 + 0.7 * pool, midFade);
+    color = mix(color, night ? vec3(0.03, 0.34, 0.42) : vec3(0.13, 0.80, 0.86), drown);
   }
 
   color = mix(sea, color, land);
@@ -356,11 +372,11 @@ ${PROJECT}
 /** Route row, phase, speed, kind. */
 layout(location = 0) in vec4 aTrip;
 uniform sampler2D uPaths;
-uniform float uClock[5];
-uniform float uSize[5];
-uniform float uShow[5];
+uniform float uClock[7];
+uniform float uSize[7];
+uniform float uShow[7];
 /** The share of each kind drawn: from far off only some, or they read as noise. */
-uniform float uKeep[5];
+uniform float uKeep[7];
 out vec2 vLocal;
 flat out int vKind;
 out float vAlpha;
@@ -385,8 +401,8 @@ void main() {
 }`;
 
 export const MARKER_FRAGMENT = `${HEAD}
-uniform vec3 uTint[5];
-uniform float uSize[5];
+uniform vec3 uTint[7];
+uniform float uSize[7];
 uniform float uGlow;
 in vec2 vLocal;
 flat in int vKind;
@@ -405,6 +421,12 @@ void main() {
     d = max(d, length(p) - 0.95);
   } else if (vKind == 2) {
     d = max(abs(p.x) - 0.85, abs(p.y) * 2.6 - 0.8);
+  } else if (vKind == 5) {
+    // A capsule on a floating line.
+    d = length(vec2(max(abs(p.x) - 0.5, 0.0), p.y * 1.7)) - 0.42;
+  } else if (vKind == 6) {
+    // A rocket: a pointed body.
+    d = max(abs(p.y) * 2.6 + max(p.x - 0.35, 0.0) * 1.8 - 0.62, max(-p.x, p.x - 0.8));
   } else {
     d = length(p) - 0.62;
   }
@@ -412,6 +434,12 @@ void main() {
   float rim = clamp((0.42 - d) * px * 0.5, 0.0, 1.0);
   vec3 color = mix(vec3(0.10, 0.09, 0.08) * (1.0 - uGlow) + uTint[vKind] * uGlow * 0.4, uTint[vKind], body);
   float alpha = max(body, rim * (0.55 + 0.25 * uGlow)) * vAlpha;
+  if (vKind == 6 && p.x < 0.0) {
+    // And its flame trailing behind.
+    float flame = clamp((0.55 + p.x * 0.6 - abs(p.y) * 3.0) * px * 0.5, 0.0, 1.0) * vAlpha;
+    color = mix(color, mix(vec3(1.0, 0.35, 0.1), vec3(1.0, 0.9, 0.4), 1.0 + p.x), step(alpha, flame));
+    alpha = max(alpha, flame);
+  }
   outColor = vec4(color, 1.0) * alpha;
 }`;
 
@@ -499,7 +527,7 @@ void main() {
   // The map symbol, for when the place is too small on screen to show its streets.
   vec4 symbol;
   {
-    float s = vRadius;
+    float s = vRadius - ((flags & 240) != 0 ? 3.0 * u : 0.0);
     if (vGrown > 0.0) s = min(s, 7.0 * u);
     float d = r - (s - 1.0 * u);
     float a;
@@ -587,6 +615,37 @@ void main() {
   }
 
   vec4 mixed = mix(symbol, town, vGrown);
+
+  // Marks of the future, over the symbol or the streets.
+  if ((flags & 240) != 0 && !ruined) {
+    float edge = vRadius - 1.4 * u;
+    float turn = atan(vLocal.y, vLocal.x);
+    if ((flags & 32) != 0) {
+      // A sea wall: a solid pale ring, dark outside.
+      mixed = mix(mixed, vec4(0.05, 0.22, 0.30, 1.0), ring(r - edge, 3.2 * u));
+      mixed = mix(mixed, vec4(0.93, 0.97, 0.98, 1.0), ring(r - edge, 1.4 * u));
+    }
+    if ((flags & 16) != 0) {
+      // Afloat: a broken ring of bright water.
+      float beads = step(0.35, fract(turn * 1.91));
+      mixed = mix(mixed, vec4(0.04, 0.2, 0.3, 1.0), ring(r - edge, 3.4 * u) * beads);
+      mixed = mix(mixed, vec4(0.25, 0.93, 0.95, 1.0), ring(r - edge, 2.0 * u) * beads);
+    }
+    if ((flags & 64) != 0) {
+      // An arcology: a violet diamond.
+      float d = (abs(vLocal.x) + abs(vLocal.y)) - min(vRadius, 11.0 * u) * 0.82;
+      mixed = mix(mixed, vec4(1.0, 0.98, 1.0, 1.0), fill(d - 1.2 * u));
+      mixed = mix(mixed, vec4(0.52, 0.28, 0.86, 1.0), fill(d + 0.4 * u));
+    }
+    if ((flags & 128) != 0) {
+      // A spaceport: a four pointed star, the largest mark on the map.
+      float arm = min(vRadius, 13.0 * u) + 1.0 * u;
+      float d = (pow(sqrt(abs(vLocal.x)) + sqrt(abs(vLocal.y)), 2.0) - arm) * 0.6;
+      mixed = mix(mixed, vec4(0.20, 0.09, 0.02, 1.0), fill(d - 1.6 * u));
+      mixed = mix(mixed, vec4(1.0, 0.76, 0.22, 1.0), fill(d));
+      mixed = mix(mixed, vec4(1.0, 0.98, 0.9, 1.0), fill(r - 1.6 * u));
+    }
+  }
   outColor = vec4(mixed.rgb, 1.0) * (mixed.a * vAlpha);
 }`;
 

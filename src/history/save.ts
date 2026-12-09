@@ -45,5 +45,12 @@ export function load(w: World, data: Uint8Array): void {
     new Uint8Array(target.buffer, target.byteOffset, bytes).set(data.subarray(at, at + bytes));
     at += pad(bytes);
   }
-  w.s = head.state;
+  // A save from before there were more techniques has shorter lists of them.
+  const state = head.state;
+  const fresh = w.s;
+  for (const key of ['techFirst', 'techReady', 'techRipe'] as const) {
+    const list: (number | null)[] = state[key];
+    while (list.length < fresh[key].length) list.push(fresh[key][list.length]);
+  }
+  w.s = state;
 }

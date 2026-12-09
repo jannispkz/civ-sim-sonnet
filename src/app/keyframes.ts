@@ -4,7 +4,8 @@
  */
 import { Flag, type Earth } from '../shared/earth.ts';
 import { CELLS, cellAreaKm2 } from '../shared/grid.ts';
-import type { Route, WorldSnapshot } from '../shared/world.ts';
+import { TODAY } from '../shared/time.ts';
+import type { CellLayers, Route, WorldSnapshot } from '../shared/world.ts';
 import { routeSignature } from '../atlas/scene.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { secondsAt } from './timeline.ts';
@@ -23,6 +24,10 @@ const STEP_SECONDS = 10;
 const BUDGET = 48 * 1024 * 1024;
 /** Bytes per land cell: density, three ids of two bytes, and six single values. */
 const PER_CELL = 13;
+/** After today two more: the share under the sea and how far the future has taken hold. */
+const PER_CELL_AHEAD = 15;
+/** Years between keyframes after today, where the world changes fast. */
+const AHEAD_YEARS = 8;
 /** Steps of the density byte to each doubling: from one person in 16 km2 up to 150,000 to the km2. */
 const DENSITY_STEPS = 12;
 /** Routes are stored afresh only with every so many keyframes; the frames between show the last set. */
@@ -73,16 +78,17 @@ export class Keyframes {
   due(year: number): boolean {
     if (this.busy) return false;
     const last = this.frames[this.frames.length - 1];
-    return !last || secondsAt(year) - secondsAt(last.year) >= STEP_SECONDS;
+    return !last || secondsAt(year) - secondsAt(last.year) >= STEP_SECONDS || (year > TODAY && year - last.year >= AHEAD_YEARS);
   }
 
   /** Packs the cells of a snapshot, a slice at a time. */
   async pack(snapshot: WorldSnapshot): Promise<Uint8Array> {
     const { cells } = snapshot;
-    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats }));
+    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future }));
     const land = this.land;
     const n = land.length;
-    const out = new Uint8Array(4 + meta.length + n * PER_CELL);
+    const { flood, advanced } = cells;
+    const out = new Uint8Array(4 + meta.length + n * (flood && advanced ? PER_CELL_AHEAD : PER_CELL));
     new DataView(out.buffer).setUint32(0, meta.length, true);
     out.set(meta, 4);
     const base = 4 + meta.length;
@@ -92,6 +98,8 @@ export class Keyframes {
     const smooth = [cells.farmed, cells.forest, cells.urban, cells.light, cells.wealth];
     const before = [0, 0, 0, 0, 0];
     let densityBefore = 0;
+    let floodBefore = 0;
+    let advancedBefore = 0;
     for (let i = 0; i < n; i++) {
       if (i % SLICE === 0 && i > 0) await breathe();
       const c = land[i];
@@ -114,6 +122,12 @@ export class Keyframes {
         before[k] = value;
       }
       out[base + 12 * n + i] = cells.strife[c];
+      if (flood && advanced) {
+        out[base + 13 * n + i] = flood[c] - floodBefore;
+        out[base + 14 * n + i] = advanced[c] - advancedBefore;
+        floodBefore = flood[c];
+        advancedBefore = advanced[c];
+      }
     }
     return out;
   }
@@ -176,7 +190,7 @@ export class Keyframes {
     const land = this.land;
     const n = land.length;
     const base = 4 + length;
-    const cells = {
+    const cells: CellLayers = {
       population: new Float32Array(CELLS),
       polity: new Uint16Array(CELLS),
       culture: new Uint16Array(CELLS),
@@ -200,6 +214,16 @@ export class Keyframes {
       cells.faith[c] = raw[base + 5 * n + i] | (raw[base + 6 * n + i] << 8);
       for (let k = 0; k < 5; k++) smooth[k][c] = before[k] = (before[k] + raw[base + (7 + k) * n + i]) & 255;
       cells.strife[c] = raw[base + 12 * n + i];
+    }
+    if (raw.length - base === n * PER_CELL_AHEAD) {
+      cells.flood = new Uint8Array(CELLS);
+      cells.advanced = new Uint8Array(CELLS);
+      let flood = 0;
+      let advanced = 0;
+      for (let i = 0; i < n; i++) {
+        cells.flood[land[i]] = flood = (flood + raw[base + 13 * n + i]) & 255;
+        cells.advanced[land[i]] = advanced = (advanced + raw[base + 14 * n + i]) & 255;
+      }
     }
     return { ...meta, cells, routes };
   }

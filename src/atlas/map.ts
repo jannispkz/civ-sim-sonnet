@@ -66,6 +66,8 @@ const LINE_CLASSES: Record<RouteKind | 'river', number[]> = {
   road: [0.45, 0.2],
   rail: [0.5, 0.25],
   air: [0.35],
+  maglev: [0.4],
+  space: [],
 };
 
 export interface MapStats {
@@ -116,7 +118,7 @@ export class AtlasMap {
   private fast = 0;
   private retryAfter = 2;
   private sinceDrop = 0;
-  private clocks = new Float32Array(5);
+  private clocks = new Float32Array(7);
   private disposed = false;
   private paintedLast = false;
   private redraw = true;
@@ -134,6 +136,7 @@ export class AtlasMap {
     human: Texture;
     social: Texture;
     density: Texture;
+    ahead: Texture;
     noise: Texture;
     palette: Texture;
     polity: Texture;
@@ -185,6 +188,7 @@ export class AtlasMap {
       human: new Texture(gl, { ...cells, ...rgba, mipmaps: true }, this.packer.human),
       social: new Texture(gl, { ...cells, ...rgba }, this.packer.social),
       density: new Texture(gl, { ...cells, internal: gl.R8, format: gl.RED, type: gl.UNSIGNED_BYTE }, this.packer.density),
+      ahead: new Texture(gl, { ...cells, internal: gl.RG8, format: gl.RG, type: gl.UNSIGNED_BYTE }, this.packer.ahead),
       noise: new Texture(gl, { width: 256, height: 256, ...rgba, repeatX: true, repeatY: true, mipmaps: true }, bakeNoise(256)),
       palette: new Texture(gl, { width: 256, height: 256, ...rgba, filter: gl.NEAREST }, this.palette),
       polity: new Texture(gl, { ...cells, ...ids }, this.packer.polity),
@@ -362,12 +366,14 @@ export class AtlasMap {
       case 0:
         this.packer.packHuman(next);
         this.packer.packSocial(next);
+        this.packer.packAhead(next);
         return true;
       case 1:
         this.packer.packIds(next.cells.polity, this.packer.polity);
         this.tex.human.set(this.packer.human);
         this.tex.social.set(this.packer.social);
         this.tex.density.set(this.packer.density);
+        this.tex.ahead.set(this.packer.ahead);
         this.tex.polity.set(this.packer.polity);
         this.uploadCategory(next);
         this.world = next;
@@ -467,6 +473,7 @@ export class AtlasMap {
       ['uPalette', t.palette],
       ['uPolity', t.polity],
       ['uCategory', this.layer === 'faith' || this.layer === 'culture' ? t.category : t.polity],
+      ['uAhead', t.ahead],
     ];
     units.forEach(([name, texture], unit) => {
       texture.bind(unit);
@@ -570,6 +577,11 @@ export class AtlasMap {
     this.drawLines(r.rail, 0.85 + Math.min(0.7, zoom * 0.09), 0.5, px < 10 ? 0.5 : px < 30 ? 0.25 : 0, rail, [rail[0], rail[1], rail[2], rail[3] * 0.35], [6, 0.62]);
     const air = night ? [1, 0.82, 0.55, 0.16] : [1, 1, 1, 0.2 * quiet];
     this.drawLines(r.air, 0.8, 0.5, px < 6 ? 0.35 : 0, air);
+    // The lines of the future are meant to be noticed.
+    const maglev = night ? [0.66, 0.6, 1, 0.45] : [0.55, 0.24, 0.9, 0.7 * quiet];
+    this.drawLines(r.maglev, 0.8 + Math.min(0.8, zoom * 0.1), 0.4, px < 6 ? 0.4 : 0, maglev);
+    const climb = [1, 0.7, 0.24, 0.95];
+    this.drawLines(r.space, 1.3, 1.1, 0, climb, [climb[0], climb[1], climb[2], 0.15], [8, 0.55]);
     }
 
     if (this.spriteBuffer.count > 0 && !(this.mute & 2)) {
@@ -583,17 +595,18 @@ export class AtlasMap {
     if (this.stats.markers > 0 && this.tex.paths && !(this.mute & 4)) {
       // Markers keep a gentle pace on screen: they slow down in world terms as the view closes in.
       const pace = this.motion * (px / 3.5) ** -0.72;
-      for (let k = 0; k < 5; k++) this.clocks[k] += dt * pace;
+      for (let k = 0; k < 7; k++) this.clocks[k] += dt * pace;
       const size = (lo: number, hi: number) => (lo + (hi - lo) * Math.min(1, zoom / 8)) * this.dpr;
       const m = this.markers.use();
       this.common(m, target.width, target.height, this.dpr);
       this.tex.paths.bind(0);
       m.i('uPaths', 0).f('uGlow', night ? 1 : 0);
       m.fv('uClock', 1, this.clocks);
-      m.fv('uSize', 1, [size(1.5, 4), size(1.5, 4), size(1.4, 6), size(1.6, 7.5), size(2.2, 8.5)]);
-      m.fv('uShow', 1, [fade(15, 26), fade(9, 16), fade(6, 10), 1, 1]);
-      m.fv('uKeep', 1, [1, 1, 1, 0.22 + 0.78 * fade(5, 14), 0.5 + 0.5 * fade(5, 12)]);
-      m.fv('uTint', 3, night ? [1, 0.8, 0.5, 1, 0.8, 0.5, 1, 0.85, 0.6, 1, 0.9, 0.7, 1, 0.95, 0.85] : [0.83, 0.62, 0.36, 0.9, 0.7, 0.42, 0.95, 0.9, 0.8, 0.98, 0.97, 0.92, 1, 1, 1]);
+      m.fv('uSize', 1, [size(1.5, 4), size(1.5, 4), size(1.4, 6), size(1.6, 7.5), size(2.2, 8.5), size(2, 6.5), size(5, 11)]);
+      m.fv('uShow', 1, [fade(15, 26), fade(9, 16), fade(6, 10), 1, 1, 1, 1]);
+      m.fv('uKeep', 1, [1, 1, 1, 0.22 + 0.78 * fade(5, 14), 0.5 + 0.5 * fade(5, 12), 0.5 + 0.5 * fade(5, 12), 1]);
+      const future = [0.86, 0.78, 1, 1, 0.95, 0.8];
+      m.fv('uTint', 3, night ? [1, 0.8, 0.5, 1, 0.8, 0.5, 1, 0.85, 0.6, 1, 0.9, 0.7, 1, 0.95, 0.85, ...future] : [0.83, 0.62, 0.36, 0.9, 0.7, 0.42, 0.95, 0.9, 0.8, 0.98, 0.97, 0.92, 1, 1, 1, ...future]);
       gl.bindVertexArray(this.markerVao);
       this.markerBuffer.draw(0, this.stats.markers);
     }

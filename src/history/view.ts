@@ -2,10 +2,11 @@
  * What the outside sees: map snapshots, the context of one place, and a cell to follow someone
  * in. Everything here only reads, so looking can never change history.
  */
-import { BEASTS, CROPS } from '../shared/earth.ts';
-import { CELLS, cellLat, cellLon } from '../shared/grid.ts';
+import { BEASTS, CROPS, Flag } from '../shared/earth.ts';
+import { CELLS, cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { roll } from '../shared/rng.ts';
 import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Technique, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
+import { advanced, cityLand, futureInfo, spaceports } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
 import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
 import { childMortality } from './society.ts';
@@ -50,10 +51,10 @@ function shown(w: World): { shown: Float32Array; built: Float32Array } {
   }
   for (const city of w.s.cities) {
     if (city.ruined || city.pop <= 0) continue;
-    const at = geo.sites[city.site];
+    const at = cityLand(w, city);
     const p = (city.site / SITES) | 0;
-    // Ground a townsman takes up: tight within walls, generous once there are cars.
-    const ground = 0.00008 + 0.00025 * w.car[p];
+    // Ground a townsman takes up: tight within walls, generous once there are cars, small again in towers.
+    const ground = (0.00008 + 0.00025 * w.car[p]) * (city.arcology ? 0.5 : 1);
     let core = city.pop;
     if (core > 1.2e6) {
       core = 1.2e6 + 0.3 * (city.pop - 1.2e6);
@@ -91,10 +92,16 @@ function landUse(w: World, l: number, p: number, built: number): Land {
   const density = (w.pop[l] * (1 - w.cityShare[p])) / area;
   // Hectares a countryman works: less once fertiliser and machines raise yields.
   const each = w.uses(p, T.fertiliser) ? 0.4 : 0.9;
-  const fields = Math.min(0.12 + 0.8 * geo.fert[l], (density * each) / 100);
-  const grazing = w.uses(p, T.herding) ? 0.25 * Math.min(1, geo.herd[l] / (area * 0.8)) : 0;
+  let fields = Math.min(0.12 + 0.8 * geo.fert[l], (density * each) / 100);
+  let grazing = w.uses(p, T.herding) ? 0.25 * Math.min(1, geo.herd[l] / (area * 0.8)) : 0;
+  let cut = clamp(density / 500, 0, 0.5) + 0.2 * w.ind[p];
+  // Food grown in towers hands the fields back to the woods.
+  if (w.uses(p, T['vertical-farming'])) {
+    fields = Math.min(fields, (density * 0.12) / 100);
+    grazing *= 0.3;
+    cut *= 0.4;
+  }
   const farmed = clamp(a * Math.max(fields, grazing), 0, 1 - urban);
-  const cut = clamp(density / 500, 0, 0.5) + 0.2 * w.ind[p];
   const forest = clamp((geo.natForest[l] / 255) * (1 - farmed * 1.15 - urban) * (1 - cut), 0, 1);
   return { farmed, forest, urban };
 }
@@ -111,7 +118,7 @@ function settlementKind(w: World, city: City): SettlementKind {
 function cityInfo(w: World, city: City): CityInfo {
   const geo = w.geo;
   const p = (city.site / SITES) | 0;
-  const at = geo.sites[city.site];
+  const at = cityLand(w, city);
   const pol = w.polity(w.owner[p]);
   return {
     id: city.id,
@@ -125,6 +132,7 @@ function cityInfo(w: World, city: City): CityInfo {
     port: geo.coastal[at] === 1 && w.uses(p, T.boats),
     walled: city.walled,
     ruined: city.ruined,
+    ...(w.s.future && !city.ruined ? { seawall: (city.wall ?? 0) > 0, afloat: city.afloat === true, arcology: city.arcology === true, spaceport: city.spaceport === true } : null),
   };
 }
 
@@ -186,6 +194,12 @@ export function snapshot(w: World): WorldSnapshot {
     wealth: new Uint8Array(CELLS),
     strife: new Uint8Array(CELLS),
   };
+  const later = s.future !== undefined;
+  if (later) {
+    cells.flood = new Uint8Array(CELLS);
+    cells.advanced = new Uint8Array(CELLS);
+    for (let l = 0; l < geo.n; l++) cells.flood[geo.cellOf[l]] = w.drowned[l];
+  }
   for (let p = 0; p < geo.P; p++) {
     const owner = w.owner[p];
     const culture = w.culture[p];
@@ -193,7 +207,9 @@ export function snapshot(w: World): WorldSnapshot {
     const strife = (w.warUntil[p] > year ? Strife.War : 0) | (w.plagueUntil[p] > year ? Strife.Plague : 0) | (w.famineUntil[p] > year ? Strife.Famine : 0);
     const wealth = wealthByte(w.income[p]);
     const elec = w.elec[p];
-    const glow = elec > 0 ? elec * w.income[p] : 0;
+    const ahead = later ? advanced(w, p) : 0;
+    // Cheap power turns up every lamp.
+    const glow = elec > 0 ? elec * w.income[p] * (later && w.uses(p, T.fusion) ? 1.6 : 1) : 0;
     const empty = w.pPop[p] < 1;
     for (let i = geo.provStart[p]; i < geo.provStart[p + 1]; i++) {
       const l = geo.provCells[i];
@@ -204,6 +220,7 @@ export function snapshot(w: World): WorldSnapshot {
       cells.culture[c] = culture;
       cells.faith[c] = faith;
       cells.strife[c] = strife;
+      if (cells.advanced) cells.advanced[c] = Math.round(ahead * 255);
       const land = landUse(w, l, p, built[l]);
       cells.farmed[c] = Math.round(land.farmed * 255);
       cells.forest[c] = Math.round(land.forest * 255);
@@ -232,8 +249,9 @@ export function snapshot(w: World): WorldSnapshot {
     cities,
     cultures: s.cultures.map((c) => ({ ...c })),
     faiths: s.faiths.map((f) => ({ ...f, followers: Math.round(f.followers) })),
-    routes: routes(w),
+    routes: later ? [...routes(w), ...futureRoutes(w)] : routes(w),
     stats: worldStats(w),
+    ...(later ? { future: futureInfo(w) } : null),
   };
 }
 
@@ -325,6 +343,56 @@ function routes(w: World): Route[] {
   return out;
 }
 
+/** Whether the straight way between two places stays on dry land, but for a strait or a bay. */
+function overLand(w: World, from: [number, number], to: [number, number]): boolean {
+  let dLon = to[0] - from[0];
+  if (dLon > 180) dLon -= 360;
+  else if (dLon < -180) dLon += 360;
+  let wet = 0;
+  for (let i = 1; i < 12; i++) {
+    const cell = cellAt(from[0] + (dLon * i) / 12, from[1] + ((to[1] - from[1]) * i) / 12);
+    if (!(w.earth.flags[cell] & Flag.Land)) wet++;
+  }
+  return wet <= 1;
+}
+
+/** Floating trains between great cities, and the way up from each spaceport. */
+function futureRoutes(w: World): Route[] {
+  const geo = w.geo;
+  const out: Route[] = [];
+  const home = (city: City) => (city.site / SITES) | 0;
+  const served = w.s.cities
+    .filter((city) => city.pop >= 600000 && !city.ruined && w.uses(home(city), T.maglev))
+    .sort((a, b) => b.pop - a.pop || a.id - b.id)
+    .slice(0, 110);
+  served.forEach((city, i) => {
+    const p = home(city);
+    const near = served
+      .slice(0, i)
+      .filter((other) => geo.pLandmass[home(other)] === geo.pLandmass[p])
+      .map((other) => ({ other, km: greatCircleKm(geo.pLon[p], geo.pLat[p], geo.pLon[home(other)], geo.pLat[home(other)]) }))
+      .filter((x) => x.km > 100 && x.km < 1600 && overLand(w, site(w, p), site(w, home(x.other))))
+      .sort((a, b) => a.km - b.km)
+      .slice(0, 2);
+    for (const { other } of near) {
+      const points = [...site(w, p), ...site(w, home(other))];
+      if (points[2] - points[0] > 180) points[2] -= 360;
+      if (points[0] - points[2] > 180) points[2] += 360;
+      out.push({ kind: 'maglev', points, weight: clamp((log10(city.pop) - 5) / 2.5, 0.2, 1) });
+    }
+  });
+  const busy = clamp(0.35 + log10(1 + w.s.future!.orbit) / 8, 0.35, 1);
+  for (const city of spaceports(w)) {
+    const c = w.cityCell(city);
+    const lon = cellLon(c);
+    const lat = cellLat(c);
+    // Rockets leave eastwards, with the turn of the Earth, and bend towards the pole of their side.
+    const tilt = lat >= 0 ? 1 : -1;
+    out.push({ kind: 'space', points: [lon, lat, lon + 2, lat + 2.5 * tilt, lon + 6, lat + 4.6 * tilt, lon + 12, lat + 5.8 * tilt, lon + 20, lat + 6.2 * tilt], weight: busy });
+  }
+  return out;
+}
+
 /** The habitable cell nearest to a grid cell, for looking at the sea or the ice. */
 function nearestLand(w: World, cell: number): number {
   const geo = w.geo;
@@ -358,7 +426,7 @@ export function place(w: World, cell: number): PlaceContext {
   let here: City | undefined;
   for (let k = 0; k < SITES; k++) {
     const i = w.cityAt[p * SITES + k];
-    if (i < 0 || geo.sites[p * SITES + k] !== l || !onLand) continue;
+    if (i < 0 || !onLand || cityLand(w, s.cities[i]) !== l) continue;
     here = s.cities[i];
   }
   const settlement = here && (here.pop > 0 || here.ruined) ? cityInfo(w, here) : null;
@@ -413,7 +481,7 @@ export function place(w: World, cell: number): PlaceContext {
   const industryShare = (1 - farmShare) * craft;
 
   const germ = w.uses(p, T['germ-theory']);
-  const e0 = clamp(w.e0[p] + (germ ? inTown * 1.5 : -inTown * 3), 15, 90);
+  const e0 = clamp(w.e0[p] + (germ ? inTown * 1.5 : -inTown * 3), 15, s.future ? 110 : 90);
   const land = onLand ? landUse(w, l, p, built[l]) : { farmed: 0, forest: 0, urban: 0 };
   const boost = (share: number) => clamp(share * (1 + 0.4 * inTown * (1 - share)), 0, 1);
 
@@ -464,6 +532,7 @@ export function place(w: World, cell: number): PlaceContext {
     grows,
     keeps,
     notables,
+    ...(s.future ? { future: { seaRise: s.future.sea, flooded: onLand ? w.drowned[l] / 255 : 0, warming: s.warming } } : null),
   };
 }
 

@@ -5,6 +5,7 @@
  */
 import { CROPS } from '../shared/earth.ts';
 import { personName } from '../shared/names.ts';
+import { TODAY } from '../shared/time.ts';
 import { EdgeKind, SITES } from './geo.ts';
 import { clamp, ramp } from './math.ts';
 import { addNotable } from './people.ts';
@@ -101,7 +102,7 @@ function landfalls(w: World, span: number): void {
       if (s.firsts[key] !== undefined) continue;
       s.firsts[key] = s.year;
       const name = w.realName(q);
-      if (name) w.log('voyage', geo.edgeKm[e] > 700 ? 2 : 1, `Boats from ${w.placeName(p)} reach ${name}, where nobody has ever lived. The first families settle there.`, w.cellOfProvince(q));
+      if (name && s.year < TODAY) w.log('voyage', geo.edgeKm[e] > 700 ? 2 : 1, `Boats from ${w.placeName(p)} reach ${name}, where nobody has ever lived. The first families settle there.`, w.cellOfProvince(q));
     }
   }
 }

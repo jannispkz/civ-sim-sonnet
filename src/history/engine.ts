@@ -13,6 +13,7 @@ import { colour } from './chronicle.ts';
 import { faiths, firstPeoples, peoples } from './culture.ts';
 import { harvests, plagues } from './disease.ts';
 import { grow, migrate, recomputeCapacity, refreshUse, spreadFarming } from './field.ts';
+import { beginFuture, future } from './future.ts';
 import { discover, keepPace, spread } from './knowledge.ts';
 import { network } from './network.ts';
 import { mourn } from './people.ts';
@@ -35,7 +36,7 @@ export interface Engine {
   /** History has reached today. */
   readonly finished: boolean;
   readonly events: ChronicleEvent[];
-  /** One step: five years early on, two from 4000 BCE, one from 1 CE, a quarter from 1800. */
+  /** One step: five years early on, two from 4000 BCE, one from 1 CE, a quarter from 1800, a half after today. */
   step(): void;
   /** Steps until the year is reached; it may pass today. */
   advanceTo(year: number): void;
@@ -52,7 +53,8 @@ export function stepLength(year: number): number {
   if (year < -4000) return 5;
   if (year < 1) return 2;
   if (year < 1800) return 1;
-  return 0.25;
+  // Past today the world is watched at years a second, and half a year is fine enough.
+  return year < TODAY ? 0.25 : 0.5;
 }
 
 /** Local colour allowed into the chronicle, in events a year. */
@@ -84,6 +86,7 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array): En
       timings[name] = (timings[name] ?? 0) + now - t;
       t = now;
     };
+    if (s.year >= TODAY && !s.future) beginFuture(w);
     keepPace(w);
     // With short steps the slow passes need not do everything every step. The passes over
     // provinces see to a share of them each step, the others take turns, and each covers the
@@ -125,6 +128,10 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array): En
     mourn(w);
     colour(w);
     lap('other');
+    if (s.future) {
+      future(w, dt);
+      lap('future');
+    }
     s.year += dt;
     s.step++;
   };
@@ -181,7 +188,9 @@ function hashWorld(w: World): number {
     h = Math.imul(h ^ ((x >>> 16) & 0xff), 16777619);
     h = Math.imul(h ^ (x >>> 24), 16777619);
   };
-  for (const [, array] of w.arrays()) {
+  for (const [name, array] of w.arrays()) {
+    // Nothing is under the sea before today, and leaving that out keeps the fingerprints of the past as they were.
+    if (name === 'drowned' && !w.s.future) continue;
     // Whole words where the array allows it (all of them are allocated on word boundaries), then the tail.
     const words = new Uint32Array(array.buffer, array.byteOffset, array.byteLength >> 2);
     for (let i = 0; i < words.length; i++) h = Math.imul(h ^ words[i], 16777619);

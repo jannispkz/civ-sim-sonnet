@@ -3,6 +3,7 @@
  * what life there is like, from what that place really knows, eats and suffers. These entries
  * are importance 1 and change nothing: they read the world and write one line.
  */
+import { futureColour } from './future.ts';
 import { round } from './settlements.ts';
 import { T } from './techs.ts';
 import type { World } from './world.ts';
@@ -29,7 +30,9 @@ export function colour(w: World): void {
     if (w.pPop[q] >= 300) p = q;
   }
   if (p < 0) return;
-  const lines = say(w, p);
+  // After today the new ways crowd out most of the old talk.
+  const later = s.future ? futureColour(w, p) : [];
+  const lines = later.length ? later : say(w, p);
   if (lines.length === 0) return;
   const text = lines[Math.floor(w.roll(SALT_COLOUR, p, 1) * lines.length)];
   w.log('milestone', 1, text, w.cellOfProvince(p));

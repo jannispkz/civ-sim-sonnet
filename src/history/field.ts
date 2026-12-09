@@ -4,8 +4,9 @@
  * farming neighbour shows them how. This is the only authority on how many people there are.
  */
 import { Biome } from '../shared/earth.ts';
+import { TODAY } from '../shared/time.ts';
 import { EdgeKind, SITES } from './geo.ts';
-import { pow } from './math.ts';
+import { pow, ramp } from './math.ts';
 import { CROP_YIELD, DRAFT_BEASTS, HERD_BEASTS, T, TECHS } from './techs.ts';
 import type { World } from './world.ts';
 
@@ -65,6 +66,10 @@ export function farmMultiplier(w: World, p: number): number {
   if (w.uses(p, T.fertiliser)) m *= 2;
   if (w.uses(p, T.automobile)) m *= 1.3;
   if (w.uses(p, T.computing)) m *= 1.25;
+  if (w.uses(p, T.robotics)) m *= 1.1;
+  if (w.uses(p, T['gene-medicine'])) m *= 1.1;
+  if (w.uses(p, T['vertical-farming'])) m *= 1.6;
+  if (w.uses(p, T.fusion)) m *= 1.15;
   // Maize, beans and squash sown together by hand feed more from a tropical plot than any one
   // of them alone, and with no beast to feed there is nothing else the plot is for.
   if (gardens(w, p)) m *= 1.7;
@@ -111,7 +116,8 @@ export function recomputeCapacity(w: World, p: number): void {
     w.farmK[l] = full;
     const a = w.farm[l] / 255;
     const wild = geo.forage[l];
-    w.K[l] = wild * (1 - a) + a * Math.max(full, wild);
+    // Land the sea has taken feeds nobody.
+    w.K[l] = (wild * (1 - a) + a * Math.max(full, wild)) * (1 - w.drowned[l] / 255);
     if (w.farm[l] > 0) started = true;
     if (full > 2 * wild + 1) {
       if (w.farm[l] < 255) pending = true;
@@ -139,6 +145,8 @@ export function seedField(w: World, p: number): void {
 export function grow(w: World, dt: number): void {
   const { geo, pop, K, crowd } = w;
   const worldCrowd = Math.min(1.5, w.s.worldPop / Math.max(1, w.s.worldK));
+  // Beyond today people no longer fill empty land just because it is there.
+  const room = w.s.future ? ROOM * (1 - ramp(w.s.year, TODAY, TODAY + 30)) : ROOM;
   let total = 0;
   let totalK = 0;
   for (let p = 0; p < geo.P; p++) {
@@ -162,7 +170,7 @@ export function grow(w: World, dt: number): void {
       let g: number;
       // With land to spare, families are large and their children live: an open frontier fills
       // several times faster than settled country grows.
-      if (n > 0) g = ce < 1 ? n * (1 - ce * ce * ce) + ROOM * (1 - ce) * (1 - ce) : -DIE_BACK * (ce - 1);
+      if (n > 0) g = ce < 1 ? n * (1 - ce * ce * ce) + room * (1 - ce) * (1 - ce) : -DIE_BACK * (ce - 1);
       else g = ce > 1 ? n - DIE_BACK * (ce - 1) : n;
       if (g < -0.2) g = -0.2;
       const step = g * dt;
@@ -259,7 +267,7 @@ export function spreadFarming(w: World, dt: number): void {
         farm[l] = next;
         const wild = geo.forage[l];
         const f = next / 255;
-        w.K[l] = wild * (1 - f) + f * Math.max(w.farmK[l], wild);
+        w.K[l] = (wild * (1 - f) + f * Math.max(w.farmK[l], wild)) * (1 - w.drowned[l] / 255);
         continue;
       }
       if (w.pop[l] <= 0) continue;
@@ -370,7 +378,7 @@ export function refreshUse(w: World, p: number): void {
     if (!c) continue;
     const known = t < 32 ? (lo >>> t) & 1 : (hi >>> (t - 32)) & 1;
     if (!known) continue;
-    const ok = (!c.beasts || (w.beasts[p] & c.beasts) !== 0) && (!c.ores || (w.ores[p] & c.ores) !== 0) && (c.water === 0 || (c.water === 1 ? geo.pCoast[p] === 1 || geo.pRiver[p] >= 2 : geo.pRiver[p] >= 1));
+    const ok = (!c.beasts || (w.beasts[p] & c.beasts) !== 0) && (!c.ores || (w.ores[p] & c.ores) !== 0) && (c.water === 0 || (c.water === 1 ? geo.pCoast[p] === 1 || geo.pRiver[p] >= 2 : geo.pRiver[p] >= 1)) && w.income[p] >= c.income;
     if (ok) continue;
     if (t < 32) lo &= ~(1 << t);
     else hi &= ~(1 << (t - 32));
@@ -379,12 +387,12 @@ export function refreshUse(w: World, p: number): void {
   w.useHi[p] = hi >>> 0;
 }
 
-const CONDITIONS = TECHS.map((tech) => (tech.beasts || tech.ores || tech.water ? { beasts: tech.beasts, ores: tech.ores, water: tech.water } : null));
+const CONDITIONS = TECHS.map((tech) => (tech.beasts || tech.ores || tech.water || tech.income ? { beasts: tech.beasts, ores: tech.ores, water: tech.water, income: tech.income } : null));
 
-/** Whether a province meets what a technique needs to be of use (animals, ores, water). */
+/** Whether a province meets what a technique needs to be of use (animals, ores, water, money). */
 export function canUse(w: World, p: number, tech: number): boolean {
   const c = CONDITIONS[tech];
   if (!c) return true;
   const geo = w.geo;
-  return (!c.beasts || (w.beasts[p] & c.beasts) !== 0) && (!c.ores || (w.ores[p] & c.ores) !== 0) && (c.water === 0 || (c.water === 1 ? geo.pCoast[p] === 1 || geo.pRiver[p] >= 2 : geo.pRiver[p] >= 1));
+  return (!c.beasts || (w.beasts[p] & c.beasts) !== 0) && (!c.ores || (w.ores[p] & c.ores) !== 0) && (c.water === 0 || (c.water === 1 ? geo.pCoast[p] === 1 || geo.pRiver[p] >= 2 : geo.pRiver[p] >= 1)) && w.income[p] >= c.income;
 }

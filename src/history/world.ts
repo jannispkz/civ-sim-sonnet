@@ -7,6 +7,7 @@ import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import type { ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, NotableRole } from '../shared/world.ts';
+import type { Future } from './future.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
 import { TECH_COUNT } from './techs.ts';
 
@@ -75,6 +76,16 @@ export interface City {
   walled: boolean;
   /** Below 1 after a sack or a plague, creeping back up. */
   vigor: number;
+  // The rest only happens after today (see future.ts).
+  /** Height in metres of the sea its wall holds back, 0 once breached. */
+  wall?: number;
+  afloat?: boolean;
+  arcology?: boolean;
+  spaceport?: boolean;
+  /** Land index it moved to when it left its first site to the sea. */
+  at?: number;
+  /** Under water: nobody comes back. */
+  lost?: boolean;
 }
 
 export interface War {
@@ -118,6 +129,8 @@ export interface Disease {
   virgin: number;
   seasoned: number;
   lastWave: number;
+  /** A sickness of the age after today, which the old drugs do not touch. */
+  modern?: boolean;
 }
 
 export interface Wave {
@@ -197,6 +210,8 @@ export interface Named {
   harvestWorld: number;
   coolUntil: number;
   stats: { urban: number; lifeExpectancy: number; literacy: number; income: number; internet: number; births: number; childDeaths: number };
+  /** Set by the first step past today. */
+  future?: Future;
 }
 
 type TypedArray = Float32Array | Uint8Array | Uint16Array | Uint32Array | Int32Array | Int16Array;
@@ -216,6 +231,8 @@ export class World {
   K: Float32Array;
   farmK: Float32Array;
   crowd: Float32Array;
+  /** 0 to 255: share of the cell the sea has taken since today. */
+  drowned: Uint8Array;
 
   // Per province
   pPop: Float32Array;
@@ -303,6 +320,7 @@ export class World {
     this.K = new Float32Array(n);
     this.farmK = new Float32Array(n);
     this.crowd = new Float32Array(n);
+    this.drowned = new Uint8Array(n);
     this.pPop = new Float32Array(P);
     this.pK = new Float32Array(P);
     this.owner = new Uint16Array(P);
@@ -476,7 +494,7 @@ export class World {
   }
 
   cityCell(city: City): number {
-    return this.geo.cellOf[this.geo.sites[city.site]];
+    return this.geo.cellOf[city.at ?? this.geo.sites[city.site]];
   }
 
   /** "Ubari", or failing a town the real name of the river or region, for chronicle sentences. */

@@ -65,7 +65,7 @@ function Events({ session, cell }: { session: Session; cell: number }) {
 const SETTLEMENT: Record<CityInfo['kind'], string> = { camp: 'Camp', village: 'Village', town: 'Town', city: 'City', metropolis: 'Great city' };
 
 function describeCity(city: CityInfo): string {
-  const marks = [city.capital ? 'capital' : '', city.port ? 'port' : '', city.walled ? 'walled' : '', city.ruined ? 'in ruins' : ''].filter(Boolean);
+  const marks = [city.capital ? 'capital' : '', city.port ? 'port' : '', city.walled && !city.seawall ? 'walled' : '', city.spaceport ? 'spaceport' : '', city.seawall ? 'behind a sea wall' : '', city.afloat ? 'afloat' : '', city.arcology ? 'arcologies' : '', city.ruined ? 'in ruins' : ''].filter(Boolean);
   return `${SETTLEMENT[city.kind]}${marks.length ? `, ${list(marks)}` : ''}`;
 }
 
@@ -116,6 +116,7 @@ function Detail({ place }: { place: PlaceContext }) {
           <h3>Means</h3>
           <dl>
             {ways.length > 0 && <Row label="Reached by">{capital(list(ways))}</Row>}
+            {place.future && place.future.flooded > 0.01 && <Row label="Lost to the sea">{percent(place.future.flooded)} of the land here</Row>}
             {homes.length > 0 && <Row label="Homes with">{list(homes.map(([what, share]) => `${what} ${percent(share)}`))}</Row>}
             {place.grows.length > 0 && <Row label="Grows">{capital(list(place.grows))}</Row>}
             {place.keeps.length > 0 && <Row label="Keeps">{capital(list(place.keeps))}</Row>}

@@ -97,6 +97,45 @@ describe('the timeline', () => {
   });
 });
 
+describe('the timeline past today', () => {
+  test('gives the future room of its own and still turns places back into years', () => {
+    for (const end of [TODAY + 5, 2100, 2500]) {
+      let last = -1;
+      for (const year of [-9999, 1, 1969, TODAY, TODAY + 3, end]) {
+        const at = positionOf(year, end);
+        expect(at).toBeGreaterThan(last);
+        expect(yearAtPosition(at, end)).toBeCloseTo(year, 4);
+        last = at;
+      }
+      expect(positionOf(end, end)).toBe(1);
+    }
+    expect(1 - positionOf(TODAY, 2100)).toBeGreaterThan(0.15);
+    expect(ticks(2500, 0.04)).toContain(2200);
+    expect(ageOf(2200, 'The linked age')).toBe('The linked age');
+    expect(ageOf(1850, 'The linked age')).toBe('The age of steam');
+  });
+
+  test('keeps pictures often, with the drowned coasts in them', async () => {
+    const keyframes = new Keyframes(earth);
+    const later = world(2100);
+    const land = keyframes.land;
+    later.cells.flood = new Uint8Array(CELLS);
+    later.cells.advanced = new Uint8Array(CELLS);
+    for (let i = 0; i < land.length; i += 97) {
+      later.cells.flood[land[i]] = i % 256;
+      later.cells.advanced[land[i]] = 255 - (i % 256);
+    }
+    later.future = { age: 'The rising seas', seaRise: 1.2, displaced: 5e6, orbit: 100, moon: 50, mars: 0 };
+    const frame = await keyframes.add(later);
+    expect(keyframes.due(2104)).toBe(false);
+    expect(keyframes.due(2108)).toBe(true);
+    const back = await keyframes.decode(frame!);
+    expect(back.cells.flood).toEqual(later.cells.flood);
+    expect(back.cells.advanced).toEqual(later.cells.advanced);
+    expect(back.future).toEqual(later.future);
+  });
+});
+
 describe('statistics over time', () => {
   test('are sampled evenly along the timeline', () => {
     const series = new Series();

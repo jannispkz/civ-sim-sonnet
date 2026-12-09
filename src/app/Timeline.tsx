@@ -1,9 +1,9 @@
 /**
- * The strip along the bottom: all of history from 10,000 BCE to today, with the number of people
- * as a rising curve and the turning points as pins. Dragging along it shows the world as it was.
+ * The strip along the bottom: all of history from 10,000 BCE to today and on past it, with the number
+ * of people as a curve and the turning points as pins. Dragging along it shows the world as it was.
  */
 import { useRef, useState } from 'preact/hooks';
-import { formatYear } from '../shared/time.ts';
+import { TODAY, formatYear } from '../shared/time.ts';
 import type { ChronicleEvent } from '../shared/world.ts';
 import { useMountEffect, useStore } from './hooks.ts';
 import type { Session } from './session.ts';
@@ -43,6 +43,15 @@ export function paintTimeline(canvas: HTMLCanvasElement, session: Session, width
   g.fillStyle = 'rgba(239, 231, 216, 0.12)';
   g.fillRect(nowX, bottom, w - nowX, 1);
 
+  // The years after today stand on a cooler ground.
+  const todayX = end > TODAY ? positionOf(TODAY, end) * w : w;
+  if (end > TODAY) {
+    g.fillStyle = 'rgba(112, 205, 235, 0.13)';
+    g.fillRect(todayX, 4, w - todayX, bottom - 4);
+    g.fillStyle = 'rgba(160, 228, 245, 0.8)';
+    g.fillRect(Math.round(todayX), 4, 1, bottom + 2);
+  }
+
   // People, on a scale where every step up is ten times as many.
   const { years, values } = session.series;
   const people = values.population;
@@ -75,7 +84,13 @@ export function paintTimeline(canvas: HTMLCanvasElement, session: Session, width
   g.font = `11px ${SERIF}`;
   g.textBaseline = 'alphabetic';
   g.textAlign = 'center';
+  if (end > TODAY) {
+    g.fillStyle = 'rgba(160, 228, 245, 0.95)';
+    g.fillText('Today', Math.min(w - 24, todayX), HEIGHT - 2);
+  }
   for (const year of ticks(end, 62 / w)) {
+    // The label of today takes its own place.
+    if (end > TODAY && Math.abs(positionOf(year, end) * w - todayX) < 44) continue;
     const x = Math.round(positionOf(year, end) * w) + 0.5;
     g.fillStyle = 'rgba(239, 231, 216, 0.3)';
     g.fillRect(x - 0.5, bottom - 3, 1, 7);

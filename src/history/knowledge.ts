@@ -5,11 +5,12 @@
  */
 import { BEASTS, CROPS } from '../shared/earth.ts';
 import { personName } from '../shared/names.ts';
+import { TODAY } from '../shared/time.ts';
 import { canUse, recomputeCapacity, refreshUse, sameSky, seedField } from './field.ts';
 import { EdgeKind } from './geo.ts';
 import { clamp, exp, ln, pow, ramp } from './math.ts';
 import { addNotable } from './people.ts';
-import { CROP_WAIT, NEED_HI, NEED_LO, T, TECHS, TECH_COUNT } from './techs.ts';
+import { CROP_WAIT, FUTURE_TECH, NEED_HI, NEED_LO, T, TECHS, TECH_COUNT } from './techs.ts';
 import type { World } from './world.ts';
 
 const SALT_FARM = 21;
@@ -21,6 +22,7 @@ const SALT_CROP = 26;
 const SALT_BEAST = 27;
 const SALT_TAUGHT = 28;
 const SALT_LOCAL_CROP = 29;
+const SALT_PACE = 30;
 
 /** World population the keeper steers births towards: year, millions. */
 const POPULATION: [number, number][] = [
@@ -69,7 +71,7 @@ export function referencePopulation(year: number): number {
  */
 export function keepPace(w: World): void {
   const s = w.s;
-  if (s.worldPop > 0) s.keeper.births = clamp(pow(referencePopulation(s.year) / s.worldPop, 1.5), 0.5, 2);
+  if (s.worldPop > 0 && !s.future) s.keeper.births = clamp(pow(referencePopulation(s.year) / s.worldPop, 1.5), 0.5, 2);
 }
 
 /** Minds at work in a province: townsfolk above all, more so where people read. */
@@ -193,18 +195,20 @@ function invent(w: World, dt: number): void {
   // Techniques in play: everything they need has been found somewhere.
   const live: number[] = [];
   for (const tech of TECHS) {
-    if (tech.index === T.farming) continue;
+    if (tech.index === T.farming || (tech.index >= FUTURE_TECH && s.year < TODAY)) continue;
     if (tech.needs.every((i) => s.techFirst[i] !== null)) live.push(tech.index);
   }
   for (let p = 0; p < geo.P; p++) weigh(w, p, live, groups);
   const slips: number[] = [];
   for (const t of live) {
     const tech = TECHS[t];
-    const scale = tech.wait / SHAPE_MEAN;
+    // Beyond today there is no real calendar to keep: each world takes its own time over each idea.
+    const stretch = t < FUTURE_TECH ? 1 : 0.4 + 1.3 * w.fixed(SALT_PACE, t) * w.fixed(SALT_PACE, t, 1) + 0.4 * w.fixed(SALT_PACE, t, 2);
+    const scale = (tech.wait * stretch) / SHAPE_MEAN;
     // An idea that later ones have already overtaken is overdue: people who print books and
     // keep banks are not long in learning to cross an ocean. Later means further down the list.
     let overtaken = 0;
-    for (let i = t + 1; i < TECH_COUNT && overtaken < 3; i++) if (s.techFirst[i] !== null) overtaken++;
+    for (let i = t + 1; i < TECH_COUNT && overtaken < 3 && t < FUTURE_TECH; i++) if (s.techFirst[i] !== null) overtaken++;
     const hurry = 1 + overtaken;
     let ripest = -1;
     for (let g = 0; g < groups; g++) {
@@ -247,7 +251,7 @@ function invent(w: World, dt: number): void {
   slips.sort((a, b) => a - b);
   const mid = slips.length >> 1;
   const slip = slips.length === 0 ? 0 : slips.length % 2 ? slips[mid] : (slips[mid - 1] + slips[mid]) / 2;
-  s.keeper.invention = clamp(pow(2, slip / span), 0.5, 2);
+  s.keeper.invention = s.year >= TODAY ? 1 : clamp(pow(2, slip / span), 0.5, 2);
 }
 
 /**
@@ -306,7 +310,7 @@ function announce(w: World, p: number, t: number): void {
       who = `${name} of ${place}`;
       w.log(industrial(t) ? 'industry' : 'invention', tech.importance, `${who} is the first to ${tech.did}.`, cell);
     } else w.log('invention', tech.importance, `${who} ${tech.did}.`, cell);
-  } else if (tech.importance >= 2) {
+  } else if (tech.importance >= 2 && s.year < TODAY) {
     w.log('invention', 1, `Far from where it was first done, people of ${place} ${tech.did} on their own.`, cell);
   }
 }

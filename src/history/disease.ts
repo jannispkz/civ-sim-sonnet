@@ -85,6 +85,41 @@ function emerge(w: World, dt: number): void {
   startWave(w, disease, origin, 1);
 }
 
+const MODERN_KINDS = ['Flu', 'Fever', 'Syndrome', 'Cough', 'Palsy', 'Sleep'];
+
+/** A sickness the world has no answer to yet, out of one of its crowded cities. */
+export function modernPlague(w: World): void {
+  const s = w.s;
+  const origin = pick(w, (p) => townsfolk(w, p), w.roll(SALT_PICK, 99));
+  if (origin < 0) return;
+  let id = s.diseases.length;
+  if (id >= MAX_DISEASES) {
+    // The longest quiet sickness is forgotten to make room.
+    const quiet = s.diseases.filter((d) => !s.waves.some((wave) => wave.disease === d.id)).sort((a, b) => a.lastWave - b.lastWave || a.id - b.id)[0];
+    if (!quiet) return;
+    id = quiet.id;
+    for (let p = 0; p < w.geo.P; p++) {
+      w.everHit[p] &= ~(1 << id);
+      w.lastHit[p * MAX_DISEASES + id] = -32000;
+    }
+  }
+  const rng = w.rng(SALT_NAME, MAX_DISEASES + s.nextWave);
+  const city = w.cityOf(origin);
+  const r = rng.next();
+  const disease: Disease = {
+    id,
+    name: `the ${city ? city.name : s.cultures[w.culture[origin] - 1].name} ${MODERN_KINDS[rng.int(MODERN_KINDS.length)]}`,
+    born: s.year,
+    virgin: 0.008 + 0.08 * r * r * r,
+    seasoned: 0.004,
+    lastWave: s.year,
+    modern: true,
+  };
+  s.diseases[id] = disease;
+  w.log('plague', 2, `A sickness nobody has seen before breaks out in ${w.placeName(origin)} and is on every continent within weeks. It is named ${disease.name}.`, w.cellOfProvince(origin));
+  startWave(w, disease, origin, 1);
+}
+
 /** Known diseases flare up again, a generation or more apart. */
 function outbreaks(w: World, dt: number): void {
   const s = w.s;
@@ -118,8 +153,14 @@ function infect(w: World, wave: Wave, p: number): void {
   let toll: number;
   if (met) toll = disease.seasoned * wave.power * ramp(s.year - w.lastHit[slot], 8, 90);
   else toll = disease.virgin * clamp(0.6 + 0.4 * wave.power, 0.6, 1.4);
-  if (w.uses(p, T['germ-theory'])) toll *= 0.45;
-  if (w.uses(p, T.antibiotics)) toll *= 0.3;
+  if (disease.modern) {
+    // Masks and clean water help a little, the old drugs not at all, medicine written into genes a lot.
+    if (w.uses(p, T['germ-theory'])) toll *= 0.75;
+    if (w.uses(p, T['gene-medicine'])) toll *= 0.25;
+  } else {
+    if (w.uses(p, T['germ-theory'])) toll *= 0.45;
+    if (w.uses(p, T.antibiotics)) toll *= 0.3;
+  }
   // Scattered bands pass a sickness on badly.
   toll *= ramp(w.pPop[p] / geo.pArea[p], 0, 0.6) * 0.7 + 0.3;
   const dead = strike(w, p, toll);
@@ -148,6 +189,8 @@ function spreadWave(w: World, wave: Wave, r: number): void {
       if (c <= 0) continue;
       const q = geo.edgeTo[e];
       if (w.waveSeen[q] === mark || w.pPop[q] < 1) continue;
+      // Two sicknesses abroad at once overwrite each other's marks; a crowded future would catch each one for ever.
+      if (w.s.future && w.everHit[q] & (1 << wave.disease) && w.lastHit[q * MAX_DISEASES + wave.disease] >= Math.floor(wave.started)) continue;
       if (w.roll(SALT_CATCH, q, wave.id * 16 + r) >= Math.min(0.9, 2.5 * c)) continue;
       infect(w, wave, q);
     }
@@ -208,6 +251,8 @@ export function harvests(w: World, dt: number): void {
     let harvest = r < 0.035 ? 0.62 + 0.14 * local : 1 + 0.08 * (2 * r - 1) + 0.05 * (2 * local - 1);
     // Canals even out the rain.
     if (w.uses(p, T.irrigation) && geo.pRiver[p] >= 1) harvest = 1 + (harvest - 1) * 0.6;
+    // Food grown indoors does not care about the rain.
+    if (w.uses(p, T['vertical-farming'])) harvest = 1;
     w.harvest[p] = harvest;
     if (harvest >= 0.8 || !w.uses(p, T.farming) || w.pPop[p] < 2 * geo.pArea[p] || w.integ[p] > 0.6) continue;
     w.famineUntil[p] = s.year + SPELL;
