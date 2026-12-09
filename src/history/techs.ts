@@ -117,9 +117,11 @@ for (const tech of TECHS) {
 }
 
 /** Yield of each crop against wheat, in `CROPS` order. */
-export const CROP_YIELD = [1, 2, 0.7, 1.15, 1.2, 0.65, 0.55, 0.4];
+export const CROP_YIELD = [0.92, 2, 0.7, 1.75, 0.7, 0.55, 0.45, 0.3];
 /**
  * Years of gathering a wild plant, by settled foragers, before it is likely to be sown. Wheat
- * needs little change to become a crop; maize and the tropical roots need a great deal.
+ * needs little change to become a crop; maize and the tropical roots need a great deal. Squash
+ * and the seed plants of its woods were grown in garden plots beside the hunt for thousands
+ * of years without ever feeding a village: as a staple it comes last, if at all.
  */
-export const CROP_WAIT = [780, 1950, 1950, 2700, 3100, 4700, 3500, 3100];
+export const CROP_WAIT = [780, 1950, 1950, 3200, 3100, 4700, 3500, 12000];

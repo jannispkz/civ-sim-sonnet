@@ -9,7 +9,7 @@ import { T } from './techs.ts';
 import type { City, World } from './world.ts';
 
 const SALT_NAME = 41;
-const SHARE = [1, 0.35, 0.2];
+const SHARE = [1, 0.22, 0.1];
 
 const taken = new WeakMap<World, Set<string>>();
 

@@ -4,22 +4,34 @@
  * farming neighbour shows them how. This is the only authority on how many people there are.
  */
 import { Biome } from '../shared/earth.ts';
-import { SITES } from './geo.ts';
+import { EdgeKind, SITES } from './geo.ts';
 import { pow } from './math.ts';
 import { CROP_YIELD, DRAFT_BEASTS, HERD_BEASTS, T, TECHS } from './techs.ts';
 import type { World } from './world.ts';
 
 /** People a square kilometre of perfect land feeds with the first crops and a digging stick. */
-const BASE_DENSITY = 1.55;
-/** What canals add to a field beside a minor, a major and a great river. */
-const WATERED = [1, 1.5, 2.2, 3];
+const BASE_DENSITY = 3.2;
 /** How fast people die back when there are more than the land feeds, a year per unit of excess. */
 const DIE_BACK = 0.05;
 /** Extra yearly growth of people with empty land all around them. */
-const ROOM = 0.015;
+const ROOM = 0.011;
 const CAMEL = 1 << 4;
+/** The bit of `World.crops` that stands for maize. */
+const MAIZE = 8;
+/** Share of forest land that is shut to farmers without iron. */
+const WOODS_SHUT = 0.95;
 
 const SALT_FRONT = 11;
+
+/**
+ * Whether a province works its maize land by hand like a garden: between the tropics, with no
+ * beast to pull a plough. Such land answers to raised beds and terraces far longer than other
+ * dry fields do.
+ */
+export function gardens(w: World, p: number): boolean {
+  const lat = w.geo.pLat[p];
+  return (w.crops[p] & w.geo.pCropOk[p] & MAIZE) !== 0 && (w.beasts[p] & DRAFT_BEASTS) === 0 && lat > -23.5 && lat < 23.5;
+}
 
 /** How much more a field yields with everything the province can use, against the first farms. */
 export function farmMultiplier(w: World, p: number): number {
@@ -30,17 +42,17 @@ export function farmMultiplier(w: World, p: number): number {
   if (w.uses(p, T.pottery)) m *= 1.06;
   if (w.uses(p, T.herding) && w.beasts[p]) m *= 1.12;
   if (w.uses(p, T.irrigation)) m *= 1.1;
-  if (w.uses(p, T.plough) && draft) m *= 1.5;
+  if (w.uses(p, T.plough) && draft) m *= 1.25;
   if (w.uses(p, T.wheel)) m *= 1.03;
   if (w.uses(p, T.bronze)) m *= 1.08;
-  if (w.uses(p, T.iron)) m *= 1.45;
+  if (w.uses(p, T.iron)) m *= 1.1;
   if (w.uses(p, T.writing)) m *= 1.05;
   if (w.uses(p, T.coinage)) m *= 1.05;
   if (w.uses(p, T.roads)) m *= 1.05;
   if (w.uses(p, T.watermill)) m *= 1.1;
   if (w.uses(p, T.paper)) m *= 1.05;
   if (w.uses(p, T.compass)) m *= 1.05;
-  if (w.uses(p, T.printing)) m *= 1.3;
+  if (w.uses(p, T.printing)) m *= 1.2;
   if (w.uses(p, T['ocean-navigation'])) m *= 1.2;
   if (w.uses(p, T.banking)) m *= 1.2;
   if (w.uses(p, T.science)) m *= 1.5;
@@ -53,7 +65,10 @@ export function farmMultiplier(w: World, p: number): number {
   if (w.uses(p, T.fertiliser)) m *= 2;
   if (w.uses(p, T.automobile)) m *= 1.3;
   if (w.uses(p, T.computing)) m *= 1.25;
-  return m * (1 + w.intens[p]) * (1 - 0.6 * sickly);
+  // Maize, beans and squash sown together by hand feed more from a tropical plot than any one
+  // of them alone, and with no beast to feed there is nothing else the plot is for.
+  if (gardens(w, p)) m *= 1.7;
+  return m * (1 + w.intens[p]) * (1 - 0.55 * sickly);
 }
 
 /** Works out again what every cell of a province can feed. */
@@ -63,6 +78,9 @@ export function recomputeCapacity(w: World, p: number): void {
   const crops = w.crops[p];
   const mult = farms ? farmMultiplier(w, p) * BASE_DENSITY : 0;
   const irrigated = w.uses(p, T.irrigation);
+  // Stone axes and digging sticks work silt, burnt-off scrub and light soil. Standing forest
+  // and its heavy ground wait for iron, which is why the first farmers crowd the valleys.
+  const felled = w.uses(p, T.iron) ? 0 : WOODS_SHUT;
   // Taking a second crop off the same field in a year is the work of long-settled, practised farmers.
   const twice = Math.min(1, w.intens[p] / 1.5);
   let herding = 0;
@@ -87,8 +105,8 @@ export function recomputeCapacity(w: World, p: number): void {
         if (v > crop) crop = v;
       }
     }
-    const canal = irrigated && geo.river[l] > 0;
-    const fields = geo.area[l] * geo.fert[l] * (crop / 255) * mult * (canal ? WATERED[geo.river[l]] * (geo.season[l] + twice * geo.secondWet[l]) : geo.season[l] + twice * geo.second[l]);
+    const canal = irrigated ? geo.canal[l] : 0;
+    const fields = geo.area[l] * geo.soil[l] * (1 - felled * geo.wooded[l]) * (crop / 255) * mult * (canal > 0 ? canal * (geo.season[l] + twice * geo.secondWet[l]) : geo.season[l] + twice * geo.second[l]);
     const full = Math.max(fields, geo.herd[l] * herding);
     w.farmK[l] = full;
     const a = w.farm[l] / 255;
@@ -218,9 +236,10 @@ export function spreadFarming(w: World, dt: number): void {
         if (kind < 2 && since < 1e8) near = true;
         // Farmers also leapfrog: a few families move a valley on, upriver or along the coast,
         // once their own village is a couple of generations old.
-        if (from >= 0 || w.pPop[p] < 20 || w.edgeDays[e] > 1e8 || year - since < HOP_AFTER) continue;
-        const hop = (kind === 1 ? 1 / 300 : 1 / 600) * pace[q];
-        if (w.roll(SALT_FRONT + 3, p, q) < dt * hop * (fitsProvince(w, p, q) ? 1 : 0.1)) from = q;
+        // Across open water they only go where nobody lives yet (see `landfalls` in voyages.ts).
+        if (from >= 0 || w.pPop[p] < 20 || kind > EdgeKind.Coast || w.edgeDays[e] > 1e8 || year - since < HOP_AFTER || !fitsProvince(w, p, q)) continue;
+        const hop = (kind === 1 ? 1 / 300 : 1 / 600) * pace[q] * sameSky(geo.edgeAlong[e], geo.pLat[p]);
+        if (w.roll(SALT_FRONT + 3, p, q) < dt * hop) from = q;
       }
       if (from >= 0) {
         adopt(w, p, from);
@@ -230,6 +249,7 @@ export function spreadFarming(w: World, dt: number): void {
       if (!near) continue;
     } else if (w.bestCell[p] >= 0 && w.roll(SALT_FRONT + 4, p) < (dt * pace[p]) / 120) seedField(w, p);
     let changed = false;
+    const tropical = geo.pLat[p] > -23.5 && geo.pLat[p] < 23.5;
     for (let i = geo.provStart[p]; i < geo.provStart[p + 1]; i++) {
       const l = geo.provCells[i];
       const a = farm[l];
@@ -246,15 +266,16 @@ export function spreadFarming(w: World, dt: number): void {
       const mine = w.uses(p, T.farming) || w.uses(p, T.herding);
       if (mine && w.farmK[l] <= 2 * geo.forage[l] + 1) continue;
       let teacher = -1;
+      let along = 0;
       for (let d = 0; d < 8; d++) {
         const m = geo.near[l * 8 + d];
-        if (m >= 0 && farm[m] >= 128) {
+        if (m >= 0 && farm[m] >= 128 && ALONG[d] > along) {
           teacher = m;
-          break;
+          along = ALONG[d];
         }
       }
       // The land is cleared at the pace of whoever is clearing it: the farmers next door.
-      if (teacher < 0 || w.roll(SALT_FRONT, l) >= startChance[pace[geo.prov[teacher]]]) continue;
+      if (teacher < 0 || w.roll(SALT_FRONT, l) >= startChance[pace[geo.prov[teacher]]] * (tropical ? 1 : along)) continue;
       if (!mine) {
         if (!arrive(w, p, geo.prov[teacher], l)) continue;
         changed = true;
@@ -275,6 +296,19 @@ export function spreadFarming(w: World, dt: number): void {
 function clearing(w: World, p: number): number {
   return 1 + (w.uses(p, T.iron) ? 1 : 0) + (w.uses(p, T.printing) ? 2 : 0) + (w.uses(p, T.steam) ? 4 : 0) + (w.uses(p, T.railways) ? 8 : 0);
 }
+
+/**
+ * Crops and the calendar that goes with them carry over easily to land under the same sky, east
+ * or west. Every step north or south meets other day lengths, seasons and pests, and the seed
+ * has to be bred again for them: there farming moves at a fraction of the pace.
+ */
+export function sameSky(along: number, lat: number): number {
+  // Between the tropics the days are the same length all year, and a crop is at home anywhere.
+  return lat > -23.5 && lat < 23.5 ? 1 : 0.08 + 0.92 * along;
+}
+
+/** The same for the eight neighbours of a cell, in the order of `Geo.near`: east, west, the two on the meridian, the diagonals. */
+const ALONG = [1, 1, 0.08, 0.08, 0.5, 0.5, 0.5, 0.5];
 
 const startChance = new Float64Array(17);
 let pace = new Uint8Array(0);
@@ -305,8 +339,10 @@ function fitsProvince(w: World, p: number, from: number): boolean {
 /** A province takes up farming from another: the knowledge, the crops, the animals. */
 function adopt(w: World, p: number, from: number): void {
   const geo = w.geo;
-  if (w.has(from, T.farming)) w.learn(p, T.farming);
-  w.crops[p] |= w.crops[from];
+  // Only seed that will grow here is worth carrying here.
+  const crops = w.crops[from] & geo.pCropOk[p];
+  if (w.has(from, T.farming) && crops) w.learn(p, T.farming);
+  w.crops[p] |= crops;
   if (w.has(from, T.herding)) {
     w.learn(p, T.herding);
     w.beasts[p] |= w.beasts[from];

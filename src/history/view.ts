@@ -16,6 +16,9 @@ import type { City, Polity, World } from './world.ts';
 export const WEALTH_FLOOR = 200;
 const WEALTH_SPAN = ln(100000 / WEALTH_FLOOR);
 
+/** People per square kilometre times dollars a head that shows as a faint light. */
+const LIGHT_UNIT = 150000;
+
 export function wealthByte(income: number): number {
   return Math.round(clamp(ln(Math.max(WEALTH_FLOOR, income) / WEALTH_FLOOR) / WEALTH_SPAN, 0, 1) * 255);
 }
@@ -206,8 +209,9 @@ export function snapshot(w: World): WorldSnapshot {
       cells.forest[c] = Math.round(land.forest * 255);
       cells.urban[c] = built[l] > 0 ? Math.max(1, Math.round(land.urban * 255)) : 0;
       if (people[l] >= 1) cells.wealth[c] = wealth;
-      // Night light: lit homes per square kilometre, on a log scale.
-      if (glow > 0) cells.light[c] = Math.round(clamp(log10(1 + ((people[l] / geo.area[l]) * glow) / 4000) / 3.3, 0, 1) * 255);
+      // Night light: lit homes per square kilometre, on a log scale. Country that is thinly
+      // peopled or poor stays dark from above even where every house has a lamp.
+      if (glow > 0) cells.light[c] = Math.round(clamp(log10(1 + ((people[l] / geo.area[l]) * glow) / LIGHT_UNIT) / 2.6, 0, 1) * 255);
     }
   }
   // Forest that nobody lives in still stands.

@@ -75,7 +75,7 @@ function land(w: World, p: number, people: number, culture: number, faith: numbe
 function carry(w: World, from: number, to: number): void {
   w.techLo[to] |= w.techLo[from];
   w.techHi[to] |= w.techHi[from];
-  w.crops[to] |= w.crops[from];
+  w.crops[to] |= w.crops[from] & w.geo.pCropOk[to];
   w.beasts[to] |= w.beasts[from];
   w.dirty[to] = 1;
 }
