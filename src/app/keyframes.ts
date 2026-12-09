@@ -186,6 +186,13 @@ export class Keyframes {
     return found;
   }
 
+  /** What a keyframe says of the world apart from its cells: states, towns, peoples, faiths and the numbers. */
+  async summary(frame: Keyframe): Promise<Omit<WorldSnapshot, 'cells' | 'routes'>> {
+    const raw = await this.codec.unsqueeze(frame.bytes);
+    const length = new DataView(raw.buffer, raw.byteOffset).getUint32(0, true);
+    return JSON.parse(untext.decode(raw.subarray(4, 4 + length)));
+  }
+
   /** Rebuilds a snapshot that the map can show. Counts of people are rounded by the density byte. */
   async decode(frame: Keyframe): Promise<WorldSnapshot> {
     const raw = await this.codec.unsqueeze(frame.bytes);

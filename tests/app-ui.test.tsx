@@ -92,7 +92,8 @@ describe('the atlas interface', () => {
     expect(find('.date-number')?.textContent).toBe('10,000');
     expect(find('.mode-name')?.textContent).toBe('Like real history');
 
-    // A newcomer is shown round once.
+    // A newcomer is shown round once. The tour opens when the world has begun, which can be a few frames after it appears.
+    await until(() => find('.tour-card'));
     expect(find('.tour-card h3')?.textContent).toBe('The Earth, 10,000 BCE');
     await click('Next');
     expect(find('.tour-card h3')?.textContent).toBe('Time');
@@ -389,9 +390,13 @@ describe('the atlas interface', () => {
         },
         advanceTo: async () => {},
         act: async () => ({ ok: false, reason: 'not here' }),
+        preview: async () => ({ reason: 'not here', where: '', people: 0, states: [], notes: [] }),
+        teachable: async () => [],
         place: () => session().history.place(0),
         somewhere: async () => 0,
         save: async () => new Uint8Array(),
+        fingerprint: async () => ({ year, hash: 0 }),
+        checkpoints: () => () => {},
         dispose() {},
       };
       const own = new Session(apart, client, createRegister('test'), null);
@@ -464,7 +469,7 @@ describe('the atlas interface', () => {
     expect(find('.powers')).toBeNull();
     await key('g');
     expect(find('.powers')).not.toBeNull();
-    expect(all('.powers-row button').map((b) => b.textContent)).toContain('Earthquake');
+    expect(all('.powers-group button').map((b) => b.textContent)).toContain('Earthquake');
 
     // Choosing a power asks for a place.
     await click('Earthquake');
@@ -527,6 +532,286 @@ describe('the atlas interface', () => {
     await shell.leave();
   }, 120_000);
 
+  test('groups the powers, aims at two states one after the other, and teaches from a list', async () => {
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    await page.frames(3);
+    await session().history.advanceTo(-1000);
+    await until(() => session().live.year >= -1000);
+    // Paused, so that every act below is done at one step.
+    session().setPace('paused');
+    await key('Escape');
+    await key('g');
+    // Three families, each with its own colour class, wrath first.
+    const groups = all('.powers-group');
+    expect(groups.map((g) => g.querySelector('.powers-kind')?.textContent)).toEqual(['Wrath', 'Gifts', 'Meddling']);
+    expect(groups.map((g) => g.className)).toEqual(['powers-group g-wrath', 'powers-group g-gifts', 'powers-group g-meddling']);
+    expect([...groups[1].querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Teach', 'Send someone great']);
+    expect([...groups[2].querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Start a war', 'Force a truce', 'Break up an empire', 'Merge two states']);
+
+    // Two states: a land cell of each of the two largest.
+    const live = session().live;
+    const [a, b] = live.polities.slice().sort((x, y) => y.population - x.population);
+    const cellOf = (id: number) => live.cells.polity.findIndex((owner) => owner === id);
+    const at = (cell: number, land = true) => ({ cell, lon: cellLon(cell), lat: cellLat(cell), land });
+    await click('Start a war');
+    expect(find('.aim-hint')?.textContent).toContain('Click the first state.');
+    // The sea is no state.
+    session().aimAt(at(0, false));
+    await page.frames(2);
+    expect(find('.aim-hint')?.textContent).toContain('No state holds that place');
+    session().aimAt(at(cellOf(a.id)));
+    await page.frames(2);
+    expect(session().plan).toBeNull();
+    expect(session().aimFirst?.cell).toBe(cellOf(a.id));
+    expect(find('.aim-hint')?.textContent).toContain(`${a.name}. Now click the second state.`);
+    // The same state again is not a second one.
+    session().aimAt(at(cellOf(a.id)));
+    await page.frames(2);
+    expect(find('.aim-hint')?.textContent).toContain('same state');
+    session().aimAt(at(cellOf(b.id)));
+    await until(() => session().planPreview !== null);
+    await page.frames(2);
+    expect(session().plan?.other).toBe(cellOf(b.id));
+    expect(find('.power-card')?.className).toContain('g-meddling');
+    expect(find('.power-about')?.textContent).toContain(a.name);
+    expect(find('.power-about')?.textContent).toContain(b.name);
+    expect(find('.power-about')?.textContent).toContain('provinces');
+    // Esc puts it all down, and the pace is left alone.
+    const pace = session().status.pace;
+    await key('Escape');
+    expect(session().plan).toBeNull();
+    expect(session().aimFirst).toBeNull();
+    expect(session().status.pace).toBe(pace);
+
+    // Teach: the card lists what the place lacks, and Do it waits for a choice.
+    const city = live.cities.filter((c) => !c.ruined).sort((x, y) => y.population - x.population)[0];
+    await click('Teach');
+    session().aimAt(at(city.cell));
+    await until(() => session().planOptions !== null);
+    await page.frames(2);
+    expect(find('.arts')).not.toBeNull();
+    expect((button('Do it') as HTMLButtonElement).disabled).toBe(true);
+    const art = all('.art-list button.art')[0];
+    art.click();
+    await until(() => session().planPreview !== null);
+    await page.frames(2);
+    expect((button('Do it') as HTMLButtonElement).disabled).toBe(false);
+    await click('Do it');
+    await until(() => session().acts.length === 1);
+    await page.frames(3);
+    expect(find('.herald.you')?.className).toContain('g-gifts');
+
+    // Then the war, done, in the meddling colour.
+    await click('Start a war');
+    session().aimAt(at(cellOf(a.id)));
+    session().aimAt(at(cellOf(b.id)));
+    await until(() => session().planPreview !== null);
+    await click('Do it');
+    await until(() => session().acts.length === 2);
+    await page.frames(3);
+    expect(find('.herald.you')?.className).toContain('g-meddling');
+    expect(session().turning.filter((e) => e.act).map((e) => e.group)).toEqual(['gifts', 'meddling']);
+    // The bar lists what was done, in each family's colour, with a way back from each, long before today.
+    await until(() => session().acts.every((a) => session().checkpoints.list.some((c) => c.step === a.step)) && !session().checkpoints.busy);
+    session().ui.emit();
+    await page.frames(2);
+    expect(all('.powers-done li').map((li) => li.className)).toEqual(['g-gifts', 'g-meddling']);
+    expect(all('.powers-done button.undo').length).toBe(2);
+    expect(find('.powers-done')?.textContent).toContain(session().acts[1].title);
+    // Both were done at one step, the world being paused. Undoing the war keeps the gift.
+    expect(session().acts[0].step).toBe(session().acts[1].step);
+    const before = session().id;
+    all('.powers-done button.undo')[1].click();
+    await until(() => session().id !== before, 120_000);
+    await page.frames(3);
+    expect(session().acts.map((a) => a.act.kind)).toEqual(['teach']);
+    await shell.leave();
+  }, 120_000);
+
+
+  // Rewinding and branching, in the one page these tests share.
+  let originalId = '';
+  let parentFrames = 0;
+
+
+  test('rewind: runs a world a while, keeping checkpoints on the way', async () => {
+    for (const w of await vault.list()) await shell.remove(w.id);
+    await until(() => !find('.saved'));
+    const seed = find('#seed') as HTMLInputElement;
+    seed.value = 'branching';
+    seed.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await page.frames(2);
+    (all('.modes input')[1] as HTMLInputElement).click();
+    await page.frames(2);
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    originalId = session().id;
+    await session().history.advanceTo(-6000);
+    await page.frames(3);
+    await until(() => session().checkpoints.list.length >= 5 && !session().checkpoints.busy);
+    expect(session().checkpoints.list[0].year).toBeLessThan(-9990);
+    parentFrames = session().keyframes.frames.length;
+    expect(parentFrames).toBeGreaterThan(5);
+  }, 90_000);
+
+  test('rewind: offers a branch when looking back, and makes one at that year', async () => {
+    expect(find('.branch-offer')).toBeNull();
+    session().scrub(-8000);
+    await until(() => session().replay);
+    await page.frames(3);
+    expect(find('.branch-offer')).not.toBeNull();
+    await click('Branch from here');
+    await until(() => session().id !== originalId, 60_000);
+    await page.frames(3);
+
+    // A new world, paused where the old one was looked at, which is not the original.
+    expect(session().parent).toEqual({ id: originalId, year: expect.any(Number) });
+    expect(session().parent!.year).toBeLessThanOrEqual(-7990);
+    expect(session().parent!.year).toBeGreaterThan(-8200);
+    expect(session().status.pace).toBe('paused');
+    expect(session().live.year).toBe(session().parent!.year);
+    expect(session().replay).toBeNull();
+    // It is saved as a world of its own, named for where it began.
+    const listed = await vault.list();
+    expect(listed.length).toBe(2);
+    expect(listed.find((w) => w.id === session().id)?.parent?.id).toBe(originalId);
+    expect(find('.branch-banner')?.textContent).toContain('branched from');
+    expect(find('.branch-banner')?.textContent).toContain(formatYear(session().parent!.year));
+
+    // The timeline before the branch is the original's, kept as it was.
+    expect(session().keyframes.frames.length).toBeGreaterThan(1);
+    expect(session().keyframes.frames.length).toBeLessThan(parentFrames);
+    expect(session().series.years.length).toBeGreaterThan(3);
+    // The original is the way it was left, and nothing the branch does reaches it.
+    expect((await vault.load(originalId))!.meta.year).toBeGreaterThanOrEqual(-6000);
+  }, 120_000);
+
+  test('rewind: runs on, and compares with the original', async () => {
+    const branchYear = session().live.year;
+    await session().history.advanceTo(branchYear + 400);
+    await page.frames(3);
+    await click('Close');
+    expect(find('.branch-banner')).toBeNull();
+    session().openSheet('compare');
+    await until(() => find('.compare'));
+    await until(() => find('.compare .verdict'));
+    expect(find('.compare')?.textContent).toContain('Branched');
+    expect(all('.compare table tr').length).toBeGreaterThanOrEqual(5);
+    expect(find('.compare .verdict')?.textContent?.length).toBeGreaterThan(10);
+    expect(find('.compare svg')).not.toBeNull();
+    // No acts yet in this build, so no row for them.
+    expect(find('.compare')?.textContent).not.toContain('Acts');
+  }, 60_000);
+
+  test('rewind: opens the original, which lists its branch, and a branch can be deleted', async () => {
+    const branchId = session().id;
+    await click('Open the original');
+    await until(() => shell.session && session().id === originalId, 60_000);
+    await page.frames(3);
+    expect(session().parent).toBeUndefined();
+    expect(session().live.year).toBeGreaterThanOrEqual(-6000);
+    session().openSheet('menu');
+    await page.frames(3);
+    expect(find('.sheet')?.textContent).toContain('Branches of this world');
+    await shell.leave();
+    await until(() => find('.saved li'));
+    // The branch is listed under its original.
+    expect(all('.saved li').length).toBe(2);
+    expect(all('.saved li')[1].classList.contains('branch')).toBe(true);
+    await shell.remove(branchId);
+    await until(() => all('.saved li').length === 1);
+    expect((await vault.load(originalId))?.checkpoints?.length).toBeGreaterThan(3);
+    expect(await vault.load(branchId)).toBeNull();
+  }, 60_000);
+
+  test('acts and rewind: a branch before an act has none, compares, undoes, and the original keeps it', async () => {
+    for (const w of await vault.list()) await shell.remove(w.id);
+    await until(() => !find('.saved'));
+    const seed = find('#seed') as HTMLInputElement;
+    seed.value = 'acting';
+    seed.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await page.frames(2);
+    (all('.modes input')[1] as HTMLInputElement).click();
+    await page.frames(2);
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    const original = session().id;
+    await session().history.advanceTo(-3500);
+    await until(() => session().live.year >= -3500 && session().keyframes.frames.length >= 3);
+    session().setPace('paused');
+    const city = session().live.cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    session().choose('meteor');
+    session().aimAt({ cell: city.cell, lon: cellLon(city.cell), lat: cellLat(city.cell), land: true });
+    await page.frames(2);
+    await click('Do it');
+    await until(() => session().acts.length === 1);
+    const record = session().acts[0];
+    // A checkpoint was taken just before it, and the Today card can offer to go back to it.
+    await until(() => session().checkpoints.list.some((c) => c.step === record.step) && !session().checkpoints.busy);
+    await session().history.advanceTo(record.year + 250);
+    await page.frames(3);
+    session().today = true;
+    session().ui.emit();
+    await page.frames(3);
+    expect(find('.turns.acts')?.textContent).toContain('What you did');
+    expect(find('.turns.acts button.undo')?.textContent).toBe('Undo: branch from just before it');
+    session().today = false;
+    session().ui.emit();
+
+    // Look back to before it and branch: the branch has no meteor, and says its powers work.
+    session().scrub(record.year - 30);
+    await until(() => session().replay);
+    await page.frames(3);
+    await click('Branch from here');
+    await until(() => session().id !== original, 120_000);
+    await page.frames(3);
+    expect(session().acts.length).toBe(0);
+    expect(find('.branch-banner')?.textContent).toContain('Your powers work in this world too. Press G.');
+    const branch = session().id;
+    await session().history.advanceTo(record.year + 100);
+    await page.frames(3);
+    expect(session().acts.length).toBe(0);
+
+    // The branch's own population path: the original lost people to the meteor, the branch did not.
+    session().openSheet('compare');
+    await until(() => find('.compare .verdict'));
+    expect(find('.compare .verdict')?.textContent).toContain(`Only the original had ${record.title.charAt(0).toLowerCase()}${record.title.slice(1)}`);
+    const rows = all('.compare table tr').map((r) => r.textContent ?? '');
+    expect(rows.some((r) => r.includes('What you did') && r.includes('none') && r.includes('one:'))).toBe(true);
+    await click('Open the original');
+    await until(() => shell.session && session().id === original, 60_000);
+    await page.frames(3);
+    expect(session().acts.map((a) => a.step)).toEqual([record.step]);
+
+    // Undo from the Today card: a branch from the checkpoint just before the act, with none done.
+    session().today = true;
+    session().ui.emit();
+    await page.frames(3);
+    await click('Undo: branch from just before it');
+    await until(() => session().id !== original, 120_000);
+    await page.frames(3);
+    expect(session().acts.length).toBe(0);
+    expect(session().live.year).toBe(record.year);
+    expect(session().parent).toEqual({ id: original, year: record.year });
+    const undone = session().id;
+    await shell.switchTo(original);
+    await until(() => shell.session && session().id === original, 60_000);
+    expect(session().acts.map((a) => a.step)).toEqual([record.step]);
+
+    // A world saved without checkpoints can be rebuilt, and the acts are done again on the way.
+    const { rebuildPast } = await import('../src/app/rebuild.ts');
+    session().checkpoints.cutAfter(-99999);
+    expect(session().checkpoints.list.length).toBe(0);
+    await rebuildPast(shell, session());
+    expect(session().rebuilding).toBeNull();
+    await until(() => session().checkpoints.list.length > 3);
+    expect(session().checkpoints.list.some((c) => c.step === record.step)).toBe(true);
+    await shell.leave();
+    await shell.remove(branch);
+    await shell.remove(undone);
+  }, 600_000);
+
   test('blesses the person followed in the street, and the world keeps it', async () => {
     find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await until(() => shell.session);
@@ -564,7 +849,7 @@ describe('the atlas interface', () => {
     // The act is the world's: recorded, told as something the user did, in its own colour.
     expect(session().acts.length).toBe(1);
     expect(session().acts[0].act).toEqual(expect.objectContaining({ kind: 'fate', fate: 'long-life', name }));
-    const event = session().history.events.find((e) => e.fate)!;
+    const event = session().history.events.find((e) => e.group === 'fate')!;
     expect(event.act).toBe(true);
     expect(event.text).toContain(`You blessed ${name}`);
     expect(event.text).toContain('with a long life.');
@@ -589,11 +874,11 @@ describe('the atlas interface', () => {
     find('.hs-back')!.click();
     await page.frames(3);
     await click('Chronicle');
-    expect(find('.event.act.fate')).not.toBeNull();
+    expect(find('.event.act.g-fate')).not.toBeNull();
     await click('Chronicle');
     const { paintTimeline } = await import('../src/app/Timeline.tsx');
     const canvas = find('.timeline canvas') as HTMLCanvasElement;
-    if (canvas.getContext('2d')) expect(paintTimeline(canvas, session(), 800).some((p) => p.event.fate)).toBe(true);
+    if (canvas.getContext('2d')) expect(paintTimeline(canvas, session(), 800).some((p) => p.event.group === 'fate')).toBe(true);
     await shell.leave();
   }, 120_000);
 

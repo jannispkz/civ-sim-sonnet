@@ -10,12 +10,13 @@ import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, WorldSnapshot } from '../shared/world.ts';
+import type { ActPreview, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { POWERS, inRange, townAt, toAct, type Plan, type Range, type Wrath } from './powers.ts';
+import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
-import type { SavedWorld, Vault, WorldMeta } from './storage.ts';
+import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import { createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
@@ -31,7 +32,7 @@ export class Store {
 }
 
 export type CardKind = 'state' | 'faith' | 'culture';
-export type Sheet = 'stats' | 'people' | 'help' | 'menu';
+export type Sheet = 'stats' | 'people' | 'help' | 'menu' | 'compare';
 export type Importance = 1 | 2 | 3;
 
 export interface Selection {
@@ -43,8 +44,6 @@ export interface Selection {
 }
 
 /** The colour of the ripple an event sends over the map. */
-/** A blessing or a curse on one person. */
-const FATE_RGB: Rgb = [184, 156, 255];
 const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   war: [226, 92, 72],
   collapse: [226, 92, 72],
@@ -55,7 +54,7 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   faith: [150, 200, 255],
   climate: [80, 220, 230],
   space: [196, 168, 255],
-  act: [255, 122, 89],
+  act: GROUP_RGB.wrath,
 };
 const GOLD: Rgb = [255, 214, 107];
 
@@ -75,6 +74,14 @@ export class Session {
   readonly seed: string;
   readonly keyframes: Keyframes;
   readonly series: Series;
+  /** Engine saves along the way, for going back (see `branch.ts`). */
+  readonly checkpoints: Checkpoints;
+  /** Set on a branch: the world it was made from, and the year. */
+  readonly parent?: { id: string; year: number };
+  /** The banner of a branch just made is up. */
+  fresh = false;
+  /** The past is being run again to make checkpoints for a world saved without them (see `rebuild.ts`). */
+  rebuilding: { year: number; target: number } | { error: string } | null = null;
   status: HistoryStatus;
   /** The present. */
   live: WorldSnapshot;
@@ -104,11 +111,18 @@ export class Session {
   /** The power bar is open. */
   powersOpen = false;
   /** A power chosen and waiting for a click on the map. */
-  aim: Wrath | null = null;
+  aim: BarKind | null = null;
   /** Why the last click did not do, while aiming. */
   aimNote: string | null = null;
+  /** The first target of a power with two, once clicked: the second is still to come. */
+  aimFirst: { cell: number; lon: number; lat: number } | null = null;
   /** An act aimed and waiting for the user to say yes. */
   plan: Plan | null = null;
+  /** What the engine says about the planned act, once it has said it. */
+  planPreview: ActPreview | null = null;
+  /** What the people at the planned place could be taught, for a teach. */
+  planOptions: TeachOption[] | null = null;
+  private previewing = 0;
   /** Who stands within reach of the planned act, from the latest snapshot. */
   planRange: Range | null = null;
   /** An act is on its way to the history. */
@@ -117,6 +131,9 @@ export class Session {
   private lastPace: Pace = 'watch';
   private paceBeforeReplay: Pace = 'paused';
   private savedYear = NaN;
+  private saveRun: Promise<void> | null = null;
+  /** The latest year of the checkpoints handed over so far. */
+  private handedUpTo = -Infinity;
   private placeAskedAt = 0;
   private replayWanted: Keyframe | null = null;
   private replayBusy = false;
@@ -132,6 +149,7 @@ export class Session {
     cultures: new Map(),
   };
   private readonly unsubscribe: () => void;
+  private readonly unhand: () => void;
   private readonly unregister: () => void;
   private closed = false;
 
@@ -147,6 +165,22 @@ export class Session {
     this.live = this.shown = history.snapshot;
     this.keyframes = new Keyframes(shell.earth, shell.codec);
     this.series = new Series(saved?.data.series);
+    this.parent = saved?.meta.parent;
+    // A checkpoint taken after the saved state belongs to a future that may not happen again.
+    this.checkpoints = new Checkpoints(
+      shell.codec,
+      saved?.checkpoints?.filter((c) => c.year <= history.status.year),
+      () => {
+        this.savedYear = NaN;
+        this.ui.emit();
+      },
+    );
+    // Those loaded with the world were handed over long ago, and a save must keep them.
+    this.handedUpTo = this.checkpoints.list.at(-1)?.year ?? -Infinity;
+    this.unhand = history.checkpoints((checkpoint) => {
+      this.handedUpTo = Math.max(this.handedUpTo, checkpoint.year);
+      this.checkpoints.add(checkpoint);
+    });
     if (saved) {
       this.keyframes.frames = saved.frames.slice().sort((a, b) => a.year - b.year);
       for (const [key, bytes] of saved.routes) this.keyframes.routes.set(key, bytes);
@@ -234,7 +268,7 @@ export class Session {
       }
       // At speed a great many things happen at once; a handful of ripples says enough.
       if (fresh && !this.replay && event.act && event.cell >= 0) {
-        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), event.fate ? FATE_RGB : (EVENT_COLORS.act ?? GOLD), true);
+        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), GROUP_RGB[event.group ?? 'wrath'], true);
       } else if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
         ripples++;
         this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS[event.kind] ?? GOLD);
@@ -545,8 +579,12 @@ export class Session {
     const had = this.aim !== null || this.plan !== null;
     this.aim = null;
     this.aimNote = null;
+    this.aimFirst = null;
     this.plan = null;
     this.planRange = null;
+    this.planPreview = null;
+    this.planOptions = null;
+    this.previewing++;
     if (had) {
       if (!this.selection) this.map?.setSelection(null);
       this.ui.emit();
@@ -554,21 +592,30 @@ export class Session {
   }
 
   /** Chooses a power. The ones that fall somewhere wait for a click; the sea asks at once. */
-  choose(kind: Wrath): void {
+  choose(kind: BarKind): void {
     if (!this.canAct || this.acting) return;
     this.clearSelection();
     this.aim = null;
     this.aimNote = null;
+    this.aimFirst = null;
     this.plan = null;
     this.planRange = null;
+    this.planPreview = null;
+    this.planOptions = null;
+    this.previewing++;
     this.powersOpen = true;
     const info = POWERS.find((p) => p.kind === kind)!;
     if (info.target === 'none') {
-      this.plan = { kind, cell: -1, lon: 0, lat: 0, size: 'country', severity: 'bad', metres: 3, error: null };
+      this.plan = freshPlan(kind);
     } else {
       this.aim = kind;
     }
     this.ui.emit();
+  }
+
+  /** The state that holds a cell in the world on show, or 0. */
+  private stateAtCell(cell: number): number {
+    return this.live.cells.polity[cell] ?? 0;
   }
 
   /** The user clicked the map while a power waits for a place. Returns whether the click was used. */
@@ -589,27 +636,44 @@ export class Session {
       if (town === null) return fail('There is no town there to strike. Click on a city.');
       cell = town;
     }
+    const first = this.aimFirst;
+    if (info.target === 'state') {
+      const id = at.land ? this.stateAtCell(cell) : 0;
+      if (id === 0) return fail('No state holds that place. Click land that a state owns.');
+      if (first && this.stateAtCell(first.cell) === id) return fail('That is the same state. Click a different one.');
+      // The first of two: remembered, and the second still to come.
+      if (info.second && !first) {
+        this.aimFirst = { cell, lon: at.lon, lat: at.lat };
+        this.aimNote = null;
+        this.map?.setSelection({ lon: at.lon, lat: at.lat });
+        this.ui.emit();
+        return true;
+      }
+    }
     const prior = this.plan;
-    this.plan = { kind, cell, lon: at.lon, lat: at.lat, size: prior?.size ?? 'country', severity: prior?.severity ?? 'bad', metres: 3, error: null };
+    this.plan = freshPlan(kind, { cell: first ? first.cell : cell, lon: first ? first.lon : at.lon, lat: first ? first.lat : at.lat, other: first ? cell : -1, otherLon: first ? at.lon : 0, otherLat: first ? at.lat : 0, size: prior?.size, severity: prior?.severity, role: prior?.role });
     this.aim = null;
     this.aimNote = null;
+    this.aimFirst = null;
     this.refreshRange();
     this.map?.setSelection({ lon: at.lon, lat: at.lat });
     this.ui.emit();
+    void this.refreshPreview();
     return true;
   }
 
   /** Changes a choice on the confirm card. */
-  adjust(change: Partial<Pick<Plan, 'size' | 'severity' | 'metres'>>): void {
+  adjust(change: Partial<Pick<Plan, 'size' | 'severity' | 'metres' | 'tech' | 'role'>>): void {
     if (!this.plan) return;
     Object.assign(this.plan, change, { error: null });
     this.refreshRange();
     this.ui.emit();
+    if (change.tech !== undefined || change.role !== undefined) void this.refreshPreview();
   }
 
   private refreshRange(): void {
     const plan = this.plan;
-    if (!plan || plan.cell < 0) {
+    if (!plan || plan.cell < 0 || groupOf(plan.kind) !== 'wrath') {
       this.planRange = null;
       return;
     }
@@ -617,15 +681,50 @@ export class Session {
     this.planRange = inRange(this.live, plan.cell, km, this.keyframes.land);
   }
 
+  /** Asks the engine what it makes of the planned act, for the powers that have more to say than a range. */
+  private async refreshPreview(): Promise<void> {
+    const plan = this.plan;
+    if (!plan || plan.cell < 0 || groupOf(plan.kind) === 'wrath') return;
+    const token = ++this.previewing;
+    try {
+      if (plan.kind === 'teach' && this.planOptions === null) {
+        const options = await this.history.teachable(plan.cell);
+        if (token !== this.previewing || this.plan !== plan) return;
+        this.planOptions = options;
+        this.ui.emit();
+      }
+      if (plan.kind === 'teach' && !plan.tech) {
+        this.planPreview = null;
+        this.ui.emit();
+        return;
+      }
+      const preview = await this.history.preview(toAct(plan));
+      if (token !== this.previewing || this.plan !== plan) return;
+      this.planPreview = preview;
+    } catch {
+      if (token !== this.previewing || this.plan !== plan) return;
+      this.planPreview = null;
+    }
+    this.ui.emit();
+  }
+
   /** Puts a power down again, or closes the confirm card. */
   cancelPower(): void {
     this.clearPower();
   }
 
+  /** Whether the card may be accepted: the engine has not refused, and there is something to do. */
+  get canDoIt(): boolean {
+    const plan = this.plan;
+    if (!plan || this.acting) return false;
+    if (plan.kind === 'teach' && !plan.tech) return false;
+    return !this.planPreview?.reason;
+  }
+
   /** Does what the card says. */
   async doIt(): Promise<void> {
     const plan = this.plan;
-    if (!plan || this.acting || !this.canAct) return;
+    if (!plan || this.acting || !this.canAct || !this.canDoIt) return;
     this.acting = true;
     plan.error = null;
     this.ui.emit();
@@ -645,6 +744,9 @@ export class Session {
     this.aim = null;
     this.plan = null;
     this.planRange = null;
+    this.planPreview = null;
+    this.planOptions = null;
+    this.previewing++;
     if (!this.selection) this.map?.setSelection(null);
     this.ui.emit();
   }
@@ -824,32 +926,55 @@ export class Session {
   // ---------------------------------------------------------------- saving
 
   get meta(): WorldMeta {
-    return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now() };
+    return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now(), ...(this.parent ? { parent: this.parent } : null) };
   }
 
-  /** Writes the world to the vault if anything changed since the last time. */
+  /** Everything about the world as it is now is in the vault. */
+  get stored(): boolean {
+    return this.savedYear === this.live.year;
+  }
+
+  /** Writes the world to the vault if anything changed since the last time. Waits for a save already under way. */
   async save(force = false): Promise<void> {
-    if (this.saving || this.closed) return;
-    if (!force && this.savedYear === this.live.year) return;
+    while (this.saveRun) await this.saveRun;
+    if (this.closed || (!force && this.savedYear === this.live.year)) return;
     this.saving = true;
     this.ui.emit();
+    this.saveRun = this.write().finally(() => {
+      this.saving = false;
+      this.saveRun = null;
+      this.ui.emit();
+    });
+    await this.saveRun;
+  }
+
+  private async write(): Promise<void> {
     try {
       const year = this.live.year;
       const history = await this.history.save();
+      // Everything handed over before the answer is part of what was saved, and nothing after it.
+      const limit = this.handedUpTo;
+      await this.checkpoints.settled();
       const meta = this.meta;
-      await this.shell.vault.save({
+      const world = {
         meta,
         data: { id: this.id, history, register: this.register.serialize(), series: this.series.data, view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
-      });
+      };
+      // With no room for it all, the oldest checkpoints go and the world is kept.
+      for (;;) {
+        try {
+          await this.shell.vault.save({ ...world, checkpoints: this.checkpoints.upTo(limit) });
+          break;
+        } catch (error) {
+          if (!noRoom(error) || !this.checkpoints.trim()) throw error;
+        }
+      }
       this.savedYear = year;
       this.savedAt = meta.savedAt;
     } catch (error) {
       console.warn('The world could not be saved.', error);
-    } finally {
-      this.saving = false;
-      this.ui.emit();
     }
   }
 
@@ -860,6 +985,7 @@ export class Session {
     clearTimeout(this.heraldTimer);
     clearTimeout(this.diveTimer);
     this.unsubscribe();
+    this.unhand();
     this.unregister();
     this.history.dispose();
     const map = this.map;
@@ -879,13 +1005,17 @@ export class Shell {
   worlds: WorldMeta[] = [];
   /** What the start screen is waiting for, in words. */
   busy: string | null = null;
+  /** A world is being made from another (see `branch.ts`): what it is doing, and how far it has got, 0 to 1. */
+  progress: { text: string; share: number; failed?: boolean } | null = null;
+  /** Changes to `progress`. */
+  readonly work = new Store();
   error: string | null = null;
 
   constructor(
     readonly earth: Earth,
     readonly vault: Vault,
     /** Where histories and registers come from. Tests pass their own; the page uses the wiring. */
-    private readonly sources: { createHistoryClient: CreateHistoryClient; createRegister: CreateRegister } = { createHistoryClient, createRegister },
+    readonly sources: { createHistoryClient: CreateHistoryClient; createRegister: CreateRegister } = { createHistoryClient, createRegister },
     /** What packs the keyframes. The page passes one that works in a worker. */
     readonly codec: Codec = inPlace,
   ) {}
@@ -943,6 +1073,21 @@ export class Shell {
     this.busy = null;
     this.store.emit();
     return this.session;
+  }
+
+  /** Puts a world just made in the place of the one being watched, which has been saved already. */
+  replace(make: () => Session): Session {
+    this.session?.close();
+    const session = (this.session = make());
+    session.applyInsets();
+    this.store.emit();
+    return session;
+  }
+
+  /** Saves the world being watched and opens another saved one. */
+  async switchTo(id: string): Promise<Session | null> {
+    await this.leave();
+    return this.session ? null : this.resume(id);
   }
 
   /** Saves the world being watched and goes back to the start screen. */

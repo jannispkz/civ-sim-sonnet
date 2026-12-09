@@ -228,17 +228,17 @@ describe('a fate as an act of the history', () => {
 
   test('an ordinary person: the engine writes it down and changes nothing else', () => {
     const e = fresh();
-    const pop = e.world.s.worldPop;
+    const people = Float64Array.from(e.world.pPop);
     const result = e.act(ordinary);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.dead).toBe(0);
-    expect(e.world.s.worldPop).toBe(pop);
-    expect(e.world.s.mercy).toBeUndefined();
+    expect(Float64Array.from(e.world.pPop)).toEqual(people);
     const event = e.events.find((x) => x.id === result.record.event)!;
-    expect(event.text.startsWith(`You blessed ${adult.name} of Ubari with a long life.`)).toBe(true);
+    // Nobody died, and a fate does not say so.
+    expect(event.text).toBe(`You blessed ${adult.name} of Ubari with a long life. Death comes about 25 years later than it was going to. From now on nothing steers this world back towards the calendar of real history.`);
     expect(event.act).toBe(true);
-    expect(event.fate).toBe(true);
+    expect(event.group).toBe('fate');
     expect(e.snapshot().acts?.[0].act).toEqual(ordinary);
   });
 

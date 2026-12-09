@@ -18,7 +18,9 @@ const taken = new WeakMap<World, Set<string>>();
 function names(w: World): Set<string> {
   let set = taken.get(w);
   if (!set) {
+    // A town that moved inland was renamed "New ...", and its old name stays taken, as it was in the world that ran without a break.
     set = new Set(w.s.cities.map((c) => c.name));
+    for (const c of w.s.cities) if (c.name.startsWith('New ')) set.add(c.name.slice(4));
     taken.set(w, set);
   }
   return set;

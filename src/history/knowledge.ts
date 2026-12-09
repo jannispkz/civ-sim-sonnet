@@ -3,6 +3,7 @@
  * run wild, and each technique is worked out somewhere that has what it builds on and enough
  * minds in touch with each other. Then everything travels along contact, link by link.
  */
+import { GREATNESS } from '../shared/acts.ts';
 import { BEASTS, CROPS } from '../shared/earth.ts';
 import { personName } from '../shared/names.ts';
 import { TODAY } from '../shared/time.ts';
@@ -193,6 +194,64 @@ const SHAPE = 7;
 /** Mean of a Weibull waiting time of that shape, as a share of its scale. */
 const SHAPE_MEAN = 0.9354;
 
+/** The techniques that can be thought of now: everything they need has been found somewhere. */
+function inPlay(w: World): number[] {
+  const s = w.s;
+  const live: number[] = [];
+  for (const tech of TECHS) {
+    if (tech.index === T.farming || (!s.wild && tech.index >= FUTURE_TECH && s.year < TODAY)) continue;
+    if (s.wild && shut(w, tech.index)) continue;
+    if (tech.needs.every((i) => s.techFirst[i] !== null)) live.push(tech.index);
+  }
+  return live;
+}
+
+/** Whether a province knows what a technique rests on, and does not have it yet. */
+function ripeAt(w: World, p: number, t: number): boolean {
+  return !w.has(p, t) && (w.techLo[p] & NEED_LO[t]) >>> 0 === NEED_LO[t] && (w.techHi[p] & NEED_HI[t]) >>> 0 === NEED_HI[t] && canInvent(w, p, t);
+}
+
+/** The ideas a province is ready to think of now: what it knows is enough, and it has the town and the ore. */
+export function ripeIdeas(w: World, p: number): number[] {
+  return inPlay(w).filter((t) => ripeAt(w, p, t));
+}
+
+const SALT_GENIUS = 503;
+
+/**
+ * Geniuses the user has sent think of what their provinces are ready for, on top of the usual
+ * way: at home one idea in about `geniusYears` years, next door less often. Each time it is the
+ * oldest idea the place is ready for, so a genius hurries what comes next, and skips nothing.
+ */
+function inspire(w: World, dt: number, live: number[]): void {
+  const s = w.s;
+  for (const g of s.sent ?? []) {
+    if (g.role !== 'genius' || g.told || !s.living.includes(g.id)) continue;
+    const person = s.notables[g.id - 1];
+    const home = g.home;
+    for (let i = 0; i < g.reach.length; i++) {
+      const p = g.reach[i];
+      if (w.pPop[p] < 60) continue;
+      const hazard = (dt * (i === 0 ? 1 : GREATNESS.geniusNeighbourShare)) / GREATNESS.geniusYears;
+      if (w.roll(SALT_GENIUS, p, g.id) >= hazard) continue;
+      const t = live.find((x) => ripeAt(w, p, x));
+      if (t === undefined) continue;
+      w.learn(p, t);
+      if (t === T.herding) w.beasts[p] |= w.geo.pWildBeasts[p] & -w.geo.pWildBeasts[p];
+      refreshUse(w, p);
+      const tech = TECHS[t];
+      const first = s.techFirst[t] === null;
+      if (first) s.techFirst[t] = s.year;
+      if (s.wild?.lost[t]) s.wild.lost[t] = 0;
+      const name = tech.name.replace(/-/g, ' ');
+      if (!g.gave.includes(name)) g.gave.push(name);
+      const where = w.placeName(p);
+      const text = i === 0 ? `${person.name} of ${home} ${first ? 'is the first to' : 'works out how to'} ${tech.did}${first ? '' : ', as others had elsewhere'}.` : `Pupils of ${person.name} in ${where} ${first ? 'are the first to' : 'learn to'} ${tech.did}.`;
+      w.log(first && industrial(t) ? 'industry' : 'invention', first ? 2 : 1, text, w.cellOfProvince(p));
+    }
+  }
+}
+
 function invent(w: World, dt: number): void {
   const geo = w.geo;
   const s = w.s;
@@ -201,12 +260,7 @@ function invent(w: World, dt: number): void {
   lacking.fill(0);
   capable.fill(0);
   // Techniques in play: everything they need has been found somewhere.
-  const live: number[] = [];
-  for (const tech of TECHS) {
-    if (tech.index === T.farming || (!s.wild && tech.index >= FUTURE_TECH && s.year < TODAY)) continue;
-    if (s.wild && shut(w, tech.index)) continue;
-    if (tech.needs.every((i) => s.techFirst[i] !== null)) live.push(tech.index);
-  }
+  const live = inPlay(w);
   for (let p = 0; p < geo.P; p++) weigh(w, p, live, groups);
   const slips: number[] = [];
   for (const t of live) {
@@ -257,6 +311,7 @@ function invent(w: World, dt: number): void {
     // How late this one would be if it ripened at the usual pace from here on.
     if (s.techFirst[t] === null && ripest >= 0) slips.push(s.year + Math.max(0, tech.wait - ripest) / hurry - tech.ref);
   }
+  if (s.sent) inspire(w, dt, live);
   // The keeper goes by the middle one of all the ideas now in the air, so that one which is
   // stuck for want of a town or an ore does not hurry all the others.
   const span = Math.max(8, 0.06 * (2100 - s.year));

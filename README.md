@@ -61,6 +61,38 @@ world (old saves are like real history) and can be set in the address as `?seed=
 or `mode=real`. `bun scripts/history-spread.ts` runs twenty seeds side by side and prints how far
 apart they end up.
 
+## Rewind and branch
+
+Drag the timeline back and press **Branch from here**. A new world is made that continues from
+that moment, paused there, with the same seed and the same kind of history. Everything before the
+branch point is shared with the original (its timeline, chronicle, statistics and followed
+people); from there the two can differ. The menu of a branch has **Compare with the original**:
+people over time for both with the branch point marked, a table at the latest year both have
+reached (people, states, towns over a million, income, life expectancy, warming, techniques one
+has and the other lacks) and one sentence worked out from those numbers. **Open the original** goes
+back, and the original's menu lists its branches. A branch can be branched again. Branching never
+changes the world it was made from.
+
+How it works: the engine can be saved exactly between two steps, so the worker takes a full save
+at fixed years (every 750 years in the early ice age, 400 to 1 CE, 150 to 1500, 100 to 1800, 40
+after that and 75 after today, with the start and today always kept). The page packs each one in
+a worker, keeps it in memory, and the vault stores it as a record of its own, shared by blob
+between a world and its branches (a blob goes when the last world that refers to it does).
+Branching loads the nearest earlier checkpoint into a fresh history and runs it on to the exact
+year. `tests/rewind.test.ts` checks that a resumed run is byte for byte the run that never
+stopped, for several seeds, eras and both kinds of history.
+
+Storage (hearth, real history, whole run to 2026, `bun scripts/history-checkpoints.ts`): 38
+checkpoints, 390 MB raw and 135 MB packed. One checkpoint is 2.2 MB packed in the ice age, 3.7 MB
+at 1 CE, 4.5 MB in 1700 and 5.2 MB at 2000. A branch costs only the checkpoints it adds, since the
+earlier ones are shared. Going back takes 1.3 s to load a checkpoint plus the years to run on,
+3 to 4 s in all from anywhere on that history (about 1.4 times that in a browser). If the browser
+refuses to store more, the oldest checkpoints are dropped (never the start), the world is kept,
+and going back to old years then takes longer; the menu says so. A world saved before this existed
+has no checkpoints: looking back offers **Rebuild the past**, which runs the history again from
+the start in the background, checks the result against the saved world by hash, and refuses with
+a message if they differ.
+
 ## How it holds billions
 
 - **The field** counts people, land use, culture, faith, knowledge and states across a grid of
@@ -75,12 +107,27 @@ Acting does, and says so (see the next section).
 
 ## God powers
 
-The **Powers** button (key `G`) opens a bar above the timeline with seven acts: a meteor (a
-city, a country, or an extinction), a supervolcano, a plague (you pick patient zero and how bad
-it is), an earthquake, a deluge, raising or lowering the sea, and fire from the sky on one city.
+The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,
+each in a colour of its own.
+
+- **Wrath** (coral): a meteor (a city, a country, or an extinction), a supervolcano, a plague
+  (you pick patient zero and how bad it is), an earthquake, a deluge, raising or lowering the
+  sea, and fire from the sky on one city.
+- **Gifts** (green): teach a people an invention, or hand back an art the world has lost. The
+  gift brings the arts under it that the place lacks, at most five in all, and then spreads as
+  any art does. Or send someone great, born grown where you click: a genius (the place and its
+  neighbours think of what they are ready for far sooner), a conqueror (who takes the state,
+  makes it stronger in war and marches), or a prophet (who founds or spreads a faith from
+  there). They are real people of the world, and the chronicle says at their death what they
+  left.
+- **Meddling** (blue): start a war between two states, force a truce, break up an empire of
+  four provinces or more, or merge two states that touch. A state is whoever owns the land you
+  click; a war and a merge take two clicks.
+
 Choose one, click where it falls (on the flat map or the planet; Esc cancels), read what it
-will do and who is in reach, and press Do it. The pace stays as it was. Acts are off while the
-timeline is dragged into the past and while a street is open.
+will do and who or what it concerns, and press Do it. The engine says why when it will not.
+The pace stays as it was. Acts are off while the timeline is dragged into the past and while a
+street is open.
 
 The golden rule changes with this. It used to be that watching never changes history. Now
 **the same seed, the same mode and the same acts at the same steps always give the same
@@ -96,7 +143,12 @@ kind, from that moment, with a neutral temper so that the switch is smooth. The 
 reads "Like real history, until you stepped in" and the Today card says when. A meteor can never
 leave fewer than one person in a hundred alive, however many are stacked. Winters from several
 acts take the strongest, not the sum. In **Anything can happen** nothing needs switching.
-The engine of the powers is `src/history/gods.ts`; the numbers each power uses, which the
+A branch of a world with acts (see rewind and branch) does the acts that came before its moment at
+the steps they were done at, and none after it; an act at the very step of the branch moment is
+not done, since that step is what the branch is made from. A checkpoint is taken just before every
+act, so the world as it was before you did it is always cheap to go back to, and the Today card
+offers "Undo: branch from just before it". The engine of the powers is `src/history/gods.ts`, with
+the rules of gifts and meddling in `gifts.ts` and `meddling.ts` beside it; the numbers each power uses, which the
 page quotes before you agree, are in `src/shared/acts.ts`.
 
 ### Fate
@@ -125,6 +177,7 @@ individuals do. `bun run scorecard` shows how close a set of histories comes to 
 ```sh
 bun test                      # engine, map, street and interface
 bun run scorecard             # whole histories checked against the real past
+bun scripts/history-checkpoints.ts   # size of checkpoints and time to branch, for a whole run
 bun scripts/browser.ts <scenario.ts> <folder>   # screenshots in a muted headless Chrome
 bun scripts/earth/bake.ts <raw files folder>    # rebuild the Earth data
 ```

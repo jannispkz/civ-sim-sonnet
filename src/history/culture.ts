@@ -181,7 +181,7 @@ function splitCulture(w: World, id: number): void {
   w.log('milestone', 1, `The speech of the ${parent.name}${w.whereabouts(far)} has drifted so far that they are a people of their own: the ${child.name}.`, w.cellOfProvince(far));
 }
 
-function addFaith(w: World, kind: FaithKind, name: string, founder: string, deity: string, origin: number, parent: number, zeal: number): number {
+export function addFaith(w: World, kind: FaithKind, name: string, founder: string, deity: string, origin: number, parent: number, zeal: number): number {
   const s = w.s;
   const id = s.faiths.length + 1;
   s.faiths.push({ id, name, hue: Math.floor(w.fixed(SALT_FAITH, id) * 360), kind, founded: s.year, founder, deity, followers: 0 });
