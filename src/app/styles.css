@@ -1420,6 +1420,7 @@ kbd {
 }
 .power-actions button.primary:hover:not(:disabled) {
   background: #ff9378;
+}
 
 /* Rewind and branch */
 .branch-offer {

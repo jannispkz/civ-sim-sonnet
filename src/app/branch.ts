@@ -69,11 +69,15 @@ const ofParent = (session: Session): ActRecord[] => session.acts.slice();
 
 /** The shared past of a branch: what the parent had of the timeline up to the year. */
 function sharedPast(parent: Session, year: number): { frames: Keyframe[]; routes: Map<string, Uint8Array>; series: SeriesData } {
-  const frames: Keyframe[] = parent.keyframes.frames.filter((f) => f.year <= year);
+  // An act made in the very year the branch stops at is not done in the branch (see `runForward`),
+  // and a picture or a sample taken in that year may show it, so that year is left out of the copy.
+  const undone = parent.acts.some((a) => a.year === year);
+  const shared = (y: number): boolean => (undone ? y < year : y <= year);
+  const frames: Keyframe[] = parent.keyframes.frames.filter((f) => shared(f.year));
   const used = new Set(frames.map((f) => f.routes));
   const routes = new Map([...parent.keyframes.routes].filter(([key]) => used.has(key)));
   const { years, values } = parent.series.data;
-  const n = years.findIndex((y) => y > year);
+  const n = years.findIndex((y) => !shared(y));
   const keep = n < 0 ? years.length : n;
   const series = { years: years.slice(0, keep), values: Object.fromEntries(Object.entries(values).map(([key, list]) => [key, list.slice(0, keep)])) } as SeriesData;
   return { frames, routes, series };
