@@ -204,7 +204,7 @@ function consume(w: World, fire: (cell: number) => boolean, seats: Map<number, n
   }
   for (const id of doomed) {
     const n = s.notables[id - 1];
-    dead.push(`${n.name}, ${n.role === 'inventor' ? 'an' : 'a'} ${n.role}`);
+    dead.push(`${n.name}, ${/^[aeio]/.test(n.role) ? 'an' : 'a'} ${n.role}`);
     perish(w, id);
   }
   if (dead.length === 0) return '';

@@ -120,7 +120,8 @@ each in a colour of its own.
 - **Gifts** (green): teach a people an invention, or hand back an art the world has lost. The
   gift brings the arts under it that the place lacks, at most five in all, and then spreads as
   any art does. A first printing from your hand does not bring its age at once: the new states of
-  that age rise over the following generations, slowly at first. Or send someone great, born grown where you click: a genius (the place and its
+  that age rise over the following generations, slowly at first. Or send someone great, born
+  grown where you click: a genius (the place and its
   neighbours think of what they are ready for far sooner), a conqueror (who takes the state,
   makes it stronger in war and marches), or a prophet (who founds or spreads a faith from
   there). They are real people of the world, and the chronicle says at their death what they
