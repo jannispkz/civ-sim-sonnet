@@ -287,7 +287,7 @@ void main() {
   float cleared = max(0.0, base.a - human.g);
   float built = human.b;
   float standing = min(base.a, human.g);
-  vec2 ahead = texture(uAhead, at).rg;
+  vec3 ahead = texture(uAhead, at).rgb;
 
   vec3 color;
   if (uLayer == NATURAL) {
@@ -397,6 +397,14 @@ void main() {
     float pool = smoothstep(-0.07, 0.07, ahead.r * 1.15 + 0.12 - grain);
     float drown = smoothstep(0.012, 0.1, ahead.r) * mix(0.88, 0.25 + 0.7 * pool, midFade);
     color = mix(color, night ? vec3(0.03, 0.34, 0.42) : vec3(0.13, 0.80, 0.86), drown);
+  }
+
+  // Ground poisoned by the user's meteors and volcanoes: grey, mottled, with the fields gone.
+  if (ahead.b > 0.004) {
+    float mottle = mix(middle.b, middle.b * 0.5 + fine.b * 0.5, fineFade);
+    vec3 dust = mix(vec3(0.46, 0.44, 0.42), vec3(0.30, 0.29, 0.29), smoothstep(0.25, 0.8, mottle));
+    if (night) dust *= 0.45;
+    color = mix(color, dust, smoothstep(0.0, 0.6, ahead.b) * 0.62);
   }
 
   color = mix(sea, color, land);

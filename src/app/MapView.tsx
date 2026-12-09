@@ -66,6 +66,8 @@ export function MapView({ shell }: { shell: Shell }) {
     if (held.moved || !session || event.type === 'pointercancel') return;
     const [x, y] = at(event);
     const pick = map.pick(x, y);
+    // While a power waits for a place, the click is its target and nothing else.
+    if (session.aim && session.aimAt(pick)) return;
     if (pick.city) session.selectCity(pick.city.city, false);
     else if (pick.land) session.select(pick.cell, pick.lon, pick.lat);
     else session.clearSelection();

@@ -42,6 +42,8 @@ export interface Pick {
   land: boolean;
   /** A settlement under the pointer, if any. */
   city: PlacedCity | null;
+  /** The point is off the planet, in space. Then lon and lat are only where the camera looks. */
+  space: boolean;
 }
 
 interface Ripple {
@@ -49,6 +51,8 @@ interface Ripple {
   lat: number;
   color: Rgb;
   born: number;
+  radius: number;
+  life: number;
 }
 
 interface LineBatch {
@@ -191,7 +195,7 @@ export class AtlasMap {
       human: new Texture(gl, { ...cells, ...rgba, mipmaps: true }, this.packer.human),
       social: new Texture(gl, { ...cells, ...rgba }, this.packer.social),
       density: new Texture(gl, { ...cells, internal: gl.R8, format: gl.RED, type: gl.UNSIGNED_BYTE }, this.packer.density),
-      ahead: new Texture(gl, { ...cells, internal: gl.RG8, format: gl.RG, type: gl.UNSIGNED_BYTE }, this.packer.ahead),
+      ahead: new Texture(gl, { ...cells, ...rgba }, this.packer.ahead),
       noise: new Texture(gl, { width: 256, height: 256, ...rgba, repeatX: true, repeatY: true, mipmaps: true }, bakeNoise(256)),
       palette: new Texture(gl, { width: 256, height: 256, ...rgba, filter: gl.NEAREST }, this.palette),
       polity: new Texture(gl, { ...cells, ...ids }, this.packer.polity),
@@ -308,9 +312,14 @@ export class AtlasMap {
   }
 
   /** A ripple where something just happened. */
-  ripple(lon: number, lat: number, color: Rgb): void {
+  ripple(lon: number, lat: number, color: Rgb, strong = false): void {
     if (this.ripples.length > 30) this.ripples.shift();
-    this.ripples.push({ lon, lat, color, born: this.last });
+    if (!strong) {
+      this.ripples.push({ lon, lat, color, born: this.last, radius: 34, life: 2.6 });
+    } else {
+      // Three rings, one after the other, wide and slow: something just happened here.
+      for (let k = 0; k < 3; k++) this.ripples.push({ lon, lat, color, born: this.last + k * 0.45, radius: 96, life: 3.6 });
+    }
     this.redraw = true;
   }
 
@@ -333,7 +342,7 @@ export class AtlasMap {
         city = p;
       }
     }
-    return { lon, lat, cell, land: seen !== null && (this.earth.flags[cell] & Flag.Land) !== 0, city };
+    return { lon, lat, cell, land: seen !== null && (this.earth.flags[cell] & Flag.Land) !== 0, city, space: seen === null };
   }
 
   /** Where a settlement is drawn (not the middle of its cell). */
@@ -631,9 +640,10 @@ export class AtlasMap {
     // Ripples and the ring round the chosen place.
     let n = 0;
     const o = this.overlayData;
-    this.ripples = this.ripples.filter((ripple) => seconds - ripple.born < 2.6);
+    this.ripples = this.ripples.filter((ripple) => seconds - ripple.born < ripple.life);
     for (const ripple of this.ripples) {
-      o.set([ripple.lon, ripple.lat, 34, 0, 9, 0, (seconds - ripple.born) / 2.6, 0, ripple.color[0] / 255, ripple.color[1] / 255, ripple.color[2] / 255, 1], n++ * 12);
+      if (seconds < ripple.born) continue;
+      o.set([ripple.lon, ripple.lat, ripple.radius, 0, 9, 0, (seconds - ripple.born) / ripple.life, 0, ripple.color[0] / 255, ripple.color[1] / 255, ripple.color[2] / 255, 1], n++ * 12);
     }
     if (this.selection) o.set([this.selection.lon, this.selection.lat, 15, 0, 8, 0, 0, 0, 1, 0.84, 0.42, 1], n++ * 12);
     if (n > 0) {

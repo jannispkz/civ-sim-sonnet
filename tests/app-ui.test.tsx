@@ -16,6 +16,7 @@ const { createRegister } = await import('../src/street/index.ts');
 const { readEarth } = await import('../src/earth/node.ts');
 const { formatYear, TODAY } = await import('../src/shared/time.ts');
 const { secondsAt, yearAtSeconds } = await import('../src/app/timeline.ts');
+const { cellLat, cellLon } = await import('../src/shared/grid.ts');
 
 const earth = readEarth();
 const vault = memoryVault();
@@ -451,6 +452,80 @@ describe('the atlas interface', () => {
     expect(session().mode).toBe('wild');
     await shell.leave();
   }, 60_000);
+
+  test('uses a power: opens the bar, aims, asks, does it, and shows what was done', async () => {
+    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await until(() => shell.session);
+    await page.frames(3);
+    await session().history.advanceTo(-3000);
+    await until(() => session().live.year >= -3000 && session().keyframes.frames.length >= 3);
+    await key('Escape');
+    // No bar until it is asked for, and no powers button is missing from the toolbar.
+    expect(find('.powers')).toBeNull();
+    await key('g');
+    expect(find('.powers')).not.toBeNull();
+    expect(all('.powers-row button').map((b) => b.textContent)).toContain('Earthquake');
+
+    // Choosing a power asks for a place.
+    await click('Earthquake');
+    expect(session().aim).toBe('earthquake');
+    expect(find('.aim-hint')?.textContent).toContain('Click where it falls. Esc to cancel.');
+    // A click on the sea is not a place for an earthquake.
+    expect(session().aimAt({ cell: 0, lon: 0, lat: 0, land: false })).toBe(true);
+    expect(session().plan).toBeNull();
+    await page.frames(2);
+    expect(find('.aim-hint')?.textContent).toContain('needs land');
+    // Escape puts the power down again.
+    await key('Escape');
+    expect(session().aim).toBeNull();
+
+    // A town to aim at.
+    const city = session().live.cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    await click('Earthquake');
+    expect(session().aimAt({ cell: city.cell, lon: cellLon(city.cell), lat: cellLat(city.cell), land: true })).toBe(true);
+    await page.frames(3);
+    expect(find('.power-card')).not.toBeNull();
+    expect(find('.power-card')?.textContent).toContain('Earthquake');
+    expect(find('.power-reach')?.textContent).toContain('people');
+
+    // Powers are off in the past, and Cancel leaves the world as it was.
+    await click('Cancel');
+    expect(find('.power-card')).toBeNull();
+    expect(session().acts.length).toBe(0);
+    await click('Earthquake');
+    session().aimAt({ cell: city.cell, lon: cellLon(city.cell), lat: cellLat(city.cell), land: true });
+    await page.frames(2);
+    await click('Do it');
+    await until(() => session().acts.length === 1);
+    await page.frames(3);
+    expect(find('.power-card')).toBeNull();
+    expect(session().acts[0].result.length).toBeGreaterThan(0);
+    expect(session().acts[0].title).toContain('earthquake');
+
+    // The chronicle says it, as something the user did, and the herald too.
+    const act = session().turning.find((e) => e.act)!;
+    expect(act.kind).toBe('act');
+    expect(act.text).toContain('You');
+    expect(find('.herald.you')).not.toBeNull();
+    await click('Chronicle');
+    expect(find('.event.act')).not.toBeNull();
+    await click('Chronicle');
+    // It is pinned in the timeline, apart from the turning points.
+    const { paintTimeline } = await import('../src/app/Timeline.tsx');
+    const canvas = find('.timeline canvas') as HTMLCanvasElement;
+    const pins = paintTimeline(canvas, session(), 800);
+    if (canvas.getContext('2d')) expect(pins.some((p) => p.event.act)).toBe(true);
+
+    // In the past the bar is there but off, with a hint to come back.
+    session().scrub(-6000);
+    await page.frames(3);
+    expect(find('.powers-hint')?.textContent).toContain('Return to the present');
+    expect((button('Meteor') as HTMLButtonElement).disabled).toBe(true);
+    await click('Return to the present');
+    await key('g');
+    expect(find('.powers')).toBeNull();
+    await shell.leave();
+  }, 120_000);
 
   test('raised no errors on the way', () => {
     expect(errors).toEqual([]);
