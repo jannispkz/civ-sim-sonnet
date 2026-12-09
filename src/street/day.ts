@@ -1,3 +1,4 @@
+import { FATES, SICK_SHARE } from '../shared/acts.ts';
 import { mix, roll } from '../shared/rng.ts';
 import { ageAt, type Families, type Life } from './lives.ts';
 import { dryLine } from './layout.ts';
@@ -228,7 +229,14 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   w.index = 0;
 }
 export function illYear(p: Life, year: number) {
-  return roll(p.key, Math.floor(year), 91) < 0.11;
+  const day = Math.floor(year);
+  // The blessing and the curse in force that year (a later one of a side lifts the earlier); of those, the later one about health decides.
+  const begun = p.fates?.filter((m) => day > m.year) ?? [];
+  const bless = begun.findLast((m) => FATES[m.fate].side === 'bless');
+  const curse = begun.findLast((m) => FATES[m.fate].side === 'curse');
+  const health = begun.findLast((m) => (m === bless && m.fate === 'good-health') || (m === curse && m.fate === 'sickness'));
+  if (health?.fate === 'good-health') return false;
+  return roll(p.key, day, 91) < (health ? SICK_SHARE : 0.11);
 }
 
 /** The way along the streets, as flat triples of u, v and distance so far. */
