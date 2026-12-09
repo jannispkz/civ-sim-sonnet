@@ -233,7 +233,9 @@ export function paintGround(g: Ground, weather: Weather, land: HTMLCanvasElement
       c.lineWidth = 1.4;
       c.stroke();
     }
+    if (g.rise) paintFlood(c, g, weather);
     if (g.place.transport.rail && !g.ruined) paintRail(c, g);
+    paintGangways(c, g);
   } else if (g.camp && g.radius > 0) {
     for (const tent of g.props.filter((q) => q.kind === 'tent')) {
       const hearth = g.project(.4, .5), end = g.project(tent.u, tent.v);
@@ -283,18 +285,92 @@ function paintTerraces(c: Brush, g: Ground) {
 }
 
 function paintRail(c: Brush, g: Ground) {
-  const points: Point[] = [], left: Point[] = [], right: Point[] = [];
+  const runs: { wet: boolean; at: number[] }[] = [];
   for (let t = -EXTENT; t <= EXTENT; t += .5) {
-    const p = g.rail(t);
-    if (g.wet(p.u, p.v)) continue;
-    points.push(p);
-    left.push(g.layout.at(t, 4.38));
-    right.push(g.layout.at(t, 4.82));
+    const p = g.rail(t), wet = g.depth(p.u, p.v) > -.5;
+    const last = runs[runs.length - 1];
+    if (last?.wet === wet) last.at.push(t);
+    else {
+      last?.at.push(t);
+      runs.push({ wet, at: [t] });
+    }
   }
-  stroke(c, g, [points], 15, '#9b9380');
-  c.setLineDash([3, 6]);
-  stroke(c, g, [points], 14, '#6f6350');
-  c.setLineDash([]);
-  stroke(c, g, [left], 1.5, '#51585a');
-  stroke(c, g, [right], 1.5, '#d8d2bc');
+  // Dry stretches first, so that the viaducts over water sit on top of their ends.
+  for (const run of runs.sort((a, b) => Number(a.wet) - Number(b.wet))) {
+    const points = run.at.map((t) => g.rail(t));
+    if (run.wet) {
+      stroke(c, g, [points], 20, '#2c46506e');
+      c.translate(0, -4);
+      stroke(c, g, [points], 19, '#6c6a66');
+    }
+    stroke(c, g, [points], 15, '#9b9380');
+    c.setLineDash([3, 6]);
+    stroke(c, g, [points], 14, '#6f6350');
+    c.setLineDash([]);
+    stroke(c, g, [run.at.map((t) => g.layout.at(t, 4.38))], 1.5, '#51585a');
+    stroke(c, g, [run.at.map((t) => g.layout.at(t, 4.82))], 1.5, '#d8d2bc');
+    if (run.wet) c.translate(0, 4);
+  }
+}
+
+/** The sea where it has no business: clear enough to show the streets it took. */
+function paintFlood(c: Brush, g: Ground, weather: Weather) {
+  const layout = g.layout;
+  const frozen = weather.temperature < -6 && weather.season === 'Winter';
+  const water = frozen ? '#c3d4dacc' : '#4f93a5c4';
+  const foam = '#e3f1eed0';
+  const edge = (points: Point[]) => {
+    c.beginPath();
+    for (const [i, p] of points.entries()) {
+      if (i) c.lineTo((p.u - p.v) * 16, (p.u + p.v) * 8);
+      else c.moveTo((p.u - p.v) * 16, (p.u + p.v) * 8);
+    }
+    c.strokeStyle = foam;
+    c.lineWidth = 2.5;
+    c.stroke();
+  };
+  for (const coast of layout.coasts) {
+    const shore: Point[] = [], points: Point[] = [];
+    for (let s = -90; s <= 90; s += .5) shore.push(layout.shoreline(coast, s, -g.rise));
+    for (let s = -90; s <= 90; s += .5) points.push(layout.shoreline(coast, s, .4));
+    flat(c, [...shore, ...points.reverse()], water);
+    edge(shore);
+  }
+  if (layout.island) {
+    const ring = (grow: number) => {
+      const points: Point[] = [];
+      for (let a = 0; a <= 6.2833; a += .05) {
+        const r = layout.island + Math.sin(a * 5) * 1.4 + grow;
+        points.push({ u: Math.cos(a) * r, v: Math.sin(a) * r });
+      }
+      return points;
+    };
+    flat(c, [...ring(-g.rise), ...ring(.4).reverse()], water);
+    edge(ring(-g.rise));
+  }
+  if (!layout.coasts.length && !layout.island && layout.stream) {
+    for (const side of [-1, 1]) {
+      const near: Point[] = [], far: Point[] = [];
+      for (let s = -90; s <= 90; s += .5) {
+        near.push(layout.bank(s, side * (layout.stream.width / 2 - .1)));
+        far.push(layout.bank(s, side * (layout.stream.width / 2 + g.rise * .4)));
+      }
+      flat(c, [...far, ...near.reverse()], water);
+      edge(far);
+    }
+  }
+}
+
+/** Boardwalks out to the districts that float. */
+function paintGangways(c: Brush, g: Ground) {
+  const coast = g.layout.coasts[0];
+  for (const p of g.props) {
+    if (p.kind !== 'platform') continue;
+    const back = coast ? { u: -coast.nu, v: -coast.nv } : { u: -p.u / Math.hypot(p.u, p.v), v: -p.v / Math.hypot(p.u, p.v) };
+    let t = 1;
+    while (t < 18 && g.depth(p.u + back.u * t, p.v + back.v * t) > -.4) t += .5;
+    const span = [p, { u: p.u + back.u * t, v: p.v + back.v * t }];
+    stroke(c, g, [span], 7, '#33505a70');
+    stroke(c, g, [span], 4, '#d8d4c4');
+  }
 }

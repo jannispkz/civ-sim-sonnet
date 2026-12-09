@@ -56,7 +56,7 @@ function margin(p: Prop): [number, number] {
       return [55, 112];
   }
 }
-const idOf = (p: Prop) => p.kind + (p.broken ? '!' : '') + Math.round(p.u * 20) + ',' + Math.round(p.v * 20);
+const idOf = (p: Prop) => p.kind + (p.broken ? '!' : '') + (p.drowned ? '~' : '') + Math.round(p.u * 20) + ',' + Math.round(p.v * 20);
 
 function bake(ground: Ground, weather: Weather, group: Prop[], swap?: { prop: Prop; walker: Walker; home: boolean }): Slice | null {
   if (!group.length) return null;
@@ -109,6 +109,8 @@ export class View {
   private next = new Int32Array(5004);
   private lights: { x: number; y: number }[] = [];
   private smoke: { x: number; y: number }[] = [];
+  /** Nothing rides a line that was never built. */
+  private guideway = false;
   private pads: { x: number; y: number; elevator: boolean }[] = [];
   private streets: { points: Point[]; at: number[] }[] = [];
   private cut: { id: string; bucket: number; layer: Slice | null } | null = null;
@@ -147,7 +149,7 @@ export class View {
     const look = [style.family, style.wall.front, style.roof.front, style.accent].join();
     let flats = 0;
     for (const p of ground.props) if (flatKinds.has(p.kind)) flats++;
-    const terrainKey = [landKey, look, ground.radius, ground.reach, ground.paved, ground.modern, ground.ruined, ground.camp, ground.place.transport.rail, flats, weather.season].join();
+    const terrainKey = [landKey, look, ground.radius, ground.reach, ground.paved, ground.modern, ground.ruined, ground.camp, ground.place.transport.rail, flats, weather.season, ground.rise, ground.props.filter((p) => p.kind === 'platform').length].join();
     if (terrainKey !== this.terrainKey) {
       this.terrain = paintGround(ground, weather, this.land);
       this.terrainKey = terrainKey;
@@ -162,7 +164,8 @@ export class View {
       const changes: { prop: Prop; up: boolean }[] = [];
       for (const p of ground.props) {
         if (still.has(p.kind)) continue;
-        if (!old.delete(idOf(p))) changes.push({ prop: p, up: true });
+        // What the sea has taken sinks away; it does not rise out of it again.
+        if (!old.delete(idOf(p)) && !p.drowned) changes.push({ prop: p, up: true });
       }
       for (const p of old.values()) changes.push({ prop: p, up: false });
       // The newest changes matter most; a great upheaval need not all be acted out.
@@ -196,19 +199,29 @@ export class View {
     this.groups = groups;
     this.cut = null;
 
-    this.buildings = ground.props.filter((p) =>
+    const standing = ground.props.filter((p) => !p.drowned);
+    this.buildings = standing.filter((p) =>
       ['tent', 'adobe', 'hut', 'cottage', 'villa', 'shack', 'terrace', 'apartment', 'tower', 'office', 'school', 'hospital', 'factory', 'hall', 'palace', 'mine'].includes(p.kind)
     );
     const pos = (p: Prop) => ground.project(p.u, p.v);
     const wired = ground.place.has.electricity;
-    this.lights = ground.props.filter((p) =>
+    this.lights = standing.filter((p) =>
       p.kind === 'fire' || p.kind === 'arcology' || p.kind === 'fusion' ||
       (wired > 0 && ['office', 'apartment', 'tower', 'factory', 'station', 'hospital', 'villa', 'terrace', 'cottage', 'platform', 'lamp'].includes(p.kind) && p.variant < wired)
     ).map(pos);
-    this.smoke = ground.props.filter((p) => p.kind === 'factory' || p.kind === 'kiln' || p.kind === 'fire').map(pos);
+    this.smoke = standing.filter((p) => p.kind === 'factory' || p.kind === 'kiln' || p.kind === 'fire').map(pos);
+    this.guideway = ground.props.some((p) => p.kind === 'maglev');
     this.pads = ground.props.filter((p) => p.kind === 'pad').map((p) => ({ ...pos(p), elevator: p.label === 'elevator' }));
-    this.streets = ground.layout.streets.filter((s) => s.major && !s.bridge).map((s) => {
-      const points = s.points.filter((p) => Math.hypot(p.u, p.v) < ground.radius);
+    // Cars keep to unbroken stretches of dry street.
+    const stretches = ground.layout.streets.filter((s) => s.major && !s.bridge).flatMap((s) => {
+      const runs: Point[][] = [[]];
+      for (const p of s.points) {
+        if (Math.hypot(p.u, p.v) < ground.radius && ground.depth(p.u, p.v) < -0.4) runs[runs.length - 1].push(p);
+        else if (runs[runs.length - 1].length) runs.push([]);
+      }
+      return runs;
+    });
+    this.streets = stretches.map((points) => {
       const at = [0];
       for (let i = 1; i < points.length; i++) at.push(at[i - 1] + Math.hypot(points[i].u - points[i - 1].u, points[i].v - points[i - 1].v));
       return { points, at };
@@ -371,7 +384,7 @@ export class View {
   /** Whatever moves above the rooftops. */
   private skies(c: Brush) {
     const g = this.ground, t = this.time;
-    if (g.future.has('maglev')) {
+    if (this.guideway) {
       for (const sign of [-1, 1]) {
         const head = ((t * 7 * sign + (sign > 0 ? 0 : 31)) % 90 + 90) % 90 - 45;
         for (let k = 3; k >= 0; k--) {
@@ -381,7 +394,7 @@ export class View {
         }
       }
     }
-    if (g.future.has('robotics') || g.place.techniques.includes('ai')) {
+    if (!g.ruined && g.radius > 0 && (g.future.has('robotics') || g.place.techniques.includes('ai'))) {
       const count = g.future.has('robotics') ? 26 : 6;
       for (let i = 0; i < count; i++) {
         const h = mix(g.key, i, 5), speed = 0.11 + (h % 7) * 0.025, reach = Math.max(6, g.radius * (0.3 + (h % 11) / 16));

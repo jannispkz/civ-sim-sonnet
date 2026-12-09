@@ -168,3 +168,26 @@ export function maglevSpan(c: Brush, style: Style, du: number, dv: number) {
   line(c, '#e2e9ea', 3.4, ax, ay - h - 2, bx, by - h - 2);
   line(c, style.accent, 1.4, ax, ay - h + 1.5, bx, by - h + 1.5);
 }
+
+/** A length of the great wall against the sea: concrete faced with the town's own colour. */
+export function seawall(c: Brush, style: Style, du: number, dv: number, gate: boolean) {
+  const long = Math.hypot(du, dv) || 1;
+  // A hair longer than its share, so the lengths join without gaps.
+  const x = (du - dv) * 16 * 1.08, y = (du + dv) * 8 * 1.08;
+  let nu = -dv / long * 0.42, nv = du / long * 0.42;
+  if (nu + nv < 0) {
+    nu = -nu;
+    nv = -nv;
+  }
+  const tx = (nu - nv) * 16, ty = (nu + nv) * 8, h = gate ? 13 : 19;
+  const face = blend('#b9bcb2', style.wall.front, 0.2);
+  poly(c, '#27414c66', -x + tx, -y + ty, x + tx, y + ty, x + tx * 2.2, y + ty * 2.2, -x + tx * 2.2, -y + ty * 2.2);
+  poly(c, blend(face, '#34383e', 0.28), -x + tx, -y + ty, x + tx, y + ty, x + tx, y + ty - h, -x + tx, -y + ty - h);
+  poly(c, blend(face, '#fff8e4', 0.35), -x + tx, -y + ty - h, x + tx, y + ty - h, x - tx, y - ty - h, -x - tx, -y - ty - h);
+  line(c, style.accent, 2, -x + tx, -y + ty - h + 5, x + tx, y + ty - h + 5);
+  line(c, blend(face, '#1f262c', 0.45), 1.2, tx, ty, tx, ty - h);
+  if (gate) {
+    rect(c, '#3c4a55', tx - 3, ty - h - 12, 6, h + 12);
+    rect(c, style.accent, tx - 4, ty - h - 15, 8, 3);
+  }
+}

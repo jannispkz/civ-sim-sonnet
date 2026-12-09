@@ -278,3 +278,88 @@ describe('time passing while you watch', () => {
     expect(stage.date).toBeGreaterThan(place.year + 1);
   });
 });
+
+describe('water and the sea to come', () => {
+  // The Danube delta, the Ganges, the Nile, the Thames, the Tagus mouth, Lagos and a bend of the Amazon.
+  const spots = [[29.6, 45.2], [83, 25.3], [31.2, 30.1], [-0.1, 51.5], [-9.14, 38.7], [3.4, 6.45], [-60, -3.1]];
+
+  /** Share of all outdoor moments spent in the water, off every bridge. */
+  function soaked(place: PlaceContext) {
+    const stage = new Stage(place, earth, new StreetRegister(place.seed));
+    const g = stage.ground;
+    const bridges = g.layout.streets.filter((s) => s.bridge).flatMap((s) => s.points);
+    let wet = 0, seen = 0;
+    for (let minute = 240; minute < 1440; minute += 4) {
+      for (let i = 0; i < stage.walkers.length; i += 3) {
+        const w = stage.walkers[i];
+        position(w, minute, g);
+        if (w.indoors || w.ride === 'rail') continue;
+        seen++;
+        if (g.depth(w.u, w.v) > 0.15 && !bridges.some((p) => Math.hypot(p.u - w.u, p.v - w.v) < 1.4)) wet++;
+      }
+    }
+    expect(seen).toBeGreaterThan(500);
+    return wet / seen;
+  }
+  const town = (lon: number, lat: number, index = 2): PlaceContext => {
+    const cell = cellAt(lon, lat), place = examplePlace(index, undefined, cell);
+    return { ...place, settlement: { ...place.settlement!, population: 60000, port: true }, population: 60000 };
+  };
+
+  test('nobody walks on water', () => {
+    for (const [lon, lat] of spots) {
+      expect([lon, soaked(town(lon, lat))]).toEqual([lon, 0]);
+      expect([lon, soaked(town(lon, lat, 5))]).toEqual([lon, 0]);
+      const later = town(lon, lat, 5);
+      expect([lon, soaked({ ...later, future: { seaRise: 4, flooded: 0.5, warming: 4 } })]).toEqual([lon, 0]);
+    }
+  }, 60_000);
+
+  test('a town on a river has bridges that people use', () => {
+    const stage = new Stage(town(83, 25.3), earth, new StreetRegister('hearth-street'));
+    const g = stage.ground;
+    expect(g.layout.stream).not.toBeNull();
+    expect(g.layout.streets.some((s) => s.bridge)).toBe(true);
+    const over = new Set<string>();
+    for (let minute = 240; minute < 1440; minute += 3) {
+      for (const w of stage.walkers) {
+        position(w, minute, g);
+        if (!w.indoors && g.layout.riverDepth(w.u, w.v) > 0.3) over.add(w.p.id);
+      }
+    }
+    expect(over.size).toBeGreaterThan(5);
+  });
+
+  test('the street shows what history says the city has done', () => {
+    const place = town(-9.14, 38.7, 5);
+    const city = (more: Partial<NonNullable<PlaceContext['settlement']>>, flooded = 0) =>
+      new Ground({
+        ...place,
+        techniques: [...place.techniques, 'sea-cities', 'arcologies', 'rockets'],
+        settlement: { ...place.settlement!, seawall: false, afloat: false, arcology: false, spaceport: false, ...more },
+        future: { seaRise: flooded * 8, flooded, warming: 3 },
+      }, earth);
+    const count = (g: Ground, kind: string) => g.props.filter((p) => p.kind === kind).length;
+    const plain = city({});
+    for (const kind of ['seawall', 'platform', 'arcology', 'pad']) expect([kind, count(plain, kind)]).toEqual([kind, 0]);
+    expect(plain.props.some((p) => p.drowned)).toBe(false);
+    expect(count(city({ seawall: true }), 'seawall')).toBeGreaterThan(20);
+    expect(count(city({ afloat: true }), 'platform')).toBeGreaterThan(5);
+    expect(count(city({ arcology: true }), 'arcology')).toBeGreaterThan(0);
+    expect(count(city({ spaceport: true }), 'pad')).toBe(1);
+    const drowned = city({}, 0.45);
+    expect(drowned.rise).toBeGreaterThan(0);
+    expect(drowned.props.filter((p) => p.drowned).length).toBeGreaterThan(8);
+    expect(drowned.wet(0, 0)).toBe(false);
+    // The plan is the same city underneath.
+    expect(drowned.layout).toBe(plain.layout);
+    // A ruin past today carries no flags, and its people's old knowledge builds nothing there.
+    const ruin = new Ground({
+      ...place,
+      techniques: [...place.techniques, 'sea-cities', 'arcologies', 'rockets'],
+      settlement: { ...place.settlement!, ruined: true, population: 0 },
+      future: { seaRise: 4, flooded: 0.5, warming: 3 },
+    }, earth);
+    expect([ruin.afloat, ruin.arcology, ruin.spaceport]).toEqual([false, false, false]);
+  });
+});

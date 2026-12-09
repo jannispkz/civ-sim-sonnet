@@ -108,6 +108,104 @@ class Hash {
   clear(u: number, v: number, reach: number) {
     return this.nearest(u, v, reach) < 0;
   }
+  /** Everything within `reach`, closest first. */
+  around(u: number, v: number, reach: number) {
+    const found: [number, number][] = [];
+    const i0 = Math.floor((u - reach) / this.size), i1 = Math.floor((u + reach) / this.size);
+    const j0 = Math.floor((v - reach) / this.size), j1 = Math.floor((v + reach) / this.size);
+    for (let i = i0; i <= i1; i++) {
+      for (let j = j0; j <= j1; j++) {
+        for (const id of this.cells.get(this.key(i, j)) ?? []) {
+          const d = (this.us[id] - u) ** 2 + (this.vs[id] - v) ** 2;
+          if (d <= reach * reach) found.push([d, id]);
+        }
+      }
+    }
+    return found.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((f) => f[1]);
+  }
+}
+
+type Depth = (u: number, v: number) => number;
+
+/** Whether the straight way between two points stays out of the water. The start may touch it. */
+export function dryLine(depth: Depth, a: Point, b: Point) {
+  const steps = Math.max(1, Math.ceil(Math.hypot(b.u - a.u, b.v - a.v) / 0.35));
+  for (let k = 1; k <= steps; k++) {
+    if (depth(a.u + (b.u - a.u) * k / steps, a.v + (b.v - a.v) * k / steps) > -0.05) return false;
+  }
+  return true;
+}
+
+/** The ways people can walk: the streets that hang together, crossing water only on bridges. */
+export class Paths {
+  private live: boolean[];
+  private trees = new Map<number, Int32Array>();
+
+  constructor(
+    readonly nodes: Point[],
+    private links: number[][],
+    private index: Hash,
+    private depth: Depth,
+  ) {
+    const group = new Int32Array(nodes.length).fill(-1);
+    let largest: number[] = [];
+    for (let start = 0; start < nodes.length; start++) {
+      if (group[start] >= 0) continue;
+      const list = [start];
+      group[start] = start;
+      for (let n = 0; n < list.length; n++) {
+        for (const next of links[list[n]]) {
+          if (group[next] >= 0) continue;
+          group[next] = start;
+          list.push(next);
+        }
+      }
+      if (list.length > largest.length) largest = list;
+    }
+    this.live = new Array(nodes.length).fill(false);
+    for (const id of largest) this.live[id] = true;
+  }
+
+  /** Whether a node stands out over the water, on a bridge. */
+  over(id: number) {
+    return this.depth(this.nodes[id].u, this.nodes[id].v) > -0.45;
+  }
+
+  /** The nearest way that can be reached from a point without getting wet, or -1. */
+  node(p: Point, limit = 24): number {
+    for (const reach of [2, 5, 11, 24]) {
+      for (const id of this.index.around(p.u, p.v, Math.min(reach, limit))) {
+        if (this.live[id] && !this.over(id) && dryLine(this.depth, p, this.nodes[id])) return id;
+      }
+      if (reach >= limit) break;
+    }
+    return -1;
+  }
+
+  /** The nodes to walk along from one point to another, or none if there is no dry way. */
+  route(from: Point, to: Point): number[] {
+    const a = this.node(from), b = this.node(to);
+    const path: number[] = [];
+    if (a < 0 || b < 0) return path;
+    let toward = this.trees.get(b);
+    if (!toward) {
+      toward = new Int32Array(this.nodes.length).fill(-1);
+      toward[b] = b;
+      const queue = [b];
+      for (let n = 0; n < queue.length; n++) {
+        for (const next of this.links[queue[n]]) {
+          if (toward[next] >= 0) continue;
+          toward[next] = queue[n];
+          queue.push(next);
+        }
+      }
+      this.trees.set(b, toward);
+    }
+    if (toward[a] < 0) return path;
+    for (let at = a; at !== b; at = toward[at]) path.push(at);
+    path.push(b);
+    return path;
+  }
 }
 
 /** Which way the sea, lakes and river lie, read from the neighbouring cells of the real grid. */
@@ -217,10 +315,12 @@ export class Layout {
   /** Town frame: `a` runs along the shore or valley, `i` leads inland and uphill. */
   readonly a: Point;
   readonly i: Point;
+  /** The walkable ways while the sea is where it has always been. */
+  paths!: Paths;
   private index = new Hash(2);
-  private live: boolean[] = [];
-  private trees = new Map<number, Int32Array>();
   private near = new Hash(1.5);
+  private crossed = new Set<string>();
+  private risen = new Map<number, Paths>();
 
   constructor(seed: string, readonly cell: number, readonly earth: Earth, founded: number, port: boolean) {
     const world = hashString(seed);
@@ -250,6 +350,7 @@ export class Layout {
     const edge = this.edge = coasts[0] ? coasts[0].dist : stream ? stream.offset : 8;
     this.lowest = Math.floor((-edge + 1.9) / 3.8);
     this.draw(new Rng(mix(key, 40)));
+    if (this.kind !== 'riverside') this.crossings();
     this.connect();
     const taken: Point[] = [{ u: 0, v: 0 }];
     this.landmark = this.clearing(taken, 4, 9, mix(key, 51));
@@ -489,6 +590,48 @@ export class Layout {
     }
   }
 
+  /** Every town on a river gets bridges, and a way up to each end of them. */
+  private crossings() {
+    const r = this.stream;
+    if (!r) return;
+    const dry: Depth = (u, v) => this.depth(u, v);
+    const land = this.streets.flatMap((street) => street.points);
+    for (const s of [0.5, -9, 10, -19, 20]) {
+      const out = r.width / 2 + 1.5;
+      const ends = [this.bank(s, -out), this.bank(s, out)];
+      if (ends.some((p) => Math.hypot(p.u, p.v) > EXTENT - 1 || this.seaDepth(p.u, p.v) > -0.8)) continue;
+      const span: Point[] = [];
+      for (let k = 0; k <= 8; k++) span.push(this.bank(s, -out + 2 * out * k / 8));
+      this.street(span, true, true);
+      for (const end of ends) {
+        let best = 14, to: Point | null = null;
+        for (const p of land) {
+          const d = Math.hypot(p.u - end.u, p.v - end.v);
+          if (d < best && dryLine(dry, end, p)) {
+            best = d;
+            to = p;
+          }
+        }
+        if (!to) {
+          // Nothing built over there yet: the road leads on into the country.
+          const away = this.bank(s, end === ends[0] ? -out - 7 : out + 7);
+          if (!dryLine(dry, end, away)) continue;
+          to = away;
+        }
+        const steps = Math.max(2, Math.ceil(Math.hypot(to.u - end.u, to.v - end.v) / 1.1));
+        const road: Point[] = [];
+        for (let k = 0; k <= steps; k++) road.push({ u: end.u + (to.u - end.u) * k / steps, v: end.v + (to.v - end.v) * k / steps });
+        this.street(road, true);
+      }
+    }
+  }
+
+  private link(a: number, b: number) {
+    if (this.links[a].includes(b)) return;
+    this.links[a].push(b);
+    this.links[b].push(a);
+  }
+
   /** Turns the drawn streets into a graph that people can walk. */
   private connect() {
     for (const street of this.streets) {
@@ -504,9 +647,13 @@ export class Layout {
             this.nodes.push({ u, v });
             this.links.push([]);
           }
-          if (last >= 0 && last !== id && !this.links[last].includes(id)) {
-            this.links[last].push(id);
-            this.links[id].push(last);
+          if (last >= 0 && last !== id) {
+            const dry = dryLine((x, y) => this.depth(x, y), this.nodes[last], this.nodes[id]) && this.depth(this.nodes[last].u, this.nodes[last].v) < -0.05;
+            // Water is crossed on bridges and nowhere else.
+            if (dry || street.bridge) {
+              this.link(last, id);
+              if (!dry) this.crossed.add(Math.min(last, id) + ',' + Math.max(last, id));
+            }
           }
           last = id;
         }
@@ -517,7 +664,8 @@ export class Layout {
       this.links.push([]);
       this.index.add(0, 0);
     }
-    // Join what water or chance left apart, as long as a short path would do it.
+    // Join what chance left apart, where a short path over dry ground would do it.
+    const depth: Depth = (u, v) => this.depth(u, v);
     const group = new Int32Array(this.nodes.length).fill(-1);
     const groups: number[][] = [];
     for (let start = 0; start < this.nodes.length; start++) {
@@ -533,74 +681,54 @@ export class Layout {
       }
       groups.push(list);
     }
-    groups.sort((a, b) => b.length - a.length);
-    this.live = new Array(this.nodes.length).fill(false);
-    for (const id of groups[0]) this.live[id] = true;
-    for (const list of groups.slice(1)) {
-      let best = 4.5, a = -1, b = -1;
-      for (const id of list) {
-        const p = this.nodes[id], reach = Math.ceil(best);
-        for (let du = -reach; du <= reach; du += 1) {
-          for (let dv = -reach; dv <= reach; dv += 1) {
-            const other = this.index.nearest(p.u + du, p.v + dv, 0.75);
-            if (other < 0 || !this.live[other]) continue;
-            const d = Math.hypot(p.u - this.nodes[other].u, p.v - this.nodes[other].v);
-            if (d < best) {
-              best = d;
-              a = id;
-              b = other;
-            }
+    const main = groups.reduce((a, b) => b.length > a.length ? b : a);
+    const joined = new Set(main);
+    const rest = groups.filter((g) => g !== main);
+    for (let pass = 0; pass < 3; pass++) {
+      for (const list of rest) {
+        if (joined.has(list[0])) continue;
+        let best = 6, a = -1, b = -1;
+        for (const id of list) {
+          const p = this.nodes[id];
+          if (depth(p.u, p.v) > -0.05) continue;
+          for (const other of this.index.around(p.u, p.v, best)) {
+            if (!joined.has(other) || !dryLine(depth, p, this.nodes[other])) continue;
+            best = Math.hypot(p.u - this.nodes[other].u, p.v - this.nodes[other].v);
+            a = id;
+            b = other;
+            break;
           }
         }
+        if (a < 0) continue;
+        this.link(a, b);
+        for (const id of list) joined.add(id);
       }
-      if (a < 0) continue;
-      this.links[a].push(b);
-      this.links[b].push(a);
-      for (const id of list) this.live[id] = true;
     }
+    this.paths = new Paths(this.nodes, this.links, this.index, depth);
   }
 
-  node(p: Point) {
-    for (const reach of [1.6, 4, 9, 20, 80]) {
-      let id = this.index.nearest(p.u, p.v, reach);
-      if (id >= 0 && !this.live[id]) {
-        let best = reach * reach;
-        id = -1;
-        for (let n = 0; n < this.nodes.length; n++) {
-          const d = (this.nodes[n].u - p.u) ** 2 + (this.nodes[n].v - p.v) ** 2;
-          if (this.live[n] && d < best) {
-            best = d;
-            id = n;
-          }
-        }
-      }
-      if (id >= 0) return id;
-    }
-    return 0;
+  /** How far into water a point is once the sea has come `rise` further in. */
+  flooded(u: number, v: number, rise: number) {
+    if (!rise) return this.depth(u, v);
+    const sea = this.coasts.length || this.island;
+    return sea ? Math.max(this.depth(u, v), this.seaDepth(u, v) + rise) : Math.max(this.depth(u, v), this.riverDepth(u, v) + rise * 0.4);
   }
 
-  /** The nodes to walk along from one point to another. */
-  route(from: Point, to: Point): number[] {
-    const a = this.node(from), b = this.node(to);
-    let toward = this.trees.get(b);
-    if (!toward) {
-      toward = new Int32Array(this.nodes.length).fill(-1);
-      toward[b] = b;
-      const queue = [b];
-      for (let n = 0; n < queue.length; n++) {
-        for (const next of this.links[queue[n]]) {
-          if (toward[next] >= 0) continue;
-          toward[next] = queue[n];
-          queue.push(next);
-        }
-      }
-      this.trees.set(b, toward);
+  /** The walkable ways once the sea has come in. Drowned streets are no longer part of them. */
+  pathsAt(rise: number): Paths {
+    if (!rise) return this.paths;
+    let found = this.risen.get(rise);
+    if (!found) {
+      const depth: Depth = (u, v) => this.flooded(u, v, rise);
+      // A bridge stands while the sea has not reached it.
+      const sunk = (id: number) => (this.coasts.length || this.island) && this.seaDepth(this.nodes[id].u, this.nodes[id].v) + rise > -0.3;
+      const links = this.links.map((list, a) =>
+        list.filter((b) => this.crossed.has(Math.min(a, b) + ',' + Math.max(a, b)) ? !sunk(a) && !sunk(b) : dryLine(depth, this.nodes[a], this.nodes[b]) && depth(this.nodes[a].u, this.nodes[a].v) < -0.05)
+      );
+      found = new Paths(this.nodes, links, this.index, depth);
+      this.risen.set(rise, found);
     }
-    const path: number[] = [];
-    if (toward[a] < 0) return path;
-    for (let at = a; at !== b; at = toward[at]) path.push(at);
-    path.push(b);
-    return path;
+    return found;
   }
 
   /** Open ground for something large, between `from` and `to` of the centre. */
@@ -639,6 +767,8 @@ export class Layout {
       const street = this.near.nearest(u, v, 0.95);
       if (street >= 0) return;
       for (let n = 1; n < taken.length; n++) if (Math.hypot(taken[n].u - u, taken[n].v - v) < (n > 3 ? 1.5 : 3.1)) return;
+      // A door must open onto a way that leads to the rest of the town.
+      if (this.paths.node({ u, v }, 5) < 0) return;
       used.add(u, v);
       const key = mix(this.key, Math.round(u * 17), Math.round(v * 17));
       const angle = Math.atan2(v, u), r = Math.hypot(u, v);
