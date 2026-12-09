@@ -56,7 +56,8 @@ describe('the camera', () => {
     const c = camera();
     c.zoomAt(640, 360, 1e-9);
     settle(c);
-    expect(c.scale).toBeCloseTo(c.minScale, 5);
+    expect(c.scale).toBeCloseTo(c.outerScale, 5);
+    expect(c.curl).toBe(1);
     c.zoomAt(640, 360, 1e9);
     settle(c);
     expect(c.scale).toBeCloseTo(MAX_SCALE, 3);

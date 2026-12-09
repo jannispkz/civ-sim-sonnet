@@ -154,7 +154,7 @@ export const SHORTCUTS: [string, string][] = [
 
 export function HelpSheet({ session }: { session: Session }) {
   return (
-    <Sheet title="Keys" sub="Drag the map to move it and turn the wheel to zoom. Click any place to ask what is there." onClose={() => session.openSheet(null)}>
+    <Sheet title="Keys" sub="Drag the map to move it and turn the wheel to zoom. Zoom out past the whole world for the planet, and drag to spin it. Click any place to ask what is there." onClose={() => session.openSheet(null)}>
       <dl class="keys">
         {SHORTCUTS.map(([key, what]) => (
           <div key={key} class="row">

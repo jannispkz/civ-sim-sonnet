@@ -107,7 +107,7 @@ export class Labels {
   private shelfX = 1;
   private shelfY = 1;
   private shelfHeight = 0;
-  private last = { lon: 1e9, lat: 0, scale: 0, at: -1e9 };
+  private last = { lon: 1e9, lat: 0, scale: 0, curl: 0, at: -1e9 };
   private stale = true;
   private tone: Tone = 'day';
   /** Instances ready for the shader. */
@@ -259,7 +259,7 @@ export class Labels {
 
   /** Chooses which names to show for the current view. Cheap enough to run several times a second. */
   private layout(camera: Camera, showStates: boolean): void {
-    const px = camera.scale;
+    const px = camera.px;
     const w = camera.width;
     const h = camera.height;
     const d = this.dpr;
@@ -267,8 +267,9 @@ export class Labels {
     const gather = (list: Candidate[]) => {
       for (const c of list) {
         if (px < c.minPx || px > c.maxPx) continue;
-        const [x, y] = camera.toScreen(c.lon, c.lat);
-        if (x < -80 || x > w + 80 || y < -30 || y > h + 30) continue;
+        const { x, y, facing } = camera.locate(c.lon, c.lat);
+        // Names near the rim of the planet are crushed and half behind it.
+        if (facing < 0.3 || x < -80 || x > w + 80 || y < -30 || y > h + 30) continue;
         pool.push(c);
       }
     };
@@ -375,12 +376,12 @@ export class Labels {
    * Returns whether anything is still fading, so that the map keeps drawing.
    */
   update(camera: Camera, now: number, dt: number, showStates: boolean): boolean {
-    const moved = Math.abs(camera.scale / this.last.scale - 1) > 0.03 || Math.hypot((camera.lon - this.last.lon) * camera.scaleX, (camera.lat - this.last.lat) * camera.scale) > 28;
+    const moved = Math.abs(camera.px / this.last.scale - 1) > 0.03 || Math.abs(camera.curl - this.last.curl) > 0.04 || Math.hypot((camera.lon - this.last.lon) * camera.scaleX, (camera.lat - this.last.lat) * camera.px) > 28;
     if ((this.stale || moved) && now - this.last.at > (this.stale ? 0 : 90)) {
       if (this.stale && this.slots.size > 0 && this.toneOfSlots !== this.tone) this.clearAtlas();
       this.toneOfSlots = this.tone;
       this.layout(camera, showStates);
-      this.last = { lon: camera.lon, lat: camera.lat, scale: camera.scale, at: now };
+      this.last = { lon: camera.lon, lat: camera.lat, scale: camera.px, curl: camera.curl, at: now };
       this.stale = false;
     }
 
