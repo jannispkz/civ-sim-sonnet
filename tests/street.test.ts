@@ -201,6 +201,21 @@ describe('the place and its day', () => {
     book.observe({ ...p, year: p.year + 1, cell: moved.cell, notables: [moved] });
     expect(book.followed()[0].cell).toBe(moved.cell);
   });
+
+  test('"Follow someone" offers every person history remembers in a street, not only the first', () => {
+    const p = examplePlace(2);
+    const [first] = p.notables;
+    const others = [{ ...first, id: first.id + 1, name: 'Deyala' }, { ...first, id: first.id + 2, name: 'Vechun' }];
+    const stage = new Stage({ ...p, notables: [first, ...others] }, earth, new StreetRegister(p.seed));
+    const offered = Array.from({ length: 5 }, () => {
+      const someone = stage.interesting()!;
+      stage.select(someone);
+      return someone;
+    });
+    expect(offered[0].notable).toBeUndefined();
+    expect(offered.slice(1, 4).map((o) => o.name)).toEqual([first.name, 'Deyala', 'Vechun']);
+    expect(offered[4].notable).toBeUndefined();
+  });
 });
 
 describe('each city is itself', () => {
