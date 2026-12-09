@@ -2,7 +2,7 @@ import { useRef, useState } from 'preact/hooks';
 import { BIOME_NAMES } from '../shared/earth.ts';
 import { distanceKm } from '../shared/grid.ts';
 import type { StreetScreenProps } from '../shared/street.ts';
-import type { HistoryClient, Notable, PlaceContext } from '../shared/world.ts';
+import type { ActResult, FateKind, HistoryClient, Notable, PlaceContext } from '../shared/world.ts';
 import { formatYear } from '../shared/time.ts';
 import { clock, planDay } from './day.ts';
 import { useMountEffect } from './hooks.ts';
@@ -53,7 +53,7 @@ function Visit(props: StreetScreenProps & { pace: Pace; arrived: (cell: number, 
       const where = saved ? livesAt(saved, props.history.status.year) : cell;
       const place = await props.history.place(where);
       if (!active.current || token !== revision.current) return;
-      const next = new Stage(place, props.earth, book, follow, { past: pastOf(props.history.events, where, place.year) });
+      const next = new Stage(place, props.earth, book, follow, { past: pastOf(props.history.events, where, place.year), acts: props.history.snapshot.acts ?? [] });
       if (meet && !follow) {
         const someone = next.interesting();
         if (someone) next.select(someone);
@@ -179,6 +179,32 @@ function Street(
     else if (deadAt(p, stage.date)) viewRef.current?.focusGrave(p);
     refresh();
   }
+  /** Blesses or curses a person: an act of the history, after which their life is what the acts say. */
+  async function lay(p: Life, fate: FateKind): Promise<ActResult> {
+    const year = history.status.year;
+    const stage = live.current;
+    const cell = livesAt(p, year);
+    const { origin, line, generation, member } = p;
+    const result = await history.act({
+      kind: 'fate',
+      cell,
+      person: { origin, line, generation, member },
+      fate,
+      name: p.name,
+      place: cell === stage.place.cell ? stage.place.settlement?.name ?? '' : '',
+      ...(p.notable ? { notable: p.notable.id } : {}),
+    });
+    if (!result.ok) return result;
+    const now = live.current;
+    now.families.use(history.snapshot.acts);
+    book.reconcile(now.families);
+    if (p.notable) {
+      const record = await (history as Biographies).notable?.(p.notable.id);
+      if (record) book.updateNotable(record);
+    }
+    refresh();
+    return result;
+  }
   function interesting() {
     const p = live.current.interesting();
     if (p) choose(p);
@@ -248,6 +274,7 @@ function Street(
       const next = new Stage(place, old.earth, book, old.selected?.id, {
         past: pastOf(history.events, place.cell, place.year),
         families: old.families,
+        acts: history.snapshot.acts ?? [],
       });
       next.rate = old.rate;
       next.minute = old.minute;
@@ -508,7 +535,7 @@ function Street(
         )}
         {person && (
           <div class='hs-panel-slot' ref={panel}>
-            <Person key={person.id} stage={stage} p={person} lapse={lapse} choose={choose} close={close} />
+            <Person key={person.id} stage={stage} p={person} lapse={lapse} choose={choose} close={close} now={history.status.year} lay={lay} />
           </div>
         )}
         <div class='hs-map-controls'>

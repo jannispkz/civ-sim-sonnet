@@ -253,6 +253,19 @@ describe('comparing two worlds', () => {
     expect(verdict(elsewhere)).toContain('Only the original had Reda set against Kagon');
   });
 
+  test('words fates by what was done to whom, and says a fate on one person changed one life', async () => {
+    const person = { origin: 1, line: 2, generation: 3, member: 0 };
+    const bless: ActRecord = { act: { kind: 'fate', cell: 1, person, fate: 'long-life', name: 'Diro Thave', place: 'Divul' }, year: 1200, step: 100, title: 'Diro Thave blessed with a long life', result: 'x', event: 1 };
+    const curse: ActRecord = { act: { kind: 'fate', cell: 1, person, fate: 'early-death', name: 'Thothen', place: '', notable: 7 }, year: 1201, step: 101, title: 'Thothen cursed with an early death', result: 'x', event: 2 };
+    expect(actsIn([bless])).toBe('one: a long life given to Diro Thave');
+    expect(actsIn([curse, bless])).toBe('2, the first an early death laid on Thothen');
+    const close = await compare({ ...side('o', 1300, () => 100e6), acts: [bless] }, side('b', 1300, () => 100e6), 1300);
+    expect(verdict(close)).toBe('Only the original had a long life given to Diro Thave (1200). That changed one life; in 1300 the two worlds are otherwise close.');
+    // A notable's fate is part of history, and is said like any other act.
+    const ruler = await compare(side('o', 1300, () => 100e6), { ...side('b', 1300, () => 100e6), acts: [curse] }, 1300);
+    expect(verdict(ruler)).toBe('Only the branch had an early death laid on Thothen (1201), but in 1300 the two worlds are still close.');
+  });
+
   test('puts numbers in words', () => {
     expect(roughly(2e9)).toBe('two billion');
     expect(roughly(1.4e9)).toBe('1.4 billion');

@@ -9,7 +9,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Flag } from '../shared/earth.ts';
 import { TODAY } from '../shared/time.ts';
-import type { Act, ActPreview, ActRecord, ActResult, ChronicleEvent, Mode, PlaceContext, TeachOption, WorldSnapshot, WorldStats } from '../shared/world.ts';
+import type { Act, ActPreview, ActRecord, ActResult, ChronicleEvent, Mode, Notable, PlaceContext, TeachOption, WorldSnapshot, WorldStats } from '../shared/world.ts';
 import { colour } from './chronicle.ts';
 import { faiths, firstPeoples, peoples } from './culture.ts';
 import { harvests, plagues } from './disease.ts';
@@ -25,7 +25,7 @@ import { load, save } from './save.ts';
 import { settle } from './settlements.ts';
 import { census, refresh, society } from './society.ts';
 import { T } from './techs.ts';
-import { place, snapshot, somewhere, worldStats } from './view.ts';
+import { notableOf, place, snapshot, somewhere, worldStats } from './view.ts';
 import { voyages } from './voyages.ts';
 import { beginWild, fate } from './wild.ts';
 import { World } from './world.ts';
@@ -56,6 +56,8 @@ export interface Engine {
   snapshot(): WorldSnapshot;
   stats(): WorldStats;
   place(cell: number): PlaceContext;
+  /** A notable by number, alive or dead. */
+  notable(id: number): Notable | null;
   somewhere(salt: number): number;
   /** A fingerprint of the whole state: two runs of one seed agree on it at every year. */
   hash(): number;
@@ -187,6 +189,7 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
     snapshot: () => snapshot(w),
     stats: () => worldStats(w),
     place: (cell: number) => place(w, cell),
+    notable: (id: number) => notableOf(w, id),
     somewhere: (salt: number) => somewhere(w, salt),
     hash: () => hashWorld(w),
     save: () => save(w),

@@ -10,14 +10,14 @@ import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ActKind, ActPreview, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import type { ActPreview, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type Plan, type Range } from './powers.ts';
+import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
 import { Series, withPresent } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
-import { createHistoryClient, createRegister, dateRegister } from './wiring.ts';
+import { alignRegister, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
 export class Store {
@@ -111,7 +111,7 @@ export class Session {
   /** The power bar is open. */
   powersOpen = false;
   /** A power chosen and waiting for a click on the map. */
-  aim: ActKind | null = null;
+  aim: BarKind | null = null;
   /** Why the last click did not do, while aiming. */
   aimNote: string | null = null;
   /** The first target of a power with two, once clicked: the second is still to come. */
@@ -190,6 +190,8 @@ export class Session {
       this.savedYear = saved.meta.year;
     }
     this.absorb(history.events, false);
+    // The followed lives this world was given (a branch gets its parent's) are what its acts make them.
+    this.alignPeople();
     this.series.add(this.live.year, this.live.stats);
     if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
     this.unsubscribe = history.subscribe((update) => this.onUpdate(update));
@@ -218,10 +220,20 @@ export class Session {
     return this.live.wild && !this.live.wild.freed ? 'wild' : 'real';
   }
 
+  /** How many acts the followed lives were last brought into line with. */
+  private alignedActs = -1;
+
+  /** Brings the followed people into line with the acts of this world (a fate changes a life). */
+  private alignPeople(): void {
+    this.alignedActs = this.live.acts?.length ?? 0;
+    alignRegister(this.register, this.shell.earth, this.live.acts);
+  }
+
   private onUpdate(update: HistoryUpdate): void {
     this.status = { ...update.status };
     if (update.snapshot) {
       this.live = update.snapshot;
+      if ((this.live.acts?.length ?? 0) !== this.alignedActs) this.alignPeople();
       this.series.add(this.live.year, this.live.stats);
       if (this.keyframes.due(this.live.year)) void this.keyframes.add(this.live);
       // Ages and deaths in the list of followed people go by the world's date.
@@ -592,7 +604,7 @@ export class Session {
   }
 
   /** Chooses a power. The ones that fall somewhere wait for a click; the sea asks at once. */
-  choose(kind: ActKind): void {
+  choose(kind: BarKind): void {
     if (!this.canAct || this.acting) return;
     this.clearSelection();
     this.aim = null;

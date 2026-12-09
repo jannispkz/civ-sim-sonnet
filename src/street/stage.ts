@@ -1,6 +1,6 @@
 import type { Earth } from '../shared/earth.ts';
 import { mix } from '../shared/rng.ts';
-import type { PlaceContext } from '../shared/world.ts';
+import type { ActRecord, PlaceContext } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
 import { deadAt, Families, type Life, livesAt } from './lives.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
@@ -23,12 +23,15 @@ export class Stage {
     readonly earth: Earth,
     readonly register: StreetRegister,
     follow?: string,
-    kept: { past?: Past; families?: Families } = {},
+    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[] } = {},
   ) {
     this.ground = new Ground(place, earth, kept.past);
     this.families = kept.families ?? new Families(place.seed, earth);
+    if (kept.acts) this.families.use(kept.acts);
     this.weather = conditions(place, earth);
     register.observe(place);
+    // The acts of the world decide what people's lives are, and the register is brought into line with them.
+    if (kept.acts) register.reconcile(this.families);
     const count = Math.max(0, Math.min(this.ground.capacity, Math.round(place.population)));
     const present = new Set(place.notables.map((n) => n.id));
     const existing = register.locals(place.cell, place.year).filter((p) => !p.notable || present.has(p.notable.id));

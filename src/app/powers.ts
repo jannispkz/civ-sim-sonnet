@@ -8,11 +8,14 @@ import { ACT_GROUPS, ACT_NAMES, BREAKUP_PROVINCES, DELUGE, EARTHQUAKE, GREATNESS
 import type { Act, ActGroup, ActKind, ActPreview, Greatness, MeteorSize, PlagueSeverity, Technique, WorldSnapshot } from '../shared/world.ts';
 import { count, list } from './format.ts';
 
+/** The powers of the bar: the ones aimed at a place. Fate is done from the street, on one person. */
+export type BarKind = Exclude<ActKind, 'fate'>;
+
 /** Where a power may be aimed. A state is whoever owns the land clicked. */
 export type Target = 'anywhere' | 'land' | 'town' | 'coast' | 'none' | 'state';
 
 export interface PowerInfo {
-  kind: ActKind;
+  kind: BarKind;
   name: string;
   group: ActGroup;
   /** One short line on the bar. */
@@ -49,15 +52,15 @@ export const GROUPS: { group: ActGroup; name: string }[] = [
 ];
 
 /** The colour of each family on the map, as red, green and blue. */
-export const GROUP_RGB: Record<ActGroup, [number, number, number]> = { wrath: [255, 122, 89], gifts: [63, 191, 127], meddling: [91, 155, 255] };
-export const GROUP_HEX: Record<ActGroup, string> = { wrath: '#ff7a59', gifts: '#3fbf7f', meddling: '#5b9bff' };
+export const GROUP_RGB: Record<ActGroup, [number, number, number]> = { wrath: [255, 122, 89], gifts: [63, 191, 127], meddling: [91, 155, 255], fate: [184, 156, 255] };
+export const GROUP_HEX: Record<ActGroup, string> = { wrath: '#ff7a59', gifts: '#3fbf7f', meddling: '#5b9bff', fate: '#b89cff' };
 
 /** The family of an act, as a chronicle event or a record says it. */
 export const groupOf = (kind: ActKind): ActGroup => ACT_GROUPS[kind];
 
 /** An act being prepared: the place it is aimed at and the choices that go with it. */
 export interface Plan {
-  kind: ActKind;
+  kind: BarKind;
   cell: number;
   lon: number;
   lat: number;
@@ -76,7 +79,7 @@ export interface Plan {
   error: string | null;
 }
 
-export function toAct(plan: Plan): Act {
+export function toAct(plan: Plan): Exclude<Act, { kind: 'fate' }> {
   switch (plan.kind) {
     case 'meteor':
       return { kind: 'meteor', cell: plan.cell, size: plan.size };
@@ -103,7 +106,7 @@ export function toAct(plan: Plan): Act {
 }
 
 /** A plan with nothing chosen yet. */
-export function freshPlan(kind: ActKind, from: Partial<Plan> = {}): Plan {
+export function freshPlan(kind: BarKind, from: Partial<Plan> = {}): Plan {
   const given = Object.fromEntries(Object.entries(from).filter(([, value]) => value !== undefined));
   return { kind, cell: -1, lon: 0, lat: 0, size: 'country', severity: 'bad', metres: 3, other: -1, otherLon: 0, otherLat: 0, tech: null, role: 'genius', error: null, ...given };
 }

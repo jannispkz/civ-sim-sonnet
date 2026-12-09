@@ -215,8 +215,8 @@ export interface ChronicleEvent {
   group?: ActGroup;
 }
 
-/** The three families of what the user can do: harm, gifts and meddling in states. */
-export type ActGroup = 'wrath' | 'gifts' | 'meddling';
+/** The families of what the user can do: harm, gifts, meddling in states, and the fate of one person. */
+export type ActGroup = 'wrath' | 'gifts' | 'meddling' | 'fate';
 
 export type MeteorSize = 'city' | 'country' | 'extinction';
 export type PlagueSeverity = 'mild' | 'bad' | 'terrible';
@@ -247,7 +247,31 @@ export type Act =
   /** The state at `cell` falls apart the way an empire does. */
   | { kind: 'breakup'; cell: number }
   /** The state at `cell` takes in the state at `other`. */
-  | { kind: 'merge'; cell: number; other: number };
+  | { kind: 'merge'; cell: number; other: number }
+  /**
+   * A blessing or a curse on one person. `person` is the street's stable identity of them, so the
+   * same act means the same person in a world that has run again. `cell` is where they live.
+   * `name` and `place` are only for the words of the chronicle. `notable` is the engine's number
+   * of a person history remembers (kings, inventors, prophets), whose fate goes through the engine.
+   */
+  | { kind: 'fate'; cell: number; person: PersonRef; fate: FateKind; name: string; place: string; notable?: number };
+
+/** The identity of one person of the street: where their line began, which one, which generation, which child. */
+export interface PersonRef {
+  origin: number;
+  line: number;
+  generation: number;
+  member: number;
+}
+
+/** What the user can do to one person's life. The first three bless, the last three curse. */
+export type FateKind = 'long-life' | 'many-children' | 'good-health' | 'early-death' | 'no-children' | 'sickness';
+
+/** A fate laid on a person, as the street keeps it: what, and the year of the act. */
+export interface FateMark {
+  fate: FateKind;
+  year: number;
+}
 
 /** The kinds of great person that can be sent. */
 export type Greatness = 'genius' | 'conqueror' | 'prophet';
@@ -522,6 +546,8 @@ export interface HistoryClient {
   /** Runs forward to a year (it may pass today) and resolves when the snapshot shows it. */
   advanceTo(year: number): Promise<void>;
   place(cell: number): Promise<PlaceContext>;
+  /** One notable by number, alive or dead (the street asks after the one it follows). Optional for stand-ins. */
+  notable?(id: number): Promise<Notable | null>;
   /**
    * Changes history on purpose. The engine applies it between steps and sends a snapshot at once;
    * an act it cannot do comes back with a reason and changes nothing.

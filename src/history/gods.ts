@@ -10,7 +10,7 @@
  *
  * Chance inside an act is keyed with `salt`, which carries the act's number.
  */
-import { ACT_GROUPS, DELUGE, EARTHQUAKE, METEOR, PLAGUE_KILLS, SEA_TOP, SUPERVOLCANO, type Blow } from '../shared/acts.ts';
+import { ACT_GROUPS, DELUGE, EARLY_DEATH_SOONEST, EARLY_DEATH_WITHIN, EARTHQUAKE, FATES, isChildFate, LONG_LIFE_CAP, LONG_LIFE_JITTER, LONG_LIFE_YEARS, METEOR, PLAGUE_KILLS, SEA_TOP, SUPERVOLCANO, type Blow } from '../shared/acts.ts';
 import { Flag } from '../shared/earth.ts';
 import { CELLS, cellLat, cellLon } from '../shared/grid.ts';
 import type { Act, ActKind, ActPreview, ActRecord, ActResult } from '../shared/world.ts';
@@ -20,6 +20,7 @@ import { previewSend, previewTeach, send, sendRefusal, teach, teachRefusal } fro
 import { SITES } from './geo.ts';
 import { breakup, breakupRefusal, merge, mergeRefusal, sizeOf, stateAt, truce, truceRefusal, war, warRefusal } from './meddling.ts';
 import { clamp, greatCircleKm, ramp } from './math.ts';
+import { hasten, lengthen, shorten, spare } from './people.ts';
 import { fragment } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
 import { T } from './techs.ts';
@@ -85,7 +86,7 @@ export function applyAct(w: World, act: Act): ActResult {
   const fallen = shake(w, before, salt + 15);
   const ruined = s.cities.filter((city) => city.ruined && stood.has(city.id)).sort((a, b) => b.peak - a.peak || a.id - b.id).map((city) => city.name);
 
-  // A gift or a meddling kills nobody by itself; saying so would only be noise.
+  // A gift, a meddling or a fate kills nobody by itself; saying so would only be noise.
   const told = dead < 1 && ACT_GROUPS[act.kind] !== 'wrath' ? '' : toll(dead);
   const result = [told, ruins(ruined), fallen.length ? `${listed(fallen)} ${fallen.length > 1 ? 'fall' : 'falls'} apart.` : '', ...done.lasts].filter(Boolean).join(' ');
   event.text = `${done.deed} ${result}${first ? ' From now on nothing steers this world back towards the calendar of real history.' : ''}`;
@@ -743,4 +744,80 @@ const merges: Power<Extract<Act, { kind: 'merge' }>> = {
   },
 };
 
-export const POWERS: Powers = { meteor, supervolcano, plague, earthquake, deluge, sea, smite, teach: teachPower, send: sendPower, war: warPower, truce: truces, breakup: breakups, merge: merges };
+// ---------------------------------------------------------------- fate
+
+/**
+ * A blessing or a curse on one person. For an ordinary person the engine only writes it down:
+ * the street derives their life from their identity and the acts of the world (src/street/lives.ts),
+ * so the same identity with the same acts is always the same life. A notable has a place in the
+ * history itself, so their death is moved here, by keyed chance, and a ruler's reign goes with it.
+ */
+const fate: Power<Extract<Act, { kind: 'fate' }>> = {
+  refuse(w, act) {
+    const info = FATES[act.fate];
+    if (!info) return 'There is no such fate.';
+    const p = act.person;
+    if (!p || ![p.origin, p.line, p.generation, p.member].every(Number.isInteger) || p.origin < 0 || p.origin >= CELLS || p.member < 0) return 'That is not a person.';
+    if (typeof act.name !== 'string' || act.name.trim() === '' || act.name.length > 80 || typeof act.place !== 'string' || act.place.length > 80) return 'That person has no name.';
+    if (act.notable !== undefined && !Number.isInteger(act.notable)) return 'That is not a person.';
+    if (isChildFate(act.fate)) {
+      // Only the first two of a household start households of their own; history keeps no household for a notable.
+      if (act.notable !== undefined) return `History keeps no household for ${act.name}, so there are no children to change.`;
+      if (p.member >= 2) return `${act.name} has no household of their own, so there are no children to change.`;
+    }
+    const held = laidOn(w, act)[info.side];
+    if (held?.fate === act.fate) return `${act.name} is already ${info.side === 'bless' ? 'blessed' : 'cursed'} with ${info.with}.`;
+    if (act.notable !== undefined) {
+      const n = w.s.notables[act.notable - 1];
+      if (!n || n.name !== act.name) return 'That is not who they are.';
+      // One whose death is due but not yet told is still alive to the page, and a long life can still save them.
+      if (n.died !== -1) return `${n.name} is dead.`;
+    }
+    return null;
+  },
+  perform(w, act, salt) {
+    const info = FATES[act.fate];
+    const who = act.place ? `${act.name} of ${act.place}` : act.name;
+    const blessed = info.side === 'bless';
+    const lifted = laidOn(w, act)[info.side];
+    const lasts: string[] = [];
+    if (lifted) lasts.push(`It takes the place of ${FATES[lifted.fate].with}, which you ${blessed ? 'gave' : 'laid on'} them before.`);
+    if (act.notable !== undefined) {
+      const id = act.notable;
+      const dice = w.roll(salt, id);
+      // A blessing or curse that is replaced stops doing its work, as it does in the street.
+      if (lifted?.fate === 'long-life') shorten(w, id, w.s.year + EARLY_DEATH_SOONEST + w.roll(salt + 1, id) * EARLY_DEATH_WITHIN);
+      if (lifted?.fate === 'early-death') spare(w, id);
+      if (act.fate === 'long-life') {
+        const added = lengthen(w, id, LONG_LIFE_YEARS + (dice - 0.5) * 2 * LONG_LIFE_JITTER, LONG_LIFE_CAP);
+        lasts.push(added > 1 ? `Their death is put off by about ${Math.round(added)} years.` : 'They are as old as anyone is let be, and the years do not grow.');
+      } else if (act.fate === 'early-death') {
+        const when = w.s.year + EARLY_DEATH_SOONEST + dice * EARLY_DEATH_WITHIN;
+        const years = Math.max(1, Math.round(when - w.s.year));
+        lasts.push(hasten(w, id, when) ? `Death comes for them within ${years} ${years === 1 ? 'year' : 'years'}.` : 'Death was already nearer than that.');
+      } else lasts.push(info.gist);
+    } else lasts.push(info.gist);
+    return {
+      title: `${act.name} ${blessed ? 'blessed' : 'cursed'} with ${info.with}`,
+      deed: `You ${blessed ? 'blessed' : 'cursed'} ${who} with ${info.with}.`,
+      lasts,
+      cell: act.cell,
+    };
+  },
+};
+
+/** The blessing and the curse the user laid last on the person an act is aimed at. */
+function laidOn(w: World, act: Extract<Act, { kind: 'fate' }>): { bless?: Extract<Act, { kind: 'fate' }>; curse?: Extract<Act, { kind: 'fate' }> } {
+  const same = (other: Extract<Act, { kind: 'fate' }>) =>
+    act.notable !== undefined
+      ? other.notable === act.notable
+      : other.notable === undefined && other.person.origin === act.person.origin && other.person.line === act.person.line && other.person.generation === act.person.generation && other.person.member === act.person.member;
+  const found: { bless?: Extract<Act, { kind: 'fate' }>; curse?: Extract<Act, { kind: 'fate' }> } = {};
+  for (const record of w.s.acts ?? []) {
+    const other = record.act;
+    if (other.kind === 'fate' && FATES[other.fate] && same(other)) found[FATES[other.fate].side] = other;
+  }
+  return found;
+}
+
+export const POWERS: Powers = { meteor, supervolcano, plague, earthquake, deluge, sea, smite, teach: teachPower, send: sendPower, war: warPower, truce: truces, breakup: breakups, merge: merges, fate };

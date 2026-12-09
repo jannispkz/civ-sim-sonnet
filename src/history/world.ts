@@ -174,6 +174,12 @@ export interface NotableRecord {
   cell: number;
   polity: number;
   deed: string;
+  /** The user brought their death forward (see `hasten`), and the chronicle says so when it comes. */
+  doomed?: boolean;
+  /** When they were going to die before the user brought it forward. */
+  reprieve?: number;
+  /** Years the user added to their life (see `lengthen`). */
+  granted?: number;
 }
 
 /** A great person the user sent: who, where, and what has come of it. */

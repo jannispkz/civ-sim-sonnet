@@ -9,10 +9,11 @@
   --muted: #b5a993;
   --dim: #8a7f6c;
   --gold: #ffd66b;
-  /* The three families of the user's powers: wrath, gifts and meddling. */
+  /* The families of the user's powers: wrath, gifts, meddling, and fate on one person. */
   --wrath: #ff7a59;
   --gifts: #3fbf7f;
   --meddling: #5b9bff;
+  --fate: #b89cff;
   --act: var(--wrath);
   --act-soft: rgba(255, 122, 89, 0.14);
   --act-text: #f3b7a8;
@@ -411,6 +412,12 @@ button.link:hover:not(:disabled) {
   --act: var(--meddling);
   --act-soft: rgba(91, 155, 255, 0.16);
   --act-text: #b5cffb;
+}
+/* A blessing or a curse on one person. */
+.g-fate {
+  --act: var(--fate);
+  --act-soft: rgba(184, 156, 255, 0.16);
+  --act-text: #d2c4ff;
 }
 .herald.you {
   max-width: 560px;

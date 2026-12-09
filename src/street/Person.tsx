@@ -1,13 +1,24 @@
 import { useMemo, useState } from 'preact/hooks';
 import { formatYear } from '../shared/time.ts';
+import type { ActResult, FateKind } from '../shared/world.ts';
 import { paintFigure } from './art.ts';
 import { clock, illYear, needs } from './day.ts';
 import { ageAt, deadAt, type Life, livesAt } from './lives.ts';
+import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
 import { careerChange, occupation } from './work.ts';
 
 export function Person(
-  { stage, p, lapse, choose, close }: { stage: Stage; p: Life; lapse: boolean; choose: (p: Life) => void; close: () => void },
+  { stage, p, lapse, choose, close, now, lay }: {
+    stage: Stage;
+    p: Life;
+    lapse: boolean;
+    choose: (p: Life) => void;
+    close: () => void;
+    /** The year history has reached, when a fate would be laid. */
+    now: number;
+    lay: (p: Life, fate: FateKind) => Promise<ActResult>;
+  },
 ) {
   const [tab, setTab] = useState('Now');
   const place = stage.place, year = stage.date, dead = deadAt(p, year), age = ageAt(p, year);
@@ -16,7 +27,7 @@ export function Person(
     stage.families.kin(p, stage.register.culture(p, place.culture), year).map((k) => ({
       ...k,
       person: stage.register.get(k.person.id) ?? k.person,
-    })), [p, stage, Math.floor(year)]);
+    })), [p, stage, Math.floor(year), stage.families.signature]);
   const w = stage.people.get(p.id), work = w?.work ?? occupation(p, place);
   const current = w?.plan[w.index];
   const child = family.find((k) => (k.relation === 'Son' || k.relation === 'Daughter') && !deadAt(k.person, year)) ??
@@ -56,10 +67,12 @@ export function Person(
   for (let y = Math.floor(p.born) + 1; y <= Math.min(year, p.death ?? year, p.born + 110); y++) {
     if (illYear(p, y)) events.push({ date: y, text: 'Had a spell of illness.' });
   }
+  // What the user did is part of the story, at the moment they did it.
+  for (const m of p.fates ?? []) if (m.year <= year) events.push({ date: m.year, text: fateLine(m) });
   if (dead) events.push({ date: p.death!, text: 'Died aged ' + age + '.' });
   events.sort((a, b) => a.date - b.date);
   return (
-    <aside class='hs-dossier' aria-label='Person details'>
+    <aside class='hs-dossier' aria-label='Person details' data-death={p.death ?? ''} data-children={family.filter((k) => k.relation === 'Son' || k.relation === 'Daughter').length}>
       <div class='hs-dossier-head'>
         <span class='hs-following'>
           <i />
@@ -77,6 +90,7 @@ export function Person(
           </p>
         </div>
       </div>
+      <Fate key={p.id} p={p} year={now} lay={lay} />
       <div class='hs-tabs' role='tablist'>
         {['Now', 'Day', 'Family', 'Life'].map((t) => <button key={t} role='tab' aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
       </div>

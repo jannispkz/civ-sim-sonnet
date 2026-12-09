@@ -6,6 +6,7 @@
  */
 import { TECHS } from '../history/techs.ts';
 import { peek } from '../history/save.ts';
+import { FATES } from '../shared/acts.ts';
 import { formatYear } from '../shared/time.ts';
 import { TECHNIQUES, type ActRecord } from '../shared/world.ts';
 import { count, money } from './format.ts';
@@ -132,6 +133,11 @@ const sameAct = (x: ActRecord, y: ActRecord): boolean => x.step === y.step && JS
  * of meddling begin with the name of a state ("Riru joined to Reda"), which keeps its capital.
  */
 export function inSentence(record: ActRecord): string {
+  // A fate is said by what was done, to whom: "a long life given to Diro Thave".
+  if (record.act.kind === 'fate') {
+    const info = FATES[record.act.fate];
+    return `${info.with} ${info.side === 'bless' ? 'given to' : 'laid on'} ${record.act.name}`;
+  }
   const named = record.act.kind === 'war' || record.act.kind === 'breakup' || record.act.kind === 'merge';
   return named ? record.title : record.title.charAt(0).toLowerCase() + record.title.slice(1);
 }
@@ -166,6 +172,10 @@ export function verdict(c: Comparison): string {
     const title = inSentence(apart.record);
     const gap = (b - a) / Math.max(a, b, 1);
     const people = Math.abs(gap) >= 0.02 ? `, and in ${formatYear(c.year)} the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people` : `, but in ${formatYear(c.year)} the two worlds are still close`;
+    // A fate on someone history does not remember changes their life, not the world.
+    if (apart.record.act.kind === 'fate' && apart.record.act.notable === undefined && Math.abs(gap) < 0.02) {
+      return `Only the ${apart.side} had ${title} (${formatYear(apart.record.year)}). That changed one life; in ${formatYear(c.year)} the two worlds are otherwise close.`;
+    }
     return `Only the ${apart.side} had ${title} (${formatYear(apart.record.year)})${people}.`;
   }
   const larger = Math.max(a, b, 1);

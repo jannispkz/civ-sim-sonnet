@@ -1,5 +1,5 @@
 /** Messages between the page (client.ts) and the worker that runs the history (host.ts). */
-import type { Act, ActPreview, ActResult, Checkpoint, ChronicleEvent, HistoryStatus, Mode, Pace, PlaceContext, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import type { Act, ActPreview, ActResult, Checkpoint, ChronicleEvent, HistoryStatus, Mode, Notable, Pace, PlaceContext, TeachOption, WorldSnapshot } from '../shared/world.ts';
 
 export type Request =
   | { type: 'start'; seed: string; mode?: Mode; saved?: Uint8Array }
@@ -7,6 +7,7 @@ export type Request =
   | { type: 'advance'; id: number; year: number }
   | { type: 'place'; id: number; cell: number }
   | { type: 'somewhere'; id: number; salt: number }
+  | { type: 'notable'; id: number; notable: number }
   | { type: 'save'; id: number }
   | { type: 'act'; id: number; act: Act }
   | { type: 'preview'; id: number; act: Act }
@@ -16,7 +17,7 @@ export type Request =
 export type Reply =
   /** The world moved on, or its pace changed. The first one after `start` always carries a snapshot. */
   | { type: 'update'; status: HistoryStatus; snapshot?: WorldSnapshot; events?: ChronicleEvent[] }
-  | { type: 'answer'; id: number; value: PlaceContext | ActResult | ActPreview | TeachOption[] | number | Uint8Array | { year: number; hash: number } | null }
+  | { type: 'answer'; id: number; value: PlaceContext | ActResult | ActPreview | TeachOption[] | Notable | number | Uint8Array | { year: number; hash: number } | null }
   /** An engine save taken between two steps. */
   | ({ type: 'checkpoint' } & Checkpoint)
   /** `id` is absent when the worker could not start at all. */
