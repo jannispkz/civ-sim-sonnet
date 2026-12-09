@@ -213,7 +213,7 @@ export function MenuSheet({ session, shell }: { session: Session; shell: Shell }
                 <button class="person" onClick={() => void shell.switchTo(world.id)}>
                   <strong>From {formatYear(world.parent!.year)}</strong>
                   <span>
-                    {worldTitle(world)}: {formatYear(world.year)}, {count(world.population)} people
+                    {worldTitle(world, shell.worlds)}: {formatYear(world.year)}, {count(world.population)} people
                   </span>
                 </button>
               </li>

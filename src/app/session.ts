@@ -16,7 +16,7 @@ import { Keyframes, type Keyframe } from './keyframes.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
-import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
+import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import { alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
@@ -77,7 +77,7 @@ export class Session {
   /** Engine saves along the way, for going back (see `branch.ts`). */
   readonly checkpoints: Checkpoints;
   /** Set on a branch: the world it was made from, and the year. */
-  readonly parent?: { id: string; year: number };
+  readonly parent?: Parent;
   /** The banner of a branch just made is up. */
   fresh = false;
   /** The past is being run again to make checkpoints for a world saved without them (see `rebuild.ts`). */

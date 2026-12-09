@@ -3,7 +3,7 @@
  * branches are listed, and the words of a comparison.
  */
 import { describe, expect, test } from 'bun:test';
-import { inFamilies, worldTitle } from '../src/app/branches.ts';
+import { branchYears, inFamilies, worldTitle } from '../src/app/branches.ts';
 import { Checkpoints } from '../src/app/checkpoints.ts';
 import { actsIn, compare, commonYear, roughly, seriesAt, verdict, type Side } from '../src/app/compare.ts';
 import type { Codec } from '../src/app/squeeze.ts';
@@ -121,7 +121,7 @@ describe('the page store of checkpoints', () => {
 });
 
 describe('listing a world with its branches', () => {
-  const meta = (id: string, savedAt: number, parent?: { id: string; year: number }): WorldMeta => ({ id, seed: 'hearth', year: 1000, population: 1, states: 1, finished: false, savedAt, ...(parent ? { parent } : {}) });
+  const meta = (id: string, savedAt: number, parent?: WorldMeta['parent']): WorldMeta => ({ id, seed: 'hearth', year: 1000, population: 1, states: 1, finished: false, savedAt, ...(parent ? { parent } : {}) });
 
   test('puts each branch under its parent, deepest last', () => {
     const worlds = [meta('a', 10), meta('a2', 50, { id: 'a', year: 900 }), meta('a1', 40, { id: 'a', year: 300 }), meta('a1x', 45, { id: 'a1', year: 400 }), meta('b', 20)];
@@ -145,6 +145,17 @@ describe('listing a world with its branches', () => {
   test('names a branch by the year it was made at', () => {
     expect(worldTitle(meta('a', 1))).toBe('hearth');
     expect(worldTitle(meta('a', 1, { id: 'p', year: 1348 }))).toBe('hearth, branch from 1348');
+  });
+
+  test('tells a branch of a branch from the world that was first', () => {
+    expect(worldTitle(meta('a', 1, { id: 'p', year: 1500, line: [1348] }))).toBe('hearth, branch from 1348, then 1500');
+    // A branch made before the line was kept is told by the worlds it came from, while they are there.
+    const old = [meta('a', 1), meta('b', 2, { id: 'a', year: 1348 }), meta('c', 3, { id: 'b', year: 1500 })];
+    expect(worldTitle(old[2], old)).toBe('hearth, branch from 1348, then 1500');
+    expect(worldTitle(old[2])).toBe('hearth, branch from 1500');
+    expect(branchYears(old[0].parent, old)).toEqual([]);
+    // One made since, from such a branch, keeps the line even when the worlds above are deleted.
+    expect(worldTitle(meta('d', 4, { id: 'c', year: 1600, line: branchYears(old[2].parent, old) }))).toBe('hearth, branch from 1348, then 1500, then 1600');
   });
 });
 

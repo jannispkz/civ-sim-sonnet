@@ -6,6 +6,7 @@
  */
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import type { ActRecord, HistoryClient } from '../shared/world.ts';
+import { branchYears } from './branches.ts';
 import type { Keyframe } from './keyframes.ts';
 import { Series, type SeriesData } from './series.ts';
 import { Session, type Shell } from './session.ts';
@@ -161,6 +162,7 @@ async function makeBranch(shell: Shell, parent: Session, year: number, exact: Ch
 async function describe(shell: Shell, parent: Session, client: HistoryClient, at: number): Promise<SavedWorld> {
   const id = `${parent.seed}-${Date.now().toString(36)}`;
   const past = sharedPast(parent, at);
+  const line = branchYears(parent.parent, await shell.vault.list());
   // What it was begun as, not what it is now: a real world that an act freed is still a real world, rebuilt as one.
   const mode = parent.mode;
   const view = parent.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 };
@@ -169,7 +171,7 @@ async function describe(shell: Shell, parent: Session, client: HistoryClient, at
   const series = new Series(past.series);
   client.samples?.((sample) => series.put(sample.year, sample.stats))?.();
   return {
-    meta: { id, seed: parent.seed, mode, year: at, population: stats.population, states: stats.states, finished: client.status.finished, savedAt: Date.now(), parent: { id: parent.id, year: at } },
+    meta: { id, seed: parent.seed, mode, year: at, population: stats.population, states: stats.states, finished: client.status.finished, savedAt: Date.now(), parent: { id: parent.id, year: at, ...(line.length > 0 ? { line } : null) } },
     data: { id, history: await client.save(), register: parent.register.serialize(), series: series.data, view: { ...view }, layer: parent.layer, sawToday: client.status.finished },
     frames: past.frames,
     routes: past.routes,

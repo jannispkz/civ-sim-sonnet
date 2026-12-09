@@ -9,6 +9,7 @@ import { peek } from '../history/save.ts';
 import { FATES } from '../shared/acts.ts';
 import { formatYear } from '../shared/time.ts';
 import { TECHNIQUES, type ActRecord } from '../shared/world.ts';
+import { branchYears } from './branches.ts';
 import { count, money } from './format.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { sampledAs, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
@@ -253,6 +254,8 @@ function millions(keyframes: Keyframes): Side['millionCities'] {
 export interface Pair {
   original: Side | null;
   branch: Side;
+  /** The years the original was itself branched at: none where it is no branch. */
+  line: number[];
 }
 
 /** Reads both worlds: the branch from the page, the original from what the vault holds. */
@@ -267,7 +270,8 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
     millionCities: millions(session.keyframes),
   };
   const parent = session.parent ? await shell.vault.load(session.parent.id) : null;
-  if (!parent) return { original: null, branch };
+  const line = session.parent?.line ?? (parent?.meta.parent ? branchYears(parent.meta.parent, await shell.vault.list()) : []);
+  if (!parent) return { original: null, branch, line };
   const keyframes = new Keyframes(shell.earth, shell.codec);
   keyframes.frames = parent.frames.slice().sort((x, y) => x.year - y.year);
   const original: Side = {
@@ -279,5 +283,5 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
     acts: peek(parent.data.history).acts,
     millionCities: millions(keyframes),
   };
-  return { original, branch };
+  return { original, branch, line };
 }

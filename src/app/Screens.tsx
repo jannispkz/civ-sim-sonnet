@@ -86,7 +86,7 @@ export function StartScreen({ shell }: { shell: Shell }) {
               {listed(shell.worlds).map(({ world, depth }) => (
                 <li key={world.id} class={depth > 0 ? 'branch' : ''} style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 18}px` } : undefined}>
                   <button class="world" onClick={() => void shell.resume(world.id)} disabled={busy}>
-                    <strong>{world.parent ? (depth > 0 ? `Branch from ${formatYear(world.parent.year)}` : worldTitle(world)) : world.seed}</strong>
+                    <strong>{world.parent ? (depth > 0 ? `Branch from ${formatYear(world.parent.year)}` : worldTitle(world, shell.worlds)) : world.seed}</strong>
                     <span>
                       {world.finished && world.year < TODAY + 1 ? 'Reached today' : formatYear(world.year)}, {count(world.population)} people
                     </span>

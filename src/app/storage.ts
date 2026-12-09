@@ -35,7 +35,17 @@ export interface WorldMeta {
   finished: boolean;
   savedAt: number;
   /** Set on a branch: the world it was made from, and the year it was made at. */
-  parent?: { id: string; year: number };
+  parent?: Parent;
+}
+
+export interface Parent {
+  id: string;
+  year: number;
+  /**
+   * The years the world it was made from had itself been branched at, the first branch first. Left
+   * out where that world is no branch, and by branches made before this was kept.
+   */
+  line?: number[];
 }
 
 export interface WorldData {

@@ -1,9 +1,19 @@
 /** Worlds and the branches made from them, as the start screen and the menu list them. */
 import { formatYear } from '../shared/time.ts';
-import type { WorldMeta } from './storage.ts';
+import type { Parent, WorldMeta } from './storage.ts';
 
-/** "hearth", or "hearth, branch from 1348". */
-export const worldTitle = (world: WorldMeta): string => (world.parent ? `${world.seed}, branch from ${formatYear(world.parent.year)}` : world.seed);
+/** The years a world was branched at, from the first world down to it: none for one that is not a branch. */
+export function branchYears(parent: Parent | undefined, worlds: readonly WorldMeta[] = []): number[] {
+  if (!parent) return [];
+  // A branch made before the line was kept: follow the worlds it came from, as far as they are still here.
+  const above = parent.line ?? branchYears(worlds.find((w) => w.id === parent.id)?.parent, worlds);
+  return [...above, parent.year];
+}
+
+/** "hearth", "hearth, branch from 1348", or for a branch of that one "hearth, branch from 1348, then 1500". */
+export const titleOf = (seed: string, years: readonly number[]): string => (years.length > 0 ? `${seed}, branch from ${years.map(formatYear).join(', then ')}` : seed);
+
+export const worldTitle = (world: WorldMeta, worlds?: readonly WorldMeta[]): string => titleOf(world.seed, branchYears(world.parent, worlds));
 
 export interface Family {
   world: WorldMeta;

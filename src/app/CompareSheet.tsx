@@ -2,6 +2,7 @@
 import { useState } from 'preact/hooks';
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import { actsIn, commonYear, compare, loadPair, showIncome, showLife, showPeople, showStates, showWarming, verdict, type Comparison, type Pair, type Side, type TechRow } from './compare.ts';
+import { titleOf } from './branches.ts';
 import { count } from './format.ts';
 import { useMountEffect } from './hooks.ts';
 import type { Session, Shell } from './session.ts';
@@ -189,7 +190,10 @@ export function CompareSheet({ session, shell }: { session: Session; shell: Shel
   const original = pair?.original ?? null;
   const first = parent?.year ?? START_YEAR;
   const last = pair && original ? commonYear(original, pair.branch) : first;
-  const sub = parent ? `${session.seed}, branched at ${formatYear(parent.year)}${at !== null && result ? `. Compared in ${formatYear(at)}.` : '.'}` : '';
+  // The original may be a branch too: say which one, as its seed alone would name the first world.
+  const line = pair?.line ?? parent?.line ?? [];
+  const from = parent && (line.length > 0 ? `Branched at ${formatYear(parent.year)} from "${titleOf(session.seed, line)}"` : `${session.seed}, branched at ${formatYear(parent.year)}`);
+  const sub = from ? `${from}${at !== null && result ? `. Compared in ${formatYear(at)}.` : '.'}` : '';
   return (
     <Sheet title="The branch and the original" sub={sub} onClose={() => session.openSheet(null)} wide>
       <div class="compare">
