@@ -360,6 +360,27 @@ describe('what each power does', () => {
     }
   });
 
+  test('a smitten town stays burnt while it is mostly ruins, and is a town again once it has grown back', () => {
+    const w = fresh();
+    expect(w.act({ kind: 'smite', cell: great.cell }).ok).toBe(true);
+    const city = w.world.s.cities.find((c) => c.struck)!;
+    const held = city.burntFrom!;
+    expect(held).toBeGreaterThan(1000);
+    expect(w.place(great.cell).wild!.rebuilt).toBeUndefined();
+    // Nobody comes back until the ground lets them.
+    while (city.ruined && w.year < 1600) w.step();
+    expect(city.ruined).toBe(false);
+    while (city.burntFrom && w.year < 1600) {
+      expect(city.pop).toBeLessThan(held / 4);
+      expect(w.place(great.cell).wild!.rebuilt).toBeUndefined();
+      w.step();
+    }
+    expect(city.pop).toBeGreaterThanOrEqual(held / 4);
+    const wild = w.place(great.cell).wild!;
+    expect(wild.rebuilt).toBe(true);
+    expect(wild.struck).toBe(true);
+  });
+
   test('winters take the strongest, not the sum, and ash lasts until the latest end', () => {
     const w = fresh();
     w.act({ kind: 'meteor', cell: target.cell, size: 'extinction' });

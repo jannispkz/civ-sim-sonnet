@@ -93,6 +93,8 @@ export interface City {
   scorched?: number;
   /** The fire was the user's, not a bomb. */
   struck?: boolean;
+  /** People it held when that fell on it, 0 once it has been built again (see `rebuilt`). */
+  burntFrom?: number;
   /** Flattened by something the user did: it stays a ruin, and without walls, until this year. */
   razed?: number;
 }

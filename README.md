@@ -115,6 +115,8 @@ each in a colour of its own.
   sea, and fire from the sky on one city. Whoever history remembers in a smitten city, or at the
   heart of a meteor or a supervolcano, dies in the fire, and so does a ruler who held court there.
   Their states take new rulers, and the chronicle says who died.
+  A burnt town looks and is called burnt (or bombed) in its street until it has grown back to a
+  quarter of the people it burnt with.
 - **Gifts** (green): teach a people an invention, or hand back an art the world has lost. The
   gift brings the arts under it that the place lacks, at most five in all, and then spreads as
   any art does. A first printing from your hand does not bring its age at once: the new states of

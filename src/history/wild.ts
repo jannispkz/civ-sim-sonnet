@@ -611,6 +611,8 @@ function people(w: World): number {
 export function burn(w: World, city: City, salt = SALT_BOMB, share?: number): void {
   const geo = w.geo;
   const p = (city.site / SITES) | 0;
+  // The larger count stands if it burns again before it is built again.
+  city.burntFrom = Math.max(city.burntFrom ?? 0, city.pop);
   strike(w, p, share ?? 0.45 + 0.25 * w.roll(salt, city.id, 1));
   sack(w, city, 0.04);
   city.scorched = w.s.year;
