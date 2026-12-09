@@ -47,8 +47,10 @@ export function mourn(w: World): void {
   let kept = 0;
   for (let i = 0; i < s.living.length; i++) {
     const record = s.notables[s.living[i] - 1];
-    if (record.dies <= s.year) record.died = Math.floor(record.dies);
-    else s.living[kept++] = s.living[i];
+    if (record.dies <= s.year) {
+      record.died = Math.floor(record.dies);
+      if (record.doomed) w.log('person', 2, `${record.name} dies, as you willed.`, record.cell);
+    } else s.living[kept++] = s.living[i];
   }
   s.living.length = kept;
 }
@@ -56,4 +58,63 @@ export function mourn(w: World): void {
 export function kill(w: World, id: number): void {
   const record = w.s.notables[id - 1];
   if (record && record.died < 0) record.dies = w.s.year;
+}
+
+/** The reign of the state a notable rules, if they are its ruler: it moves with their death. */
+function reign(w: World, record: NotableRecord) {
+  const pol = w.s.polities[record.polity - 1];
+  return pol && !pol.ended && pol.rulerId === record.id ? pol : null;
+}
+
+/**
+ * Puts off the death of a notable, by `years`, but never to past the greatest age. Gives back the
+ * years actually added. A ruler's reign goes on with them.
+ */
+export function lengthen(w: World, id: number, years: number, oldest: number): number {
+  const record = w.s.notables[id - 1];
+  if (!record || record.died >= 0) return 0;
+  const later = Math.max(record.dies, Math.min(record.dies + years, record.born + oldest));
+  const added = later - record.dies;
+  record.dies = later;
+  record.granted = added;
+  const pol = reign(w, record);
+  if (pol) pol.rulerDies = Math.max(pol.rulerDies, later);
+  return added;
+}
+
+/** Takes back the years `lengthen` gave; one who has outlived the years they had before dies by `soon`. */
+export function shorten(w: World, id: number, soon: number): void {
+  const record = w.s.notables[id - 1];
+  if (!record || record.died >= 0 || !record.granted) return;
+  const was = record.dies - record.granted;
+  record.dies = Math.min(record.dies, was > w.s.year ? was : soon);
+  record.granted = undefined;
+  const pol = reign(w, record);
+  if (pol) pol.rulerDies = Math.min(pol.rulerDies, record.dies);
+}
+
+/**
+ * Brings a notable's death forward to `when`, if it was going to come later. Gives back whether it
+ * did. A ruler's reign ends then too, so that the state crowns their heir as it does at any death.
+ */
+export function hasten(w: World, id: number, when: number): boolean {
+  const record = w.s.notables[id - 1];
+  if (!record || record.died >= 0 || record.dies <= when) return false;
+  record.reprieve = record.dies;
+  record.dies = when;
+  record.doomed = true;
+  const pol = reign(w, record);
+  if (pol) pol.rulerDies = Math.min(pol.rulerDies, when);
+  return true;
+}
+
+/** Lifts what `hasten` did: they die when they were going to before it. */
+export function spare(w: World, id: number): void {
+  const record = w.s.notables[id - 1];
+  if (!record || record.died >= 0 || !record.doomed || record.reprieve === undefined) return;
+  record.dies = Math.max(record.dies, record.reprieve);
+  record.doomed = undefined;
+  record.reprieve = undefined;
+  const pol = reign(w, record);
+  if (pol) pol.rulerDies = Math.max(pol.rulerDies, record.dies);
 }

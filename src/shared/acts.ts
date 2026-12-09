@@ -3,7 +3,7 @@
  * this (src/history/gods.ts) and the page says it before the user agrees to it, so the numbers
  * live in one place.
  */
-import type { Act, ActKind, MeteorSize, PlagueSeverity } from './world.ts';
+import type { Act, ActKind, FateKind, MeteorSize, PlagueSeverity } from './world.ts';
 
 export interface Blow {
   /** Kilometres within which nearly everyone dies, and at which the dying has faded out. */
@@ -64,4 +64,50 @@ export const ACT_NAMES: Record<ActKind, string> = {
   deluge: 'Deluge',
   sea: 'Move the sea',
   smite: 'Smite a city',
+  fate: 'Fate',
 };
+
+// ---------------------------------------------------------------- fate
+
+export interface FateInfo {
+  kind: FateKind;
+  side: 'bless' | 'curse';
+  /** The button: "A long life". */
+  name: string;
+  /** After "blessed Ada with": "a long life". */
+  with: string;
+  /** What it does, in plain words with the numbers the street really uses. */
+  gist: string;
+}
+
+/** Years a long life adds to the death a person was going to have (give or take `LONG_LIFE_JITTER`). */
+export const LONG_LIFE_YEARS = 25;
+export const LONG_LIFE_JITTER = 3;
+/** Nobody lives past this age, whatever is done for them. */
+export const LONG_LIFE_CAP = 118;
+/** Children more than their household would have had, born in the years after the act. */
+export const EXTRA_CHILDREN = 3;
+/** The oldest a person may be for the children of their household to be changed: later ones cannot be born any more. */
+export const CHILDBEARING_LAST = 36;
+/** An early death comes this many years after the act at the soonest, and within this many more. */
+export const EARLY_DEATH_SOONEST = 0.5;
+export const EARLY_DEATH_WITHIN = 4;
+/** A person who would die within this many years anyway cannot be given an early death. */
+export const EARLY_DEATH_ROOM = 6;
+/** Share of the years after the act in which a cursed person falls ill (an ordinary year is 11 in a hundred). */
+export const SICK_SHARE = 0.55;
+
+export const FATES: Record<FateKind, FateInfo> = {
+  'long-life': { kind: 'long-life', side: 'bless', name: 'A long life', with: 'a long life', gist: `Death comes about ${LONG_LIFE_YEARS} years later than it was going to.` },
+  'many-children': { kind: 'many-children', side: 'bless', name: 'Many children', with: 'many children', gist: `${EXTRA_CHILDREN} more children than the household would have had, born in the years after.` },
+  'good-health': { kind: 'good-health', side: 'bless', name: 'Good health', with: 'good health', gist: 'No spells of illness from now on.' },
+  'early-death': { kind: 'early-death', side: 'curse', name: 'An early death', with: 'an early death', gist: `Death comes within about ${EARLY_DEATH_SOONEST + EARLY_DEATH_WITHIN} years, at a time the dice choose.` },
+  'no-children': { kind: 'no-children', side: 'curse', name: 'No children', with: 'no children', gist: 'No child is born to the household from now on. The children they already have stay.' },
+  sickness: { kind: 'sickness', side: 'curse', name: 'A sickly life', with: 'a sickly life', gist: 'Ill in more than half the years from now on, and often unwell in them.' },
+};
+
+export const FATE_KINDS: FateKind[] = ['long-life', 'many-children', 'good-health', 'early-death', 'no-children', 'sickness'];
+export const BLESSINGS = FATE_KINDS.filter((k) => FATES[k].side === 'bless');
+export const CURSES = FATE_KINDS.filter((k) => FATES[k].side === 'curse');
+/** The two fates that change the household's children rather than the person. */
+export const isChildFate = (fate: FateKind) => fate === 'many-children' || fate === 'no-children';

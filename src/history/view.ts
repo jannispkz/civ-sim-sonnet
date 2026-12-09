@@ -12,7 +12,7 @@ import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
 import { childMortality } from './society.ts';
 import { T } from './techs.ts';
 import { wildInfo } from './wild.ts';
-import type { City, Polity, World } from './world.ts';
+import type { City, NotableRecord, Polity, World } from './world.ts';
 
 /** `CellLayers.wealth` runs from 200 dollars a head at 0 to 100,000 at 255, on a log scale. */
 export const WEALTH_FLOOR = 200;
@@ -538,7 +538,7 @@ export function place(w: World, cell: number): PlaceContext {
   const notables: Notable[] = [];
   for (const id of s.living) {
     const n = s.notables[id - 1];
-    if (n.cell === cell) notables.push({ id: n.id, name: n.name, female: n.female, role: n.role, born: n.born, died: n.died, cell: n.cell, polity: n.polity, deed: n.deed });
+    if (n.cell === cell) notables.push(publicNotable(n));
   }
 
   return {
@@ -594,4 +594,15 @@ export function somewhere(w: World, salt: number): number {
   }
   for (let l = geo.n - 1; l >= 0; l--) if (people[l] >= 1) return geo.cellOf[l];
   return geo.cellOf[0];
+}
+
+/** What the page may know of a notable: everything but the day they are going to die. */
+export function publicNotable(n: NotableRecord): Notable {
+  return { id: n.id, name: n.name, female: n.female, role: n.role, born: n.born, died: n.died, cell: n.cell, polity: n.polity, deed: n.deed };
+}
+
+/** One notable by number, alive or dead, or null if there is none. */
+export function notableOf(w: World, id: number): Notable | null {
+  const n = w.s.notables[id - 1];
+  return n ? publicNotable(n) : null;
 }
