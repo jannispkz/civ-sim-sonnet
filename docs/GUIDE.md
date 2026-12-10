@@ -23,7 +23,7 @@ told as a turning point: a winter that lasts a generation, a great dying, an emp
 clock, closed books, an age of wonders, engines centuries early, atomic war, a hothouse, machines
 that take charge or go to war, a sky nobody can get through. The catch is that these worlds do not
 match real dates, and some will still be riding horses in 2026. The header names each age from what
-the world has, not from its date, and the map and streets follow. The choice is saved with the
+the world has, not from its date, and the map and its towns follow. The choice is saved with the
 world (old saves are like real history) and can be set in the address as `?seed=hearth&mode=wild`
 or `mode=real`. `bun scripts/history-spread.ts` runs twenty seeds side by side and prints how far
 apart they end up.
@@ -68,8 +68,17 @@ a message if they differ.
   quarter degree cells. It is the only authority on totals, and it runs in a web worker.
 - **The register** keeps every person you have looked at closely, their family, and the few
   people history itself remembers.
-- **The street** gives the people around you a day minute by minute: sleep, meals, the walk or
-  the train to work, the market, the evening at home.
+- **The streets**, which appear on the map as you zoom in, give the people around you a day minute
+  by minute: sleep, meals, the walk or the train to work, the market, the evening at home.
+
+### Down among the houses
+
+There is one view. Zoom into a peopled place with the wheel, a trackpad pinch or the `+` key and its houses
+fade in over the map, each town on its own spot, beside the same river or coast. Closer still,
+people can be told apart and clicked, and a bar appears with the time controls (pause, or from a
+minute to ten years each second). History waits while those controls are in charge and takes up its
+old pace when you zoom out. Dragging goes from town to town through open country. Dragging the
+timeline into the past brings the view back up to the map, which is all that is kept of the past.
 
 Looking never changes history: where you point the camera cannot decide who lives or dies.
 Acting does, and says so (see the next section).
@@ -84,7 +93,7 @@ each in a colour of its own.
   sea, and fire from the sky on one city. Whoever history remembers in a smitten city, or at the
   heart of a meteor or a supervolcano, dies in the fire, and so does a ruler who held court there.
   Their states take new rulers, and the chronicle says who died.
-  A burnt town looks and is called burnt (or bombed) in its street until it has grown back to a
+  A burnt town looks and is called burnt (or bombed) close up until it has grown back to a
   quarter of the people it burnt with.
 - **Gifts** (green): teach a people an invention, or hand back an art the world has lost. The
   gift brings the arts under it that the place lacks, at most five in all, and then spreads as
@@ -102,8 +111,8 @@ each in a colour of its own.
 Choose one, click where it falls (on the flat map or the planet; Esc cancels), read what it
 will do and who or what it concerns, and press Do it. The spot stays marked, with the card to one
 side of it. The engine says why when it will not.
-The pace stays as it was. Acts are off while the timeline is dragged into the past and while a
-street is open.
+The pace stays as it was. Powers work at any zoom, down among the houses too. Acts are off while
+the timeline is dragged into the past.
 
 The golden rule changes with this. It used to be that watching never changes history. Now
 **the same seed, the same mode and the same acts at the same steps always give the same
@@ -129,7 +138,7 @@ page quotes before you agree, are in `src/shared/acts.ts`.
 
 ### Fate
 
-In a street, the panel of the person you follow has a **Fate** action: bless them with a long life
+The panel of the person you follow has a **Fate** action: bless them with a long life
 (death comes about 25 years later), many children (three more than their household would have
 had, born in the years after) or good health (no more spells of illness), or curse them with an
 early death (within about four and a half years, when the dice say), no children (none born from
