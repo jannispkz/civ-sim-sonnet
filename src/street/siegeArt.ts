@@ -31,6 +31,8 @@ export class SiegeArt implements Veil {
   private shots: Shot[] = [];
   private readonly shown: Walker[] = [];
   private time = 0;
+  /** The one followed, who is not lost from sight by going indoors. */
+  keep: string | undefined;
   /** How many soldiers and others the last frame set out, for tests and measuring. */
   drawn = 0;
 
@@ -100,7 +102,7 @@ export class SiegeArt implements Veil {
     const list = this.shown;
     list.length = 0;
     const { siege } = this;
-    for (const w of walkers) if (!siege.shelters(w.p.key, w.u, w.v)) list.push(w);
+    for (const w of walkers) if (w.p.id === this.keep || !siege.shelters(w.p.key, w.u, w.v)) list.push(w);
     return list;
   }
 

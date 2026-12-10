@@ -12,6 +12,7 @@ import { warShots } from '../src/sound/war.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { createRegister, StreetRegister } from '../src/street/register.ts';
 import { Siege, streetAngle } from '../src/street/siege.ts';
+import { SiegeArt } from '../src/street/siegeArt.ts';
 import { Stage } from '../src/street/stage.ts';
 import { type WarAt, warAt, warLine } from '../src/street/warfare.ts';
 
@@ -139,6 +140,14 @@ describe('a siege laid out', () => {
     expect(near).toBeLessThan(away);
     expect(away).toBeLessThan(0.6);
     expect(siege.units(30, 1).some((u) => u.side === 'none')).toBe(true);
+  });
+
+  test('the one followed stays in sight when everyone else goes in', () => {
+    const art = new SiegeArt(new Siege(war(), walled.ground));
+    const hidden = walled.walkers.find((w) => art.siege.shelters(w.p.key, w.u, w.v))!;
+    expect(art.crowd(walled.walkers)).not.toContain(hidden);
+    art.keep = hidden.p.id;
+    expect(art.crowd(walled.walkers)).toContain(hidden);
   });
 
   test('a mustering town drills by day only, and marches', () => {

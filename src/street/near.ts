@@ -393,7 +393,7 @@ export class NearView {
       const lx = (x - sx) / z, ly = (y - sy) / z;
       const siege = town.stage.war;
       // Those who have taken shelter from a war are not there to be clicked.
-      const walkers = siege ? town.stage.walkers.filter((w) => !siege.shelters(w.p.key, w.u, w.v)) : town.stage.walkers;
+      const walkers = siege ? town.stage.walkers.filter((w) => w.p.id === this.following?.p.id || !siege.shelters(w.p.key, w.u, w.v)) : town.stage.walkers;
       const w = town.art.pick(walkers, lx, ly, z);
       if (!w) continue;
       const d = Math.hypot(lx - w.x, ly - w.y + 5);
@@ -1021,6 +1021,7 @@ export class NearView {
       const war = this.war(town, world);
       const reach = (stage.ground.radius + 20) * 23;
       if (war && !harm && z >= 0.2 && seen.x0 < reach && seen.x1 > -reach && seen.y0 < reach / 2 && seen.y1 > -reach / 2) {
+        war.keep = this.following?.p.id;
         war.at(this.warClock, calm || !this.close ? 1 : lightAt(this.minute, stage.weather));
         veils.push(war);
         fought.push({ town, art: war });
