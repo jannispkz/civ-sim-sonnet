@@ -262,6 +262,8 @@ export interface Named {
   acts?: ActRecord[];
   /** Set only if the world's first printing was the user's doing: when, and over how many years its age of print comes (see polity.ts). */
   printGift?: { year: number; over: number };
+  /** Set if the user gave a world without printing an art that hurries it: how ripe printing would be unhurried, for each group of landmasses (see knowledge.ts). */
+  printUnhurried?: number[];
   /** The great people the user has sent, and what each has done so far. */
   sent?: Sent[];
   /** No dying brings the world below `floor` people until `until`: a god can ruin it, not empty it. */

@@ -259,7 +259,7 @@ function found(w: World, dt: number): void {
   const geo = w.geo;
   const s = w.s;
   const late = s.techFirst[T.printing] !== null;
-  // A world given its press by the user comes to its age of print slowly at first (see `printGiven`).
+  // A world that has its press through the user comes to its age of print slowly at first (see `firstByHand`).
   const given = s.printGift;
   const come = given ? ramp(s.year - given.year, 0, given.over) : 1;
   const print = come * come;

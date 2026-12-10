@@ -5,10 +5,10 @@ import { cardSide, type CardSide } from '../src/app/powers.ts';
 import { Series } from '../src/app/series.ts';
 import { squeeze, unsqueeze } from '../src/app/squeeze.ts';
 import { memoryVault, type SavedWorld } from '../src/app/storage.ts';
-import { ageOf, positionOf, secondsAt, ticks, yearAtPosition, yearAtSeconds } from '../src/app/timeline.ts';
+import { positionOf, secondsAt, ticks, yearAtPosition, yearAtSeconds } from '../src/app/timeline.ts';
 import { readEarth } from '../src/earth/node.ts';
 import { CELLS, cellAt } from '../src/shared/grid.ts';
-import { START_YEAR, TODAY } from '../src/shared/time.ts';
+import { START_YEAR, TODAY, ageOf } from '../src/shared/time.ts';
 import type { Route, WorldSnapshot, WorldStats } from '../src/shared/world.ts';
 
 const earth = readEarth();

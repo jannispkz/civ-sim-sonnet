@@ -751,7 +751,7 @@ function trends(w: World): void {
 // ---------------------------------------------------------------- what the outside sees
 
 /** A name for the age this world is in, from what has actually happened to it. */
-function ageName(w: World): string {
+export function ageName(w: World): string {
   const s = w.s;
   const f = s.future!;
   if (f.mars > 1e6) return f.marsFree ? 'The age of two worlds' : 'The Martian age';

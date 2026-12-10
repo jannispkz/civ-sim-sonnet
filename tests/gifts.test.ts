@@ -146,6 +146,42 @@ describe('teach', () => {
     expect(again.hash()).toBe(gifted.hash());
   }, 240_000);
 
+  test('ocean navigation from your hand brings printing forward without a burst of new states', () => {
+    for (const seed of ['meridian', 'tide']) {
+      const start = createEngine(earth, seed);
+      start.advanceTo(1200);
+      const bytes = start.save();
+      const largest = start.snapshot().cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population);
+      const plain = createEngine(earth, seed, bytes);
+      expect(plain.act({ kind: 'fate', cell: largest[0].cell, fate: 'good-health', person: { origin: largest[0].cell, line: 1, generation: 1, member: 0 }, name: 'Ada', place: largest[0].name }).ok).toBe(true);
+      const gifted = createEngine(earth, seed, bytes);
+      const there = largest.find((c) => !gifted.preview({ kind: 'teach', cell: c.cell, tech: 'ocean-navigation' }).reason)!;
+      expect(gifted.act({ kind: 'teach', cell: there.cell, tech: 'ocean-navigation' }).ok).toBe(true);
+      expect(gifted.world.s.printGift).toBeUndefined();
+      plain.advanceTo(1225);
+      gifted.advanceTo(1225);
+      expect(gifted.stats().states / plain.stats().states).toBeLessThan(1.25);
+      // Saved and opened again on the way, it is the same history.
+      const reopened = createEngine(earth, seed, gifted.save());
+      plain.advanceTo(1300);
+      gifted.advanceTo(1300);
+      reopened.advanceTo(1300);
+      expect(reopened.hash()).toBe(gifted.hash());
+      const printed = gifted.world.s.techFirst[T.printing]!;
+      if (seed === 'meridian') {
+        // The world made its press itself, long before it would have: its age comes slowly.
+        expect(plain.world.s.techFirst[T.printing]).toBeNull();
+        expect(gifted.world.s.printGift!.year).toBe(printed);
+        expect(gifted.stats().states).toBeGreaterThan(plain.stats().states);
+        expect(gifted.stats().states).toBeLessThan(1.5 * plain.stats().states);
+      } else {
+        // Here the world would have had it in that very year without the gift: nothing is held back.
+        expect(printed).toBe(plain.world.s.techFirst[T.printing]!);
+        expect(gifted.world.s.printGift).toBeUndefined();
+      }
+    }
+  }, 240_000);
+
   test('printing given just before the world would have it comes into its own sooner', () => {
     const engine = fresh();
     engine.advanceTo(1340);

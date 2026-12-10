@@ -68,19 +68,3 @@ export function ticks(end: number, gap: number): number[] {
   }
   return out;
 }
-
-/** A short name for the age a year falls in, for the line under the date. After today each world names its own. */
-export function ageOf(year: number, after?: string): string {
-  if (after && year > TODAY + 0.5) return after;
-  if (year < -8000) return 'After the ice';
-  if (year < -3500) return 'The first farmers';
-  if (year < -1200) return 'The first cities';
-  if (year < -500) return 'The age of iron';
-  if (year < 500) return 'The age of empires';
-  if (year < 1450) return 'The middle centuries';
-  if (year < 1760) return 'The age of sail';
-  if (year < 1914) return 'The age of steam';
-  if (year < 1950) return 'The great wars';
-  if (year < 1992) return 'The atomic age';
-  return 'The connected age';
-}
