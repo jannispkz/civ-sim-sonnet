@@ -162,6 +162,8 @@ export class TownArt {
   private streets: { points: Point[]; at: number[] }[] = [];
   private cut: { id: string; bucket: number; layer: Slice | null } | null = null;
   private buildings: Prop[] = [];
+  /** Pieces of wall an army has broken down, shown so until the story of it is told again. */
+  private fallen: readonly Prop[] = [];
   private time = 0;
 
   /** `base` is the colour of the open ground round the town, where there is a map round it. */
@@ -482,14 +484,25 @@ export class TownArt {
     const finished = this.motions.filter((m) => this.time - m.start >= LASTING);
     if (!finished.length) return;
     this.motions = this.motions.filter((m) => this.time - m.start < LASTING);
+    for (const b of new Set(finished.filter((m) => m.up).map((m) => m.bucket))) this.repaint(b);
+  }
+
+  private repaint(b: number) {
+    const group = this.groups.get(b);
+    if (!group) return;
     const rising = new Set(this.motions.filter((m) => m.up).map((m) => m.id));
-    for (const b of new Set(finished.filter((m) => m.up).map((m) => m.bucket))) {
-      const group = this.groups.get(b);
-      if (!group) continue;
-      const shown = group.props.filter((p) => !rising.has(idOf(p)));
-      group.slice = bake(this.ground, this.weather, shown);
-      group.signature = shown.map(idOf).join(';');
-    }
+    const down = new Set(this.fallen.map(idOf));
+    const shown = group.props.filter((p) => !rising.has(idOf(p))).map((p) => (down.has(idOf(p)) ? { ...p, broken: true } : p));
+    group.slice = bake(this.ground, this.weather, shown);
+    group.signature = shown.map(idOf).join(';');
+  }
+
+  /** Which pieces of wall stand broken down just now. None of them puts them back. */
+  breach(pieces: readonly Prop[]) {
+    if (pieces === this.fallen || (!pieces.length && !this.fallen.length)) return;
+    const changed = new Set([...pieces, ...this.fallen].map((p) => bucket(p.u + p.v)));
+    this.fallen = pieces;
+    for (const b of changed) this.repaint(b);
   }
 
   /** The ground goes down first, under every town on screen. */

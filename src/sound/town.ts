@@ -10,7 +10,7 @@ import type { Stage } from '../street/stage.ts';
 import type { Technique } from '../shared/world.ts';
 import type { SoundName } from './bank.ts';
 import { clamp01, smooth } from './dsp.ts';
-import { fighting, warSources } from './war.ts';
+import { fighting, storyTime, warSources } from './war.ts';
 
 /** Art pixels from the town's anchor, and how much of the sound is there. */
 export type Place = readonly [x: number, y: number, weight: number];
@@ -160,7 +160,10 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   const { plague, famine, war } = place.strife;
   // The war as it is drawn, if it is: and whether it is being fought here and now.
   const siege = stage.war;
-  const battle = fighting(siege);
+  const told = siege ? storyTime(siege, clock) : 0;
+  // A battle that harm has broken off leaves no more room for trade than one still raging.
+  const broken = Boolean(siege?.blow && told >= siege.blow.at);
+  const battle = broken || fighting(siege, clock);
   const ruined = ground.ruined;
   const alive = !ruined && place.population > 0;
   const metal = has('copper') || has('bronze') || has('iron');
@@ -178,7 +181,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
 
   // People: as many voices as there are people about.
   // Those who have taken shelter are not heard in the street.
-  const people = bustle(battle ? stage.walkers.filter((w) => !siege!.shelters(w.p.key, w.u, w.v)) : stage.walkers);
+  const people = bustle(battle && !broken ? stage.walkers.filter((w) => !siege!.shelters(w.p.key, w.u, w.v, told)) : stage.walkers);
   const spirit = (plague || famine ? 0.55 : 1) * (ruined ? 0.2 : 1) * (clock.paused ? 0.35 : 1) * (weather.sky === 'Rain' || weather.sky === 'Snow' ? 0.65 : 1);
   if (people.out > 0) {
     for (const knot of people.knots) {

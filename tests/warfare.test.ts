@@ -36,13 +36,14 @@ function world(owner: number, battles: Battle[] = [], atWar = true) {
 const taken = (year: number, change: Partial<Battle> = {}): Battle => ({ year, cell: town, from: east, winner: 2, loser: 1, dead: 0.02, ...change });
 
 describe('which war a town is in', () => {
-  test('a town just taken is under attack, then stormed, then held, then left in peace', () => {
+  test('a town just taken is stormed while the record is fresh, then held, then left in peace', () => {
     const at = (age: number) => warAt(world(2, [taken(1000 - age)], false), town, 1000, []);
     expect(at(1)!.mode).toBe('storm');
     expect(at(1)!.foe.name).toBe('Varn');
     expect(at(1)!.own.name).toBe('Ost');
     expect(at(1)!.bearing).toBe(bearing(town, east));
-    expect(at(2)!.mode).toBe('breached');
+    expect(at(1)!.end).toBe('taken');
+    expect(at(2)!.mode).toBe('storm');
     expect(at(5)!.mode).toBe('held');
     expect(at(12)).toBeNull();
   });
@@ -79,6 +80,7 @@ const city = stageOf(5);
 
 const war = (change: Partial<WarAt> = {}): WarAt => ({
   mode: 'storm',
+  end: 'taken',
   arms: 'iron',
   bearing: Math.PI / 2,
   foe: { id: 2, name: 'Varn', hue: 10 },
@@ -105,15 +107,15 @@ describe('a siege laid out', () => {
   test('walls are manned', () => {
     const siege = new Siege(war(), walled.ground);
     expect(siege.walled).toBe(true);
-    expect(siege.units(5, 1).filter((u) => u.side === 'own' && u.lift > 0).length).toBeGreaterThan(4);
+    expect(siege.units(20, 1).filter((u) => u.side === 'own' && u.lift > 0).length).toBeGreaterThan(4);
   });
 
   test('the same war gives the same picture, and a volley is told once however the time is cut', () => {
     for (const arms of ARMS) {
       const a = new Siege(war({ arms }), walled.ground), b = new Siege(war({ arms }), walled.ground);
       expect(a.units(12.3, 1)).toEqual(b.units(12.3, 1));
-      const whole = a.shots(0, 20).map((s) => s.key).sort();
-      const halves = [...b.shots(0, 9.7), ...b.shots(9.7, 20)].map((s) => s.key).sort();
+      const whole = a.shots(0, 40).map((s) => s.key).sort();
+      const halves = [...b.shots(0, 29.7), ...b.shots(29.7, 40)].map((s) => s.key).sort();
       expect(halves).toEqual(whole);
       expect(new Set(whole).size).toBe(whole.length);
       expect(whole.length).toBeGreaterThan(5);
@@ -144,7 +146,8 @@ describe('a siege laid out', () => {
 
   test('the one followed stays in sight when everyone else goes in', () => {
     const art = new SiegeArt(new Siege(war(), walled.ground));
-    const hidden = walled.walkers.find((w) => art.siege.shelters(w.p.key, w.u, w.v))!;
+    art.time = 40;
+    const hidden = walled.walkers.find((w) => art.battle.shelters(w.p.key, w.u, w.v, 40))!;
     expect(art.crowd(walled.walkers)).not.toContain(hidden);
     art.keep = hidden.p.id;
     expect(art.crowd(walled.walkers)).toContain(hidden);
@@ -164,7 +167,7 @@ const clock = (warTime: number, paused = false) => ({ minute: 600, paused, lapse
 function din(stage: Stage, info: WarAt): Set<string> {
   stage.war = new Siege(info, stage.ground);
   const found = new Set<string>();
-  for (let t = 0; t < 40; t += 0.25) {
+  for (let t = 0; t < 70; t += 0.25) {
     for (const shot of warShots(stage.war, clock(t))) found.add(shot.sound);
     if (t % 8 === 0) for (const source of townSources(stage, clock(t))) found.add(source.sound);
   }

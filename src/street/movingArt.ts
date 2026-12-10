@@ -167,7 +167,7 @@ export function paintCart(c: Brush, rig: Pick<Rig, 'kind' | 'beast' | 'heading' 
 /** Half length, half beam and freeboard of each craft. */
 const HULLS: Record<Boat['craft'], [number, number, number]> = { canoe: [8, 2.6, 2.4], launch: [9, 3.2, 3], sail: [12, 4.2, 3.6], ship: [17, 5.2, 5.4], steamer: [19, 5.2, 4.6], container: [24, 6.2, 4.6] };
 
-function hull(c: Brush, at: At, [l, b, d]: [number, number, number], side: string, deck: string, rim: string, belly: string) {
+export function hull(c: Brush, at: At, [l, b, d]: [number, number, number], side: string, deck: string, rim: string, belly: string) {
   const outline = (h: number, pinch: number): [number, number][] => [
     [-l, -b * 0.7 * pinch], [-l * 0.3, -b * pinch], [l * 0.45, -b * 0.8 * pinch], [l, 0], [l * 0.45, b * 0.8 * pinch], [-l * 0.3, b * pinch], [-l, b * 0.7 * pinch],
   ].map(([t, w]) => at(t, w, h));

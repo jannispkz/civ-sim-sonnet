@@ -10,8 +10,18 @@ import { recipe, type SoundName } from './bank.ts';
 import { clamp01, smooth } from './dsp.ts';
 import { type Followed, personSounds } from './person.ts';
 import type { Bed, Due, Emitter, Scape, Spot } from './scape.ts';
-import { type Clock, townSources } from './town.ts';
-import { warShots } from './war.ts';
+import { type Clock, type Source, townSources } from './town.ts';
+import { fieldSources, warShots } from './war.ts';
+import type { Battlefield } from '../street/battle.ts';
+import type { Field } from '../street/field.ts';
+
+/** A battle fought in the open, where its middle is on screen. */
+export interface FieldInSight {
+  battle: Field;
+  x: number;
+  y: number;
+  z: number;
+}
 
 export interface TownInSight {
   stage: Stage;
@@ -41,6 +51,7 @@ export interface View extends Clock {
   /** Camera scale, screen pixels to a degree. */
   px: number;
   towns: TownInSight[];
+  fields?: FieldInSight[];
   weather: Weather | null;
   land: Land | null;
   follow: Followed | null;
@@ -91,8 +102,34 @@ export function soundscape(view: View): Scape {
     }
   };
 
-  // The towns in view.
+  // The towns in view, and whatever is being fought in the open between them.
   const shots: Due[] = [];
+  const volleys = (battle: Battlefield, at: { x: number; y: number; z: number }) => {
+    for (const shot of warShots(battle, view)) {
+      const from = heard(view, at.x + shot.at[0] * at.z, at.y + shot.at[1] * at.z, shot.carry);
+      const gain = from.gain * loud * shot.level;
+      if (gain > 0.012) shots.push({ key: shot.key, sound: shot.sound, in: shot.in, pan: from.pan, gain });
+    }
+  };
+  /** Sets out what goes on and what recurs round something on screen. */
+  const play = (sources: Source[], origin: { x: number; y: number; z: number }) => {
+    for (const source of sources) {
+      const spots: Spot[] = [];
+      for (const [ax, ay, weight] of source.at) {
+        const at = heard(view, origin.x + ax * origin.z, origin.y + ay * origin.z, source.carry);
+        const gain = at.gain * loud * source.level;
+        if (gain > 0.004) spots.push({ pan: at.pan, gain: source.every === undefined ? gain : gain * Math.min(1, 0.5 + weight / 4) });
+      }
+      if (source.every !== undefined) emit(source.sound, source.every, spots);
+      else {
+        for (const spot of spots) {
+          // Voices keep their sides, so that a crowd can be heard to the left and another to the right.
+          const side = source.sound === 'murmur' ? `murmur:${spot.pan < -0.28 ? 'left' : spot.pan > 0.28 ? 'right' : 'middle'}` : source.sound;
+          bed(source.sound, spot.gain, spot.pan, side);
+        }
+      }
+    }
+  };
   let built = 0;
   let ruin = 0;
   if (loud > 0.001) {
@@ -104,29 +141,12 @@ export function soundscape(view: View): Scape {
       // A town far off the screen is not worth looking through.
       const span = town.stage.ground.apron * 32 * town.z;
       if (town.x + span < -view.width * 0.3 || town.x - span > view.width * 1.3 || town.y + span < -view.height * 0.3 || town.y - span > view.height * 1.3) continue;
-      if (town.stage.war) {
-        for (const shot of warShots(town.stage.war, view)) {
-          const at = heard(view, town.x + shot.at[0] * town.z, town.y + shot.at[1] * town.z, shot.carry);
-          const gain = at.gain * loud * shot.level;
-          if (gain > 0.012) shots.push({ key: shot.key, sound: shot.sound, in: shot.in, pan: at.pan, gain });
-        }
-      }
-      for (const source of townSources(town.stage, view)) {
-        const spots: Spot[] = [];
-        for (const [ax, ay, weight] of source.at) {
-          const at = heard(view, town.x + ax * town.z, town.y + ay * town.z, source.carry);
-          const gain = at.gain * loud * source.level;
-          if (gain > 0.004) spots.push({ pan: at.pan, gain: source.every === undefined ? gain : gain * Math.min(1, 0.5 + weight / 4) });
-        }
-        if (source.every !== undefined) emit(source.sound, source.every, spots);
-        else {
-          for (const spot of spots) {
-            // Voices keep their sides, so that a crowd can be heard to the left and another to the right.
-            const side = source.sound === 'murmur' ? `murmur:${spot.pan < -0.28 ? 'left' : spot.pan > 0.28 ? 'right' : 'middle'}` : source.sound;
-            bed(source.sound, spot.gain, spot.pan, side);
-          }
-        }
-      }
+      if (town.stage.war) volleys(town.stage.war, town);
+      play(townSources(town.stage, view), town);
+    }
+    for (const field of view.fields ?? []) {
+      volleys(field.battle, field);
+      play(fieldSources(field.battle, view), field);
     }
   }
 
