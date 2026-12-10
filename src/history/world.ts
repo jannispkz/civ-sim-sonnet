@@ -6,7 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { ActRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole } from '../shared/world.ts';
+import type { ActRecord, Battle, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole } from '../shared/world.ts';
 import type { Future } from './future.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
@@ -220,6 +220,8 @@ export interface Named {
   faiths: { id: number; name: string; hue: number; kind: FaithKind; founded: number; founder: string; deity: string; followers: number }[];
   faithMeta: FaithMeta[];
   wars: War[];
+  /** What the armies did, for those who look on (see shared/war.ts). Nothing in the simulation reads it. */
+  battles?: Battle[];
   nextWar: number;
   nextConflict: number;
   greatWars: number;

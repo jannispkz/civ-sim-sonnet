@@ -444,6 +444,20 @@ export interface FutureInfo {
   mars: number;
 }
 
+/** A province taken in war, as the history fought it. */
+export interface Battle {
+  year: number;
+  /** The cell the army set out from. */
+  from: number;
+  /** Where it was fought: the town of the province that was taken, if it has one. */
+  cell: number;
+  /** Ids of the state that took the province and the state that lost it. */
+  winner: number;
+  loser: number;
+  /** The share of the province's people the history killed in taking it. */
+  dead: number;
+}
+
 export interface WorldSnapshot {
   year: number;
   cells: CellLayers;
@@ -459,6 +473,8 @@ export interface WorldSnapshot {
   wild?: WildInfo;
   /** Everything the user has done to this world, oldest first. Absent if nothing. */
   acts?: ActRecord[];
+  /** The provinces taken in war in about the last lifetime, oldest first. Absent if none. */
+  battles?: Battle[];
 }
 
 /** Everything needed to build a street in one cell at one moment. */

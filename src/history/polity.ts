@@ -6,6 +6,7 @@
  */
 import { Biome } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
+import { BATTLE_MEMORY } from '../shared/war.ts';
 import type { Government } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
@@ -370,7 +371,7 @@ function act(w: World, dt: number): void {
       const odds = mine / (mine + theirs + 1e-9);
       if (w.roll(SALT_ATTACK, p, q) >= dt * 1.5 * odds * odds) continue;
       const holder = overseas ? colonyOf(w, pol, q) : pol;
-      if (holder) conquer(w, q, holder, pol, them, holder === pol ? journey : w.edgeDays[e]);
+      if (holder) conquer(w, p, q, holder, pol, them, holder === pol ? journey : w.edgeDays[e]);
       continue;
     }
     if (unite(w, pol, them, dt, p, q)) continue;
@@ -477,14 +478,16 @@ function findWar(w: World, a: number, b: number): War | undefined {
   return w.s.wars.find((war) => (war.a === a && war.b === b) || (war.a === b && war.b === a));
 }
 
-function conquer(w: World, q: number, holder: Polity, winner: Polity, loser: Polity, days: number): void {
+function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity, loser: Polity, days: number): void {
   const s = w.s;
   const industrial = uses(w, winner, T.factories);
   const war = findWar(w, winner.id, loser.id);
-  const dead = strike(w, q, (industrial ? 0.07 : uses(w, winner, T.gunpowder) ? 0.045 : 0.03) * (war && war.conflict ? 1.5 : 1));
+  const share = (industrial ? 0.07 : uses(w, winner, T.gunpowder) ? 0.045 : 0.03) * (war && war.conflict ? 1.5 : 1);
+  const dead = strike(w, q, share);
   w.warUntil[q] = s.year + 3;
   w.unrest[q] = 1;
   const city = w.cityOf(q);
+  (s.battles ??= []).push({ year: s.year, from: w.cellOfProvince(p), cell: city ? w.cityCell(city) : w.cellOfProvince(q), winner: holder.id, loser: loser.id, dead: share });
   if (city && w.roll(SALT_SACK, q) < 0.35) {
     const size = city.pop;
     sack(w, city, 0.35 + 0.35 * w.roll(SALT_SACK, q, 1));
@@ -640,6 +643,11 @@ export function makePeace(w: World, pol: Polity): Polity[] {
 
 function wars(w: World, dt: number): void {
   const s = w.s;
+  if (s.battles) {
+    const kept = s.battles.findIndex((battle) => battle.year > s.year - BATTLE_MEMORY);
+    if (kept < 0) delete s.battles;
+    else if (kept > 0) s.battles.splice(0, kept);
+  }
   for (const war of s.wars.slice()) {
     if (!s.wars.includes(war)) continue;
     const a = s.polities[war.a - 1];

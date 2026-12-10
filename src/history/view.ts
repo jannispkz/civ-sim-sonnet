@@ -289,6 +289,7 @@ export function snapshot(w: World): WorldSnapshot {
     ...(later ? { future: futureInfo(w) } : null),
     ...(s.wild ? { wild: wildInfo(w) } : null),
     ...(acted ? { acts: s.acts!.map((record) => ({ ...record, act: { ...record.act } })) } : null),
+    ...(s.battles ? { battles: s.battles.slice() } : null),
   };
 }
 

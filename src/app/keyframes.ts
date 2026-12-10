@@ -5,6 +5,7 @@
 import { Flag, type Earth } from '../shared/earth.ts';
 import { CELLS, cellAreaKm2 } from '../shared/grid.ts';
 import { TODAY } from '../shared/time.ts';
+import { battlesNow } from '../shared/war.ts';
 import type { CellLayers, Route, WorldSnapshot } from '../shared/world.ts';
 import { routeSignature } from '../atlas/scene.ts';
 import { inPlace, type Codec } from './squeeze.ts';
@@ -86,7 +87,7 @@ export class Keyframes {
   /** Packs the cells of a snapshot, a slice at a time. */
   async pack(snapshot: WorldSnapshot): Promise<Uint8Array> {
     const { cells } = snapshot;
-    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts }));
+    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts, battles: battlesNow(snapshot.battles, snapshot.year) }));
     const land = this.land;
     const n = land.length;
     const { flood, advanced, ash } = cells;
