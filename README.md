@@ -40,12 +40,12 @@ day: sleep, meals, the walk or the train to work, the market, the evening at hom
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/street-medieval.webp" alt="A town of blue tiled roofs, following a potter on the way to work"></td>
-    <td width="50%"><img src="docs/images/street-modern.webp" alt="A crowded modern city, following a nurse on the train"></td>
+    <td width="50%"><img src="docs/images/street-medieval.webp" alt="Domed houses and market stalls, following a potter at work"></td>
+    <td width="50%"><img src="docs/images/street-modern.webp" alt="A crowded modern city with trains and towers, following a nurse walking from the station"></td>
   </tr>
   <tr>
-    <td align="center">A potter walking to work, 1260</td>
-    <td align="center">A nurse on the train, 2020</td>
+    <td align="center">A potter at work, 1200</td>
+    <td align="center">A nurse walking from the station, 2020</td>
   </tr>
 </table>
 
