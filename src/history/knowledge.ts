@@ -223,17 +223,27 @@ const PRINT_SOONEST = 50;
 const PRINT_SLOWEST = 200;
 
 /**
- * Call just before a hand of the user's gives the world its first printing. How far the idea
- * still was from ripening by itself is how long its age takes to arrive, so that a gift long
- * before its time does not remake the world in a generation, and one just before it holds
- * nothing back.
+ * A first printing that is the user's doing: how far the idea still was from ripening by itself
+ * is how long its age takes to arrive, so that one long before its time does not remake the
+ * world in a generation, and one just before it holds little back.
  */
-export function printGiven(w: World): void {
+function easePrint(w: World): void {
   const s = w.s;
-  const t = T.printing;
-  let ripest = 0;
-  for (let g = 0; g < w.geo.groups; g++) ripest = Math.max(ripest, s.techRipe[t * w.geo.groups + g]);
-  s.printGift = { year: s.year, over: clamp(TECHS[t].wait - ripest, PRINT_SOONEST, PRINT_SLOWEST) };
+  const from = T.printing * w.geo.groups;
+  const ripe = s.printUnhurried ?? s.techRipe.slice(from, from + w.geo.groups);
+  s.printGift = { year: s.year, over: clamp(TECHS[T.printing].wait - Math.max(0, ...ripe), PRINT_SOONEST, PRINT_SLOWEST) };
+}
+
+/**
+ * Call just before a hand of the user's gives the world its first of an art. Printing handed
+ * over is eased in. An art that comes after printing, given to a world without it, hurries the
+ * idea along (see `invent`): from then on it is also kept how ripe printing would be unhurried,
+ * to tell whether the world's own press is the user's doing.
+ */
+export function firstByHand(w: World, t: number): void {
+  const s = w.s;
+  if (t === T.printing) easePrint(w);
+  else if (t > T.printing && s.techFirst[T.printing] === null) s.printUnhurried ??= s.techRipe.slice(T.printing * w.geo.groups, (T.printing + 1) * w.geo.groups);
 }
 
 /**
@@ -259,8 +269,10 @@ function inspire(w: World, dt: number, live: number[]): void {
       refreshUse(w, p);
       const tech = TECHS[t];
       const first = s.techFirst[t] === null;
-      if (first && t === T.printing) printGiven(w);
-      if (first) s.techFirst[t] = s.year;
+      if (first) {
+        firstByHand(w, t);
+        s.techFirst[t] = s.year;
+      }
       if (s.wild?.lost[t]) s.wild.lost[t] = 0;
       const name = tech.name.replace(/-/g, ' ');
       if (!g.gave.includes(name)) g.gave.push(name);
@@ -305,12 +317,16 @@ function invent(w: World, dt: number): void {
       // a plain coin toss would.
       const rate = hurry * keeping * clamp(Math.sqrt(lacking[t * 16 + g] / capable[t]), 0.2, 1);
       const ripe = (s.techRipe[slot] += dt * rate);
+      // Without the art the user gave, one fewer would have overtaken it.
+      const slower = (rate * (hurry - 1)) / hurry;
+      const unhurried = t === T.printing && s.printUnhurried && s.techFirst[t] === null ? (s.printUnhurried[g] += dt * slower) : null;
       // The idea is in the air everywhere that has what it builds on, but it takes a town of
       // the right size, with the right ores at hand, to make it real.
       if (here <= 0) continue;
       if (ripe > ripest) ripest = ripe;
       const hazard = dt * rate * (SHAPE / scale) * pow(ripe / scale, SHAPE - 1);
-      if (w.roll(SALT_INVENT, t, g) >= hazard) continue;
+      const lot = w.roll(SALT_INVENT, t, g);
+      if (lot >= hazard) continue;
       // Where: among those who could, in proportion to the minds at work.
       let pick = w.roll(SALT_WHERE, t, g) * here;
       let where = -1;
@@ -321,6 +337,8 @@ function invent(w: World, dt: number): void {
         if (pick <= 0) where = p;
       }
       if (where < 0) continue;
+      // The user's doing only if the same lot would not have fallen to the idea unhurried.
+      if (unhurried !== null && lot >= dt * slower * (SHAPE / scale) * pow(unhurried / scale, SHAPE - 1)) easePrint(w);
       w.learn(where, t);
       // The first herd is of whatever runs wild here; the lowest bit is as good a choice as any.
       if (t === T.herding) w.beasts[where] |= geo.pWildBeasts[where] & -geo.pWildBeasts[where];
