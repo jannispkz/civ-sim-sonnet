@@ -36,7 +36,9 @@ You need [Bun](https://bun.sh) and a browser with WebGL2. `bun run build` writes
 
 Keep zooming into a peopled place and little houses and people appear on the map itself, growing as
 you come closer. Drag from town to town across the country. Click anyone and follow them through the
-day: sleep, meals, the walk or the train to work, the market, the evening at home.
+day: sleep, meals, the walk or the train to work, the market, the evening at home. Where there are
+wheels and no motors yet, carts roll through the streets; boats work the rivers and the coast, herds
+wander, and chimneys smoke harder on a cold morning.
 
 <table>
   <tr>
@@ -68,7 +70,9 @@ Zoom out past the whole world and the map curls into a planet.
 
 Drop a meteor, open a supervolcano, loose a plague, shake the ground or raise the sea. Hand a people
 the printing press, send them a genius or a prophet, start a war or break an empire apart. Bless or
-curse the very person you are following.
+curse the very person you are following. Do your worst while close enough to see the houses and it
+happens in front of you: fire falls, roofs burn and come down, water creeps up the streets and people
+run.
 
 <img src="docs/images/meteor.webp" alt="A meteor aimed at a country, with a card telling what it will do before you agree">
 

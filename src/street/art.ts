@@ -57,8 +57,9 @@ function smallBoat(c: Brush, p: Prop) {
     for (let i = 0; i < 2; i++) {
       const x = -7 + i * 14, y = -4 - i * 5;
       line(c, '#68533e', 1, x, y, x, y - 22);
-      poly(c, i ? '#e1c891' : '#f4e3b1', x - 6, y - 19, x + 7, y - 21, x + 5, y - 10, x - 5, y - 8, x - 3, y - 14);
-      line(c, '#c1a982', .65, x - 3, y - 18, x - 2, y - 14, x - 3, y - 10);
+      // Moored, with the sails furled on their yards; what sails is drawn as it goes (see `movingArt.ts`).
+      line(c, i ? '#e1c891' : '#f4e3b1', 2.6, x - 6, y - 18, x + 7, y - 19.8);
+      for (let k = -3; k <= 4; k += 3) rect(c, '#a08a66', x + k, y - 19.6 - k * 0.14, 1, 2.6);
       line(c, '#846f55', .7, x, y - 21, x + 11, y - 1);
       line(c, '#776e55', .65, x, y - 19, x - 8, y + 1);
       line(c, '#68533e', .9, x - 7, y - 19, x + 8, y - 21);
@@ -285,17 +286,8 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     return;
   }
   if (k === 'pen') {
+    // Its beasts wander, and are drawn as they go (see `movingArt.ts`).
     top(c, '#aa9c65', 0, 0, 18, 18);
-    for (let i = 0; i < 5; i++) {
-      const x = (roll(key, i, 1) - .5) * 16, y = -3 - roll(key, i, 2) * 10;
-      const beast = g.place.keeps[i % g.place.keeps.length] ?? 'sheep';
-      const coat = beast === 'sheep' ? '#e6dcc0' : beast === 'pig' ? '#c79982' : beast === 'chicken' ? '#bb8056' : '#94734e';
-      rect(c, '#6a5b44', x, y, 1, 3);
-      rect(c, '#6a5b44', x + 3, y, 1, 3);
-      rect(c, coat, x - 1, y - 2, 6, 4);
-      rect(c, '#695947', x + 4, y - 3, 2, 2);
-      if (beast === 'camel' || beast === 'llama') rect(c, coat, x + 4, y - 6, 2, 5);
-    }
     enclosure(c, 18, 18);
     return;
   }

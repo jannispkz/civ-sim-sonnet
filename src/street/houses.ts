@@ -29,6 +29,17 @@ function flatTop(c: Brush, w: number, d: number, h: number, style: Style, roof: 
   }
 }
 
+/** Where smoke leaves a house, from the spot it stands on, before it is scaled up (see `paintProp`). */
+export function smokeAt(style: Style, p: Prop): { x: number; y: number } {
+  const key = p.key, rich = p.kind === 'villa', tall = p.kind === 'terrace', primitive = p.kind === 'hut';
+  const grow = rich ? 1.22 : 1;
+  const w = Math.round((12 + key % 6) * grow), d = Math.round((11 + (key >>> 5) % 6) * grow);
+  const h = tall ? 15 + key % 7 : rich ? 12 : primitive ? 7 : 8 + (key % 3);
+  // A gabled house has its chimney; the others let the smoke out through the roof.
+  if (style.family === 'gable' && !primitive && !tall) return { x: (w - d) / 2 + d * 0.45, y: (w + d) / 4 - d * 0.2 - h - 4 * style.pitch - 7 };
+  return { x: 0, y: -h - 5 - 3 * style.pitch };
+}
+
 /** A dwelling of timber, mud, stone or brick: the traditional building of a people. */
 export function house(c: Brush, style: Style, p: Prop, weather: Weather) {
   const key = p.key, rich = p.kind === 'villa', tall = p.kind === 'terrace';

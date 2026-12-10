@@ -13,15 +13,16 @@ import { ART_PER_DEGREE, fromArt, type Geography, geographyOf, type Spot, squash
 import { cellAt, cellIndex, cellX, cellY, distanceKm } from '../shared/grid.ts';
 import { mix, roll } from '../shared/rng.ts';
 import type { Register } from '../shared/street.ts';
-import type { ActResult, CityInfo, FateKind, HistoryClient, PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import type { Act, ActRecord, ActResult, CityInfo, FateKind, HistoryClient, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 import { Countryside, type Sprawl } from './countryside.ts';
 import { planDay, position, type Walker } from './day.ts';
+import { Disasters, Waters } from './disaster.ts';
 import { PLAN_NAMES } from './layout.ts';
 import { ageAt, deadAt, Families, type Life, livesAt } from './lives.ts';
 import { LANDMARK_NAMES } from './monuments.ts';
 import { pastOf, townLine, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
-import { TownArt } from './renderer.ts';
+import { TownArt, type Veil } from './renderer.ts';
 import { Stage } from './stage.ts';
 import { canvas } from './terrain.ts';
 import { nextTarget, SPEEDS, stepAt, yearsPerSecond } from './time.ts';
@@ -110,6 +111,9 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/** Whether two spots are so near that one town may as well stand on either. */
+const beside = (a: Spot, b: Spot) => Math.abs(wrapLon(a.lon - b.lon)) + Math.abs(a.lat - b.lat) < 0.006;
+
 /** Open country with people in it has no town to name its spot by. */
 const hamlet = (cell: number) => 1_000_000 + cell;
 
@@ -156,6 +160,9 @@ export class NearView {
   private target: Target | null = null;
 
   private readonly towns = new Map<number, Town>();
+  /** The harm the user has just done, while it is being watched, and water that lies where it came. */
+  readonly disasters = new Disasters();
+  private readonly waters = new Waters();
   private families: Families;
   private readonly geography: Geography;
   private country: Countryside | null = null;
@@ -300,6 +307,53 @@ export class NearView {
       this.date = year;
       this.newDay(true);
     }
+  }
+
+  // ---------------------------------------------------------------- watching what is done
+
+  /**
+   * The user is about to do something to the world. If it is harm that can be seen from here, the
+   * towns in view stay as they are until it is seen to happen. From higher up there is no show.
+   * Says whether there will be anything to watch.
+   */
+  brace(act: Act, weight = 1): boolean {
+    const camera = this.host.camera;
+    const { history } = this.host;
+    this.disasters.end();
+    if (this.host.past() || camera.curl > 0 || camera.px < APPEAR) return false;
+    const towns = this.visible.filter((t) => t.art && t.stage);
+    const world = this.host.shown();
+    this.disasters.brace(
+      act,
+      weight,
+      'cell' in act ? this.spotOf(act.cell) : null,
+      towns.map((t) => ({ cell: t.cell, spot: t.spot, art: t.art!, stage: t.stage! })),
+      // In a town's art pixels, from its own spot to another.
+      (from, to) => [
+        (wrapLon(to.lon - from.lon) * camera.scaleX * ART_PER_DEGREE) / camera.px,
+        (-(to.lat - from.lat) * camera.scale * ART_PER_DEGREE) / camera.px,
+      ],
+      (cell) => (world.cells.flood?.[cell] ?? 0) / 255,
+      history.status.year,
+      history.snapshot.acts?.length ?? 0,
+      performance.now(),
+    );
+    // Whatever was being painted is about to be out of date.
+    for (const town of towns) {
+      town.job = null;
+      town.asked = -1e9;
+    }
+    return this.disasters.watching !== null;
+  }
+
+  /** It is done. */
+  strike(record: ActRecord): void {
+    this.disasters.strike(record, performance.now());
+  }
+
+  /** It was not done after all, or the view has left the moment it was done in. */
+  relent(): void {
+    this.disasters.end();
   }
 
   // ---------------------------------------------------------------- where things are
@@ -668,8 +722,9 @@ export class NearView {
       (place) => {
         town.waiting = false;
         if (!this.alive || this.towns.get(town.cell) !== town) return;
-        town.seen = seen;
         const acts = history.snapshot.acts;
+        if (this.disasters.early(town.cell, acts?.length ?? 0)) return;
+        town.seen = seen;
         const text = said(place, acts?.length ?? 0) + spot.lon.toFixed(4);
         if (text === town.said) return;
         town.job = this.paint(town, spot, place, text);
@@ -702,21 +757,27 @@ export class NearView {
     yield;
     const land = landAt(earth, this.host.shown(), spot.lon, spot.lat);
     const art = new TownArt(stage.ground, stage.weather, snowOver(land.colour, earth, place.cell, stage.weather.season));
-    yield* art.build(town.art ?? undefined);
-    if (chosen && this.following?.p.id === chosen) {
-      stage.select(register.get(chosen) ?? this.following.p);
-      this.following = { cell: town.cell, stage, p: stage.selected! };
-    }
-    town.stage = stage;
-    town.art = art;
-    town.spot = spot;
-    town.said = text;
-    this.emit();
+    const held = this.disasters.holds(town.cell);
+    yield* art.build(town.art ?? undefined, held);
+    const commit = () => {
+      if (chosen && this.following?.p.id === chosen) {
+        stage.select(register.get(chosen) ?? this.following.p);
+        this.following = { cell: town.cell, stage, p: stage.selected! };
+      }
+      town.stage = stage;
+      town.art = art;
+      town.spot = spot;
+      town.said = text;
+      this.emit();
+    };
+    // A town that something is being done to keeps its old look until the blow lands.
+    if (held) yield* this.disasters.take(town.cell, stage, (this.host.shown().cells.flood?.[town.cell] ?? 0) / 255, commit);
+    else commit();
   }
 
   /** Gets towns ready for a few milliseconds: nearest first, one thing at a time. */
   private work(order: Town[], now: number): void {
-    const until = performance.now() + (this.target ? BUDGET * 2 : BUDGET);
+    const until = performance.now() + (this.target || order.some((t) => this.disasters.holds(t.cell)) ? BUDGET * 2 : BUDGET);
     for (const town of order) {
       while (town.job) {
         const step = town.job.next();
@@ -776,6 +837,9 @@ export class NearView {
     // Far enough up there is nothing to see of anyone, so nobody is followed.
     if (px < APPEAR && this.following && !this.target) this.unfollow();
     if (this.target && past) this.target = null;
+    // From high up, or looking back, there is nothing left to watch.
+    if (past || px < APPEAR) this.disasters.end();
+    else this.disasters.update(now, this.host.history.status.year, this.host.history.snapshot.acts);
     if (px < PREPARE && !this.target) {
       this.visible = [];
       return null;
@@ -787,17 +851,25 @@ export class NearView {
       wanted.push({ cell: this.target.cell, spot: this.spotOf(this.target.cell), away: 0 });
     }
     if (this.target) wanted.sort((a, b) => Number(b.cell === this.target!.cell) - Number(a.cell === this.target!.cell));
+    // A town something is happening to stays where it was, even if history has moved its people away.
+    for (const held of this.disasters.held()) {
+      const found = wanted.find((t) => t.cell === held.cell);
+      if (found) found.spot = held.spot;
+      else wanted.unshift({ ...held, away: 0 });
+    }
     let asking = 0;
     for (const town of this.towns.values()) if (town.waiting) asking++;
     this.visible = [];
-    for (const { cell, spot } of wanted.slice(0, KEPT)) {
-      const town = this.town(cell, spot);
+    for (const { cell, spot: there } of wanted.slice(0, KEPT)) {
+      const town = this.town(cell, there);
+      // Streets already drawn do not shuffle a few steps when what stands there is called something else.
+      const spot = beside(town.spot, there) ? town.spot : there;
       town.used = this.frames;
       order.push(town);
       this.visible.push(town);
       // The past is only a picture of numbers: towns keep their last look until the present returns.
       const stale = town.seen !== this.changes || town.spot !== spot;
-      const patient = this.following?.cell === cell || order.length === 1 ? 450 : 1500;
+      const patient = this.disasters.holds(cell) ? 120 : this.following?.cell === cell || order.length === 1 ? 450 : 1500;
       if (!past && stale && !town.waiting && !town.job && asking < 3 && now - town.asked > patient) {
         asking++;
         this.ask(town, spot, now);
@@ -859,7 +931,10 @@ export class NearView {
     const place = (town: Town) => {
       const [x, y] = this.at(town.spot);
       c.setTransform(dpr * z, 0, 0, dpr * z, Math.round(x * dpr), Math.round(y * dpr));
-      c.globalAlpha = Math.min(1, Math.max(0, (now - town.born) / 260));
+      // Where history has since moved the people elsewhere, the old streets fade out rather than vanish.
+      const empty = !this.host.cityAt(town.cell) && !(this.host.shown().cells.population[town.cell] >= 1);
+      const gone = empty || !beside(this.spotOf(town.cell), town.spot) ? this.disasters.leaving(town.cell) : 1;
+      c.globalAlpha = Math.min(1, Math.max(0, (now - town.born) / 260)) * gone;
       c.imageSmoothingEnabled = z * dpr < 1;
       return { x0: -x / z, y0: -y / z, x1: (camera.width - x) / z, y1: (camera.height - y) / z, z };
     };
@@ -879,7 +954,8 @@ export class NearView {
       stage.date = this.date;
       if (moving || following?.cell === town.cell) for (const w of walkers) position(w, this.minute, stage.ground);
       const selected = following && following.cell === town.cell ? stage.people.get(following.p.id) : undefined;
-      town.art!.draw(c, seen, walkers, this.minute, selected, dt, calm);
+      const veil: Veil | null = this.disasters.veil(town.cell) ?? this.waters.veil(stage.ground, (world.cells.flood?.[town.cell] ?? 0) / 255, now / 1000);
+      town.art!.draw(c, seen, walkers, this.minute, selected, dt, calm, stage.weather, veil ? [veil] : undefined);
     }
     c.globalAlpha = 1;
 
@@ -915,6 +991,7 @@ export class NearView {
         c.fillRect(x, y, rain ? 1.2 : 2.4, rain ? 11 : 2.4);
       }
     }
+    this.disasters.sky(c, { width: camera.width, height: camera.height, dpr, z, at: (spot) => this.at(spot) });
     if (following) {
       const town = towns.find((t) => t.cell === following.cell);
       if (town) {
@@ -927,6 +1004,8 @@ export class NearView {
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;
+    const [jx, jy] = this.disasters.shake(z);
+    if (jx || jy) c.drawImage(image, jx * dpr, jy * dpr);
 
     const layer = this.host.layer();
     // Over a layer of colour the houses let it show through.

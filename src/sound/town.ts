@@ -4,6 +4,7 @@
  * what its age can make, and what is happening to it.
  */
 import type { Walker } from '../street/day.ts';
+import { boats, herds, rigs } from '../street/moving.ts';
 import type { Building, Ground, Point } from '../street/place.ts';
 import type { Stage } from '../street/stage.ts';
 import type { Technique } from '../shared/world.ts';
@@ -156,7 +157,6 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   const { plague, famine, war } = place.strife;
   const ruined = ground.ruined;
   const alive = !ruined && place.population > 0;
-  const motors = place.has.car > 0 || has('automobile');
   const metal = has('copper') || has('bronze') || has('iron');
   const electric = place.has.electricity > 0.5;
   const found: Source[] = [];
@@ -232,28 +232,36 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     now('prayer', [...temples, ...shrines], 26, evening + dawn * 0.5);
   }
 
-  // The animals that are kept, at their pens.
+  // The animals that are kept, where they are now: in the pens, out at pasture and round the doors.
   const pens = few(props.get('pen'), 5);
-  if (!ruined && pens.length) {
+  const beasts = new Map<string, Place[]>();
+  for (const a of herds(ground, weather, m)) {
+    const list = beasts.get(a.kind);
+    if (list) list.push([a.x, a.y, 1]);
+    else beasts.set(a.kind, [[a.x, a.y, 1]]);
+  }
+  if (!ruined && (pens.length || beasts.size)) {
     const sleepy = 1 + night * 5;
     const rest = clock.paused ? 3 : 1;
     const often: Record<string, number> = { sheep: 6, cattle: 9, pig: 7, horse: 10, camel: 13, llama: 14, chicken: 4, donkey: 19 };
     for (const beast of place.keeps) {
       if (!(beast in often)) continue;
-      now(beast as SoundName, pens, often[beast] * sleepy * rest, beast === 'chicken' ? day : 1 - 0.45 * night);
+      now(beast as SoundName, few(beasts.get(beast), 8).concat(beasts.has(beast) ? [] : pens), often[beast] * sleepy * rest, beast === 'chicken' ? day : 1 - 0.45 * night);
     }
-    if (place.keeps.includes('chicken')) now('rooster', pens, 9, dawn);
+    if (place.keeps.includes('chicken')) now('rooster', pens.length ? pens : (beasts.get('chicken') ?? []), 9, dawn);
   }
 
-  // On the roads: hooves and wheels until there are motors.
-  if (alive && moving && !motors && !ground.camp && day > 0.05) {
-    const keeps = (beast: string) => place.keeps.includes(beast);
-    const size = clamp01(ground.radius / 18) + 0.25;
-    if (has('wheel')) {
-      const cart: SoundName = keeps('horse') || keeps('donkey') ? 'cartHorse' : keeps('cattle') || keeps('camel') ? 'cartOx' : 'handcart';
-      now(cart, here.streets, 11 / size, day);
+  // On the roads: hooves and wheels until there are motors, each heard from where it has got to.
+  if (alive && moving) {
+    const out = new Map<SoundName, Place[]>();
+    for (const rig of rigs(ground, weather, m)) {
+      const sound: SoundName = rig.kind !== 'cart' ? rig.kind : rig.beast === 'horse' || rig.beast === 'donkey' ? 'cartHorse' : 'cartOx';
+      const list = out.get(sound);
+      if (list) list.push([rig.x, rig.y, 1]);
+      else out.set(sound, [[rig.x, rig.y, 1]]);
     }
-    if (has('riding') && keeps('horse')) now('rider', here.streets, 21 / size, day);
+    const size = clamp01(ground.radius / 18) + 0.25;
+    for (const [sound, at] of out) now(sound, at, (sound === 'rider' ? 21 : sound === 'handcart' ? 13 : 11) / size, day);
   }
 
   // Motors, only where they exist.
@@ -299,8 +307,12 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   const docks = few(props.get('dock'), 4);
   if (!ruined) loop('harbour', docks, 0.8);
   if (alive && moving) {
-    now('creak', few([...(props.get('ship') ?? []), ...(props.get('boat') ?? [])], 4), 7, 0.8);
-    now('shipHorn', few([...(props.get('steamer') ?? []), ...(props.get('container') ?? [])], 3), 38, 1, 3);
+    // Those moored by the docks, and those under way.
+    const under = boats(ground, weather, m);
+    const where = (...kinds: string[]): Place[] => under.filter((b) => kinds.includes(b.craft) && b.alpha > 0.5).map((b) => [b.x, b.y, 1]);
+    now('creak', few([...(props.get('ship') ?? []), ...(props.get('boat') ?? [])], 4).concat(where('sail', 'ship')), 7, 0.8);
+    now('splash', where('canoe', 'launch'), 6, 0.55);
+    now('shipHorn', few([...(props.get('steamer') ?? []), ...(props.get('container') ?? [])], 3).concat(where('steamer', 'container')), 38, 1, 3);
   }
   if (ground.layout.coasts.length > 0 || ground.layout.island > 0) {
     const shore = docks.length ? docks : here.water;
