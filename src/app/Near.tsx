@@ -1,0 +1,89 @@
+/** What stands beside the map while it is close: the time controls, local news and a person's life. */
+import { formatYear } from '../shared/time.ts';
+import { useStore } from './hooks.ts';
+import type { Session } from './session.ts';
+import { Person, SPEEDS } from './wiring.ts';
+
+export function NearBar({ session }: { session: Session }) {
+  useStore(session.near);
+  const near = session.near;
+  const following = near.following;
+  // The view has wandered off from the person followed, or time runs too fast to stay with them.
+  const lost = following && (!near.tracking || near.speed.years > 0);
+  if (!near.close && !lost) return null;
+  const caption = near.close ? near.caption() : null;
+  return (
+    <section class="near-bar panel" aria-label="Here">
+      {near.close && (
+        <div class="near-where">
+          <b>{caption?.title ?? 'Open country'}</b>
+          {caption && <small>{caption.line}</small>}
+          {caption && (
+            <small>
+              {caption.weather} · {caption.sky}
+              {caption.trouble && <em> · {caption.trouble}</em>}
+            </small>
+          )}
+        </div>
+      )}
+      <div class="near-do">
+        {lost && (
+          <button class="quiet small" onClick={() => near.find()}>
+            Find {following.p.name.split(' ')[0]}
+          </button>
+        )}
+        {near.close && (
+          <>
+            <button class="primary small near-follow" disabled={!caption?.peopled} onClick={() => near.meet()}>
+              Follow someone
+            </button>
+            <div class="near-time" role="group" aria-label="How fast time passes">
+              <span>Time, each second</span>
+              <div class="segmented">
+                {SPEEDS.map((speed, i) => (
+                  <button key={speed.label} class={near.pace === i ? 'on' : ''} aria-pressed={near.pace === i} onClick={() => near.setPace(i)}>
+                    {speed.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+      {near.failure && (
+        <p class="near-failure" role="alert">
+          {near.failure}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function NearNews({ session }: { session: Session }) {
+  useStore(session.near);
+  const notices = session.near.notices;
+  if (!notices.length) return null;
+  return (
+    <ol class="near-news" aria-live="polite" aria-label="News from near here">
+      {notices.map((n) => (
+        <li key={n.id} class="panel">
+          <time>{formatYear(n.year)}</time>
+          <span>{n.text}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function NearPerson({ session }: { session: Session }) {
+  useStore(session.near);
+  const near = session.near;
+  const following = near.following;
+  const stage = near.followed;
+  if (!following || !stage) return null;
+  return (
+    <div class="hs-person side right panel">
+      <Person key={following.p.id} stage={stage} p={following.p} lapse={near.speed.years > 0} choose={(p) => near.choose(p)} close={() => near.unfollow()} now={session.history.status.year} lay={(p, fate) => near.lay(p, fate)} />
+    </div>
+  );
+}

@@ -87,6 +87,15 @@ export interface StaticLayers {
   land: Int32Array;
 }
 
+const baked = new WeakMap<Earth, StaticLayers>();
+
+/** `bakeStatic`, done once for a planet. */
+export function staticsOf(earth: Earth): StaticLayers {
+  let layers = baked.get(earth);
+  if (!layers) baked.set(earth, (layers = bakeStatic(earth)));
+  return layers;
+}
+
 export function bakeStatic(earth: Earth): StaticLayers {
   const base = new Uint8Array(CELLS * 4);
   const terrain = new Uint8Array(CELLS * 4);

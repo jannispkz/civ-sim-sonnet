@@ -1,14 +1,13 @@
 import { mix, roll } from '../shared/rng.ts';
 import { paintFigure, paintProp, room } from './art.ts';
 import type { Walker } from './day.ts';
-import { position } from './day.ts';
 import { type Brush, line, oval, poly, rect } from './draw.ts';
 import type { Point } from './layout.ts';
 import { ageAt, type Life } from './lives.ts';
 import type { Ground, Prop, Weather } from './place.ts';
-import { canvas, MAP_H, MAP_W, palette, paintGround, paintLand } from './terrain.ts';
+import { canvas, frozenOver, palette, type Patch, paintPatch, snowy } from './terrain.ts';
 
-interface Slice {
+export interface Slice {
   image: HTMLCanvasElement;
   x: number;
   y: number;
@@ -82,31 +81,58 @@ function bake(ground: Ground, weather: Weather, group: Prop[], swap?: { prop: Pr
   return { image, x, y };
 }
 
-export class View {
-  x = 0;
-  y = 0;
-  zoom = 1.8;
-  targetZoom = 1.8;
-  targetX = 0;
-  targetY = 0;
-  panel = 0;
+const dwellings = new Set(['tent', 'adobe', 'hut', 'cottage', 'villa', 'shack', 'terrace', 'apartment', 'office']);
+const sampled = new WeakMap<Ground, { season: string; houses: Slice[] }>();
+
+/** A handful of a town's own houses, each placed relative to the spot it stands on. */
+export function houses(ground: Ground, weather: Weather): Slice[] {
+  let kept = sampled.get(ground);
+  if (kept?.season !== weather.season) {
+    const homes = ground.props.filter((p) => dwellings.has(p.kind) && !p.broken && !p.drowned && !p.charred);
+    const step = Math.max(1, homes.length / 24);
+    const found: Slice[] = [];
+    for (let i = 0; i < homes.length; i += step) {
+      const prop = homes[Math.floor(i)];
+      const slice = bake(ground, weather, [prop]);
+      const spot = ground.project(prop.u, prop.v);
+      if (slice) found.push({ image: slice.image, x: slice.x - Math.round(spot.x), y: slice.y - Math.round(spot.y) });
+    }
+    sampled.set(ground, (kept = { season: weather.season, houses: found }));
+  }
+  return kept.houses;
+}
+
+/** What of a town can be seen, in its own art pixels from its middle. */
+export interface Seen {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  /** Screen pixels for one art pixel. */
+  z: number;
+}
+
+/**
+ * The pictures of one town. It has no camera of its own: it is drawn wherever the map puts it, at
+ * whatever size, with the town's middle at the origin.
+ */
+export class TownArt {
   inView = 0;
-  ground!: Ground;
   drawn = 0;
-  private weather!: Weather;
-  private land!: HTMLCanvasElement;
-  private landKey = '';
-  private terrain!: HTMLCanvasElement;
+  ready = false;
+  private patch!: Patch;
   private terrainKey = '';
   private paintKey = '';
   private groups = new Map<number, Group>();
   private motions: Motion[] = [];
-  private atlas = canvas(1024, 1800);
+  private atlas!: HTMLCanvasElement;
   private costumes = new WeakMap<Walker, Uint16Array>();
   private slots = new Map<string, number>();
   private dress = '';
+  /** Figures still to be painted before the next frame: a crowd seen for the first time dresses over a few. */
+  private tailor = 0;
   private heads = new Int32Array(SIZE);
-  private next = new Int32Array(5004);
+  private next = new Int32Array(64);
   private lights: { x: number; y: number }[] = [];
   private smoke: { x: number; y: number }[] = [];
   /** Nothing rides a line that was never built. */
@@ -115,52 +141,47 @@ export class View {
   private streets: { points: Point[]; at: number[] }[] = [];
   private cut: { id: string; bucket: number; layer: Slice | null } | null = null;
   private buildings: Prop[] = [];
-  private cropScale = 1;
   private time = 0;
 
-  constructor(ground: Ground, weather: Weather) {
-    this.set(ground, weather);
-    const layout = ground.layout;
-    const sea = layout.coasts[0];
-    if (sea) {
-      const a = ground.project(sea.nu * 3.5, sea.nv * 3.5);
-      this.x = this.targetX = a.x;
-      this.y = this.targetY = a.y;
-    } else {
-      const a = ground.project(layout.landmark.u * 0.3, layout.landmark.v * 0.3);
-      this.x = this.targetX = a.x;
-      this.y = this.targetY = a.y - 10;
-    }
-    this.zoom = this.targetZoom = ground.camp ? 2.3 : ground.radius < 11 ? 1.9 : ground.radius < 16 ? 1.6 : 1.3;
+  /** `base` is the colour of the open ground round the town, where there is a map round it. */
+  constructor(readonly ground: Ground, private weather: Weather, private readonly base: number[] = palette(ground, weather)) {}
+
+  /** The season on show differs from the one this was painted in. */
+  stale(weather: Weather) {
+    const cold = this.ground.earth.tempCold[this.ground.place.cell];
+    return weather.season !== this.weather.season || snowy(cold, weather.season) !== snowy(cold, this.weather.season) || frozenOver(cold, weather.season) !== frozenOver(cold, this.weather.season);
   }
 
-  /** Shows the same place as it now is. The camera does not move. */
-  set(ground: Ground, weather: Weather, animate = false) {
-    const before = this.ground;
-    this.ground = ground;
-    this.weather = weather;
-    const frozen = weather.temperature < 1;
+  /**
+   * Paints the town a little at a time, so that nothing stalls: it yields between pieces. What has
+   * not changed since `before` is taken over from it, and buildings that have come or gone since are
+   * raised or pulled down in front of the viewer.
+   */
+  *build(before?: TownArt): Generator<void, void> {
+    const ground = this.ground, weather = this.weather;
     const style = ground.style;
-    const landKey = [ground.layout.key, palette(ground, weather), weather.temperature < -6 && weather.season === 'Winter'].join();
-    if (landKey !== this.landKey) {
-      this.land = paintLand(ground, weather);
-      this.landKey = landKey;
-    }
     const look = [style.family, style.wall.front, style.roof.front, style.accent].join();
     let flats = 0;
     for (const p of ground.props) if (flatKinds.has(p.kind)) flats++;
-    const terrainKey = [landKey, look, ground.radius, ground.reach, ground.paved, ground.modern, ground.ruined, ground.scorch, ground.dark, ground.camp, ground.place.transport.rail, flats, weather.season, ground.rise, ground.props.filter((p) => p.kind === 'platform').length].join();
-    if (terrainKey !== this.terrainKey) {
-      this.terrain = paintGround(ground, weather, this.land);
-      this.terrainKey = terrainKey;
+    this.terrainKey = [ground.layout.key, this.base.map(Math.round), look, ground.radius, ground.reach, ground.apron, ground.paved, ground.modern, ground.ruined, ground.scorch, ground.dark, ground.camp, ground.place.transport.rail, flats, weather.season, ground.rise, ground.props.filter((p) => p.kind === 'platform').length].join();
+    if (before?.terrainKey === this.terrainKey) this.patch = before.patch;
+    else {
+      this.patch = yield* paintPatch(ground, weather, this.base);
+      yield;
     }
-    const paintKey = [ground.layout.key, look, frozen, weather.season, ground.modern, ground.industrial && !ground.modern, ground.place.faith?.id, ground.place.keeps.join(), ground.radius > 5].join();
-    const fresh = paintKey !== this.paintKey;
-    this.paintKey = paintKey;
+    const cold = ground.earth.tempCold[ground.place.cell];
+    this.paintKey = [ground.layout.key, look, snowy(cold, weather.season), weather.season, ground.modern, ground.industrial && !ground.modern, ground.place.faith?.id, ground.place.keeps.join(), ground.radius > 5].join();
+    const fresh = this.paintKey !== before?.paintKey;
+    const dress = this.dress = [look, ground.modern, ground.future.has('neural-links')].join();
+    if (before?.dress === dress) {
+      this.atlas = before.atlas;
+      this.slots = before.slots;
+    } else this.atlas = canvas(1024, 1800);
+    this.time = before?.time ?? 0;
 
-    if (animate && before && before !== ground) {
+    if (before && before.ground !== ground) {
       const old = new Map<string, Prop>();
-      for (const p of before.props) if (!still.has(p.kind)) old.set(idOf(p), p);
+      for (const p of before.ground.props) if (!still.has(p.kind)) old.set(idOf(p), p);
       const changes: { prop: Prop; up: boolean }[] = [];
       for (const p of ground.props) {
         if (still.has(p.kind)) continue;
@@ -169,15 +190,16 @@ export class View {
       }
       for (const p of old.values()) changes.push({ prop: p, up: false });
       // The newest changes matter most; a great upheaval need not all be acted out.
-      this.motions = this.motions.slice(-60);
+      this.motions = before.motions.slice(-60);
       const every = Math.max(1, Math.ceil(changes.length / 110));
       for (let i = 0; i < changes.length; i += every) {
         const { prop, up } = changes[i];
-        const sprite = bake(up ? ground : before, weather, [prop]);
+        const sprite = bake(up ? ground : before.ground, weather, [prop]);
         if (!sprite) continue;
         this.motions.push({ id: idOf(prop), prop, up, start: this.time + roll(prop.key, 5) * 0.35, bucket: bucket(prop.u + prop.v), sprite });
+        if (i % 12 === 0) yield;
       }
-    } else this.motions = [];
+    }
     const rising = new Set(this.motions.filter((m) => m.up).map((m) => m.id));
 
     const next = new Map<number, Prop[]>();
@@ -188,17 +210,24 @@ export class View {
       if (list) list.push(p);
       else next.set(b, [p]);
     }
-    const groups = new Map<number, Group>();
+    let baked = 0;
     for (const [b, props] of next) {
       props.sort((a, z) => a.u + a.v - z.u - z.v);
       const shown = rising.size ? props.filter((p) => !rising.has(idOf(p))) : props;
       const signature = shown.map(idOf).join(';');
-      const kept = this.groups.get(b);
-      groups.set(b, !fresh && kept?.signature === signature ? { props, signature, slice: kept.slice } : { props, signature, slice: bake(ground, weather, shown) });
+      const kept = before?.groups.get(b);
+      if (!fresh && kept?.signature === signature) this.groups.set(b, { props, signature, slice: kept.slice });
+      else {
+        this.groups.set(b, { props, signature, slice: bake(ground, weather, shown) });
+        baked += shown.length;
+        if (baked >= 8) {
+          baked = 0;
+          yield;
+        }
+      }
     }
-    this.groups = groups;
-    this.cut = null;
 
+    yield;
     const standing = ground.props.filter((p) => !p.drowned);
     this.buildings = standing.filter((p) =>
       ['tent', 'adobe', 'hut', 'cottage', 'villa', 'shack', 'terrace', 'apartment', 'tower', 'office', 'school', 'hospital', 'factory', 'hall', 'palace', 'mine'].includes(p.kind)
@@ -226,58 +255,16 @@ export class View {
       for (let i = 1; i < points.length; i++) at.push(at[i - 1] + Math.hypot(points[i].u - points[i - 1].u, points[i].v - points[i - 1].v));
       return { points, at };
     }).filter((s) => s.points.length > 6);
+    this.ready = true;
+  }
 
-    const dress = [look, ground.modern, ground.future.has('neural-links')].join();
-    if (dress !== this.dress) {
-      this.dress = dress;
-      this.slots.clear();
-      this.costumes = new WeakMap();
-      this.atlas.getContext('2d')!.clearRect(0, 0, this.atlas.width, this.atlas.height);
-    }
-  }
-  season(weather: Weather) {
-    if (weather.season !== this.weather.season || (weather.temperature < 1) !== (this.weather.temperature < 1)) this.set(this.ground, weather);
-    this.weather = weather;
-  }
-  framePeople(walkers: Walker[], minute: number) {
-    for (const w of walkers) position(w, minute, this.ground);
-  }
-  overview(width: number, height: number) {
-    const r = Math.max(9, this.ground.radius + 4);
-    this.targetX = 0;
-    this.targetY = 0;
-    this.targetZoom = Math.max(.35, Math.min(2, (width - this.panel) / (r * 52), height / (r * 29)));
-  }
-  zoomBy(factor: number, px?: number, py?: number, width = 0, height = 0) {
-    const z = Math.min(8, Math.max(.35, this.targetZoom * factor));
-    if (px !== undefined && py !== undefined) {
-      this.targetX += (px - (width - this.panel) / 2) * (1 / this.targetZoom - 1 / z);
-      this.targetY += (py - height / 2) * (1 / this.targetZoom - 1 / z);
-    }
-    this.targetZoom = z;
-  }
-  pan(dx: number, dy: number) {
-    this.targetX -= dx / this.zoom;
-    this.targetY -= dy / this.zoom;
-  }
   burial(p: Life) {
     const site = this.ground.site('burial', p.key);
     return this.ground.project(site.u - .28, site.v - .27);
   }
-  focusGrave(p: Life) {
-    const at = this.burial(p);
-    this.targetX = at.x;
-    this.targetY = at.y - 6;
-    this.targetZoom = 4.2;
-  }
-  focus(w: Walker, close = true) {
-    this.targetX = w.x;
-    this.targetY = w.y - 9;
-    if (close) this.targetZoom = Math.max(3.9, this.targetZoom);
-  }
-  pick(walkers: Walker[], sx: number, sy: number, width: number, height: number) {
-    const x = (sx - (width - this.panel) / 2) / this.zoom + this.x, y = (sy - height / 2) / this.zoom + this.y;
-    let dist = Math.max(7, 15 / this.zoom) ** 2, chosen: Walker | undefined;
+  /** Whoever is nearest a point of the town, given in art pixels. */
+  pick(walkers: Walker[], x: number, y: number, z: number) {
+    let dist = Math.max(7, 15 / z) ** 2, chosen: Walker | undefined;
     for (const w of walkers) {
       if (w.indoors) continue;
       const d = (x - w.x) ** 2 + (y - w.y + 5) ** 2;
@@ -305,6 +292,7 @@ export class View {
       const id = [variant, pose, child, w.p.female, tool].join('.');
       slot = this.slots.get(id) ?? 0;
       if (!slot) {
+        if (!selected && this.tailor-- <= 0) return;
         slot = this.slots.size + 1;
         this.slots.set(id, slot);
         const brush = this.atlas.getContext('2d')!;
@@ -479,25 +467,17 @@ export class View {
     }
   }
 
-  /** `calm` is for the time-lapse, where days go by too fast for night and rain to be drawn. */
-  draw(c: Brush, width: number, height: number, walkers: Walker[], minute: number, selected: Walker | undefined, dt: number, grave?: Life, calm = false) {
+  /** The ground goes down first, under every town on screen. */
+  drawGround(c: Brush) {
+    c.drawImage(this.patch.image, this.patch.x, this.patch.y);
+  }
+
+  /** Everything that stands or moves on the ground. `walkers` is empty from too far to tell people apart. */
+  draw(c: Brush, seen: Seen, walkers: Walker[], minute: number, selected: Walker | undefined, dt: number, calm = false) {
     this.time += dt;
+    this.tailor = 24;
     this.settle();
-    const t = 1 - Math.exp(-dt * 11);
-    this.targetX = Math.max(-740, Math.min(740, this.targetX));
-    this.targetY = Math.max(-390, Math.min(390, this.targetY));
-    this.x += (this.targetX - this.x) * t;
-    this.y += (this.targetY - this.y) * t;
-    this.zoom += (this.targetZoom - this.zoom) * t;
-    const z = this.zoom, ox = Math.round((width - this.panel) / 2 - this.x * z), oy = Math.round(height / 2 - this.y * z);
-    const sx = -ox / z, sy = -oy / z, ex = (width - ox) / z, ey = (height - oy) / z;
-    this.cropScale = c.canvas.width / width;
-    const scale = this.cropScale;
-    c.setTransform(scale * z, 0, 0, scale * z, scale * ox, scale * oy);
-    c.imageSmoothingEnabled = false;
-    c.fillStyle = '#a1a578';
-    c.fillRect(sx, sy, width / z, height / z);
-    c.drawImage(this.terrain, -MAP_W / 2, -MAP_H / 2);
+    const { x0, y0, x1, y1, z } = seen;
     this.traffic(c, minute);
     if (selected?.indoors && !calm) {
       const current = selected.plan[selected.index], home = current.at === selected.home;
@@ -515,7 +495,7 @@ export class View {
     if (this.next.length < walkers.length) this.next = new Int32Array(walkers.length);
     for (let i = 0; i < walkers.length; i++) {
       const w = walkers[i];
-      if (w.x < sx - 7 || w.x > ex + 7 || w.y < sy - 3 || w.y > ey + 15) continue;
+      if (w.x < x0 - 7 || w.x > x1 + 7 || w.y < y0 - 3 || w.y > y1 + 15) continue;
       this.inView++;
       if (w.indoors && w !== selected) continue;
       this.drawn++;
@@ -526,7 +506,7 @@ export class View {
     const robots = this.ground.future.has('robotics');
     for (let i = 0; i < SIZE; i++) {
       const layer = this.cut?.bucket === i ? this.cut.layer : this.groups.get(i)?.slice;
-      if (layer && layer.y < ey && layer.y + layer.image.height > sy && layer.x < ex && layer.x + layer.image.width > sx) {
+      if (layer && layer.y < y1 && layer.y + layer.image.height > y0 && layer.x < x1 && layer.x + layer.image.width > x0) {
         c.drawImage(layer.image, layer.x, layer.y);
       }
       if (this.motions.length) for (const m of this.motions) if (m.bucket === i) this.move(c, m);
@@ -541,7 +521,7 @@ export class View {
       }
     }
     for (const f of this.smoke) {
-      if (f.x < sx - 20 || f.x > ex + 20 || f.y < sy || f.y > ey + 50) continue;
+      if (f.x < x0 - 20 || f.x > x1 + 20 || f.y < y0 || f.y > y1 + 50) continue;
       const kiln = !this.ground.industrial, base = kiln ? 19 : 59;
       if (this.ground.future.has('fusion') && !kiln) continue;
       for (let i = 0; i < 4; i++) {
@@ -551,58 +531,47 @@ export class View {
       }
     }
     this.skies(c);
-    const daylight = Math.min(minute - this.weather.dawn, this.weather.dusk - minute);
-    const night = calm ? 0 : Math.max(0, Math.min(.67, (45 - daylight) / 160));
-    if (night > 0) {
-      c.fillStyle = 'rgba(27,39,66,' + night + ')';
-      c.fillRect(sx, sy, width / z, height / z);
-      c.fillStyle = this.ground.future.size ? '#9ff0f4' : '#f0c779';
-      for (const l of this.lights) c.fillRect(l.x - 3, l.y - 9, 2.4, 2.4);
-    }
-    if (!calm && (this.weather.sky === 'Rain' || this.weather.sky === 'Snow')) {
-      c.fillStyle = '#81959b24';
-      c.fillRect(sx, sy, width / z, height / z);
-      c.fillStyle = this.weather.sky === 'Rain' ? '#d8dfdf80' : '#f2edde';
-      for (let i = 0; i < 95; i++) {
-        const h = mix(i, this.ground.key),
-          x = sx + ((h % 1531 + this.time * 10) % 1531) / 1531 * width / z,
-          y = sy + (((h >>> 11) % 991 + this.time * (this.weather.sky === 'Rain' ? 250 : 32)) % 991) / 991 * height / z;
-        c.fillRect(x, y, 1 / z, (this.weather.sky === 'Rain' ? 5 : 2) / z);
+  }
+
+  /** Windows and fires, painted over the dark. */
+  drawLights(c: Brush) {
+    c.fillStyle = this.ground.future.size ? '#9ff0f4' : '#f0c779';
+    for (const l of this.lights) c.fillRect(l.x - 3, l.y - 9, 2.4, 2.4);
+  }
+
+  drawGrave(c: Brush, grave: Life) {
+    const at = this.burial(grave);
+    c.save();
+    c.translate(Math.round(at.x), Math.round(at.y));
+    paintProp(c, this.ground, { kind: 'grave', u: 0, v: 0, key: grave.key, variant: 0 }, this.weather);
+    c.restore();
+    c.strokeStyle = '#f9dda0';
+    c.lineWidth = 1.3;
+    c.beginPath();
+    c.ellipse(at.x, at.y, 6, 3, 0, 0, 7);
+    c.stroke();
+    poly(c, '#f3d37d', at.x - 2.5, at.y - 13, at.x + 2.5, at.y - 13, at.x, at.y - 9);
+  }
+
+  /** The followed person, marked out over everything round them. */
+  drawChosen(c: Brush, selected: Walker, minute: number) {
+    const x = Math.round(selected.x), y = Math.round(selected.y);
+    c.strokeStyle = '#fcdf8b';
+    c.lineWidth = 1.3;
+    c.beginPath();
+    c.ellipse(x, y + 1, 6.2, 2.4, 0, 0, Math.PI * 2);
+    c.stroke();
+    if (selected.ride === 'car') {
+      poly(c, '#9b795a', x - 11, y - 1, x, y + 2, x + 10, y - 4, x + 10, y - 8, x - 1, y - 6, x - 11, y - 4);
+      poly(c, '#bbc7b6', x - 7, y - 6, x + 1, y - 10, x + 6, y - 8, x - 1, y - 4);
+    } else if (selected.ride === 'rail') {
+      poly(c, '#427c76', x - 12, y, x - 5, y + 3, x + 14, y - 6, x + 14, y - 12, x - 5, y - 3, x - 12, y - 6);
+      for (let i = 0; i < 5; i++) {
+        c.fillStyle = '#d5daaf';
+        c.fillRect(x - 4 + i * 3, y - 3 - i * 1.5, 2, 2);
       }
-    }
-    if (grave) {
-      const at = this.burial(grave);
-      c.save();
-      c.translate(Math.round(at.x), Math.round(at.y));
-      paintProp(c, this.ground, { kind: 'grave', u: 0, v: 0, key: grave.key, variant: 0 }, this.weather);
-      c.restore();
-      c.strokeStyle = '#f9dda0';
-      c.lineWidth = 1.3;
-      c.beginPath();
-      c.ellipse(at.x, at.y, 6, 3, 0, 0, 7);
-      c.stroke();
-      poly(c, '#f3d37d', at.x - 2.5, at.y - 13, at.x + 2.5, at.y - 13, at.x, at.y - 9);
-    }
-    if (selected) {
-      const x = Math.round(selected.x), y = Math.round(selected.y);
-      c.strokeStyle = '#fcdf8b';
-      c.lineWidth = 1.3;
-      c.beginPath();
-      c.ellipse(x, y + 1, 6.2, 2.4, 0, 0, Math.PI * 2);
-      c.stroke();
-      if (selected.ride === 'car') {
-        poly(c, '#9b795a', x - 11, y - 1, x, y + 2, x + 10, y - 4, x + 10, y - 8, x - 1, y - 6, x - 11, y - 4);
-        poly(c, '#bbc7b6', x - 7, y - 6, x + 1, y - 10, x + 6, y - 8, x - 1, y - 4);
-      } else if (selected.ride === 'rail') {
-        poly(c, '#427c76', x - 12, y, x - 5, y + 3, x + 14, y - 6, x + 14, y - 12, x - 5, y - 3, x - 12, y - 6);
-        for (let i = 0; i < 5; i++) {
-          c.fillStyle = '#d5daaf';
-          c.fillRect(x - 4 + i * 3, y - 3 - i * 1.5, 2, 2);
-        }
-      } else this.drawFigure(c, selected, minute, true);
-      poly(c, '#413e34', x - 3.5, y - 19, x + 3.5, y - 19, x, y - 15);
-      poly(c, '#f3d37d', x - 2.5, y - 19, x + 2.5, y - 19, x, y - 16);
-    }
-    c.setTransform(scale, 0, 0, scale, 0, 0);
+    } else this.drawFigure(c, selected, minute, true);
+    poly(c, '#413e34', x - 3.5, y - 19, x + 3.5, y - 19, x, y - 15);
+    poly(c, '#f3d37d', x - 2.5, y - 19, x + 2.5, y - 19, x, y - 16);
   }
 }

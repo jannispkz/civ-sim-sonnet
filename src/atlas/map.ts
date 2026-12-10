@@ -9,7 +9,7 @@ import { Flag, type Earth } from '../shared/earth.ts';
 import { geographyOf } from '../shared/geography.ts';
 import { HEIGHT, WIDTH, cellAt } from '../shared/grid.ts';
 import type { RouteKind, WorldSnapshot } from '../shared/world.ts';
-import { bakeNoise, bakeStatic, type StaticLayers } from './bake.ts';
+import { bakeNoise, staticsOf, type StaticLayers } from './bake.ts';
 import { Camera, wrapLon } from './camera.ts';
 import { QuadBuffer, Shader, Texture, type GL } from './gl.ts';
 import { FLAT, SUN } from './globe.ts';
@@ -18,6 +18,7 @@ import { LAYERS, RAMPS, type Layer, type Rgb } from './layers.ts';
 import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, lookYear, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
 import {
   BLIT_FRAGMENT,
+  COVER_FRAGMENT,
   FULLSCREEN_VERTEX,
   GROUND_FRAGMENT,
   LABEL_FRAGMENT,
@@ -45,6 +46,15 @@ export interface Pick {
   city: PlacedCity | null;
   /** The point is off the planet, in space. Then lon and lat are only where the camera looks. */
   space: boolean;
+}
+
+/** A picture laid over the ground and everything standing on it, under the marks and names. */
+export interface Cover {
+  image: HTMLCanvasElement;
+  /** 0 to 1. */
+  alpha: number;
+  /** Nothing of the map under it can be seen, so it need not be painted. */
+  opaque: boolean;
 }
 
 interface Ripple {
@@ -93,7 +103,6 @@ export function webgl2(canvas: HTMLCanvasElement): GL | null {
 }
 
 export class AtlasMap {
-  readonly camera = new Camera();
   readonly stats: MapStats = { quality: 1, markers: 0, labels: 0, cities: 0, groundPaints: 0, frames: 0 };
   /** Marker speed: 0 stops them, 1 is watching pace. */
   motion = 1;
@@ -101,6 +110,9 @@ export class AtlasMap {
   crowd = false;
   /** For measuring only: bits that leave out lines (1), settlements (2), markers (4) and labels (8). */
   mute = 0;
+  /** Asked every frame, once the camera has moved, for what lies over the map close up. */
+  closeUp: ((now: number) => Cover | null) | null = null;
+  private covered = false;
 
   private readonly gl: GL;
   private readonly statics: StaticLayers;
@@ -134,6 +146,8 @@ export class AtlasMap {
 
   private readonly ground: Shader;
   private readonly blit: Shader;
+  private readonly cover: Shader;
+  private readonly coverTexture: WebGLTexture;
   private readonly lines: Shader;
   private readonly markers: Shader;
   private readonly sprites: Shader;
@@ -173,13 +187,21 @@ export class AtlasMap {
     readonly canvas: HTMLCanvasElement,
     readonly earth: Earth,
     gl: GL,
+    readonly camera = new Camera(),
   ) {
     this.gl = gl;
-    this.statics = bakeStatic(earth);
+    this.statics = staticsOf(earth);
     this.packer = new CellPacker(this.statics);
 
     this.ground = new Shader(gl, FULLSCREEN_VERTEX, GROUND_FRAGMENT);
     this.blit = new Shader(gl, FULLSCREEN_VERTEX, BLIT_FRAGMENT);
+    this.cover = new Shader(gl, FULLSCREEN_VERTEX, COVER_FRAGMENT);
+    this.coverTexture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.coverTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.lines = new Shader(gl, LINE_VERTEX, LINE_FRAGMENT);
     this.markers = new Shader(gl, MARKER_VERTEX, MARKER_FRAGMENT);
     this.sprites = new Shader(gl, SPRITE_VERTEX, SPRITE_FRAGMENT);
@@ -564,7 +586,14 @@ export class AtlasMap {
     const labelsBusy = this.labels.update(c, now, dt, !night);
     const hasMarkers = this.stats.markers > 0 && this.motion > 0;
     const hasRipples = this.ripples.length > 0;
-    if (!this.groundDirty && seconds >= this.sharpenAt) {
+    const cover = this.closeUp?.(now) ?? null;
+    // Once more after the cover goes, to clear it away.
+    if (cover || this.covered) this.redraw = true;
+    this.covered = cover !== null;
+    const hidden = cover?.opaque ?? false;
+    if (hidden) {
+      // The ground is out of sight. What it missed is painted when it shows again.
+    } else if (!this.groundDirty && seconds >= this.sharpenAt) {
       // The view has been still for a moment: paint the ground once more at full sharpness.
       this.sharpenAt = Infinity;
       this.paintGround(1);
@@ -581,13 +610,15 @@ export class AtlasMap {
     const target = this.target!;
     gl.viewport(0, 0, target.width, target.height);
     gl.disable(gl.BLEND);
-    this.blit.use().i('uImage', 0);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, target.texture);
-    // Only the painted corner of the picture is stretched over the screen.
-    gl.viewport(0, 0, Math.round((target.width * target.width) / this.painted.width), Math.round((target.height * target.height) / this.painted.height));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.viewport(0, 0, target.width, target.height);
+    if (!hidden) {
+      this.blit.use().i('uImage', 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, target.texture);
+      // Only the painted corner of the picture is stretched over the screen.
+      gl.viewport(0, 0, Math.round((target.width * target.width) / this.painted.width), Math.round((target.height * target.height) / this.painted.height));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.viewport(0, 0, target.width, target.height);
+    }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
@@ -595,7 +626,7 @@ export class AtlasMap {
     const fade = (from: number, to: number) => Math.min(1, Math.max(0, (px - from) / (to - from)));
     const quiet = plain ? 1 : night ? 0.5 : 0.45;
 
-    if (!(this.mute & 1)) {
+    if (!(this.mute & 1) && !hidden) {
     this.common(this.lines.use(), target.width, target.height, this.dpr);
     this.lines.f('uDim', night ? 0 : 0.6);
     const riverColor = night ? [0.1, 0.16, 0.24, 0.9] : plain ? [0.2, 0.43, 0.56, 0.95] : [0.3, 0.5, 0.62, 0.8];
@@ -620,7 +651,7 @@ export class AtlasMap {
     this.drawLines(r.space, 1.3, 1.1, 0, climb, [climb[0], climb[1], climb[2], 0.15], [8, 0.55]);
     }
 
-    if (this.spriteBuffer.count > 0 && !(this.mute & 2)) {
+    if (this.spriteBuffer.count > 0 && !(this.mute & 2) && !hidden) {
       const s = this.sprites.use();
       this.common(s, target.width, target.height, this.dpr);
       s.f('uPx', px).f('uDpr', this.dpr).f('uEra', eraOf(this.world ? lookYear(this.world) : -9999)).f('uGlow', night ? 1 : 0);
@@ -628,7 +659,7 @@ export class AtlasMap {
       this.spriteBuffer.draw();
     }
 
-    if (this.stats.markers > 0 && this.tex.paths && !(this.mute & 4)) {
+    if (this.stats.markers > 0 && this.tex.paths && !(this.mute & 4) && !hidden) {
       // Markers keep a gentle pace on screen: they slow down in world terms as the view closes in.
       const pace = this.motion * (px / 3.5) ** -0.72;
       for (let k = 0; k < 7; k++) this.clocks[k] += dt * pace;
@@ -645,6 +676,17 @@ export class AtlasMap {
       m.fv('uTint', 3, night ? [1, 0.8, 0.5, 1, 0.8, 0.5, 1, 0.85, 0.6, 1, 0.9, 0.7, 1, 0.95, 0.85, ...future] : [0.83, 0.62, 0.36, 0.9, 0.7, 0.42, 0.95, 0.9, 0.8, 0.98, 0.97, 0.92, 1, 1, 1, ...future]);
       gl.bindVertexArray(this.markerVao);
       this.markerBuffer.draw(0, this.stats.markers);
+    }
+
+    if (cover) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.coverTexture);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cover.image);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.bindVertexArray(null);
+      this.cover.use().i('uImage', 0).f('uAlpha', cover.alpha);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
     // Ripples, the ring round the chosen place, and the mark where a power is aimed.

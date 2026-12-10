@@ -285,6 +285,11 @@ export interface PlacedCity {
 }
 
 /** How tightly people are packed in a town, per square kilometre. Old towns are crowded. */
+/** How far the built-up ground of so many people reaches from its middle, in degrees of latitude. */
+const footprintOf = (people: number, density: number) => (Math.sqrt(people / density / Math.PI) * 1.7) / 111.3;
+
+export const townReach = (people: number, year: number) => footprintOf(people, townDensity(year));
+
 function townDensity(year: number): number {
   if (year < 1800) return 16000;
   if (year < 1950) return 16000 - ((year - 1800) / 150) * 9000;
@@ -302,14 +307,13 @@ export function placeCities(cities: readonly CityInfo[], year: number, geography
     const { lon, lat } = geography.townSpot(city.cell, city.id);
     const kind = KIND_INDEX[city.kind];
     const people = Math.max(city.population, city.ruined ? 400 : 30);
-    const footprintKm = Math.sqrt(people / density / Math.PI) * 1.7;
     return {
       city,
       lon,
       lat,
       // Marks of the future need a little room round the symbol.
       radius: city.scorched ? Math.max(7, KIND_RADIUS[kind] + 3) : KIND_RADIUS[kind] + (city.capital ? 0.9 : 0) + (futureFlags(city) ? 3 : 0),
-      footprint: footprintKm / 111.3,
+      footprint: footprintOf(people, density),
       minPx: LAST_TIER,
       importance: (city.population + 50) * (city.capital ? 3 : 1) * (city.ruined ? 0.02 : 1),
     };

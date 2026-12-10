@@ -18,6 +18,8 @@ const { readEarth } = await import('../src/earth/node.ts');
 const { formatYear, TODAY } = await import('../src/shared/time.ts');
 const { secondsAt, yearAtSeconds } = await import('../src/app/timeline.ts');
 const { cellLat, cellLon } = await import('../src/shared/grid.ts');
+const { ART_PER_DEGREE, geographyOf } = await import('../src/shared/geography.ts');
+const { ATLAS_SCALE, MAX_SCALE } = await import('../src/atlas/camera.ts');
 
 const earth = readEarth();
 const vault = memoryVault();
@@ -268,32 +270,66 @@ describe('the atlas interface', () => {
     expect(find('.date-number')?.textContent).toBe(numberOf(present.year));
   });
 
-  const leaveStreet = async () => {
-    find('.hs-back')!.click();
+  /** Comes back up to the height of a region. */
+  const comeUp = async () => {
+    shell.camera.flyTo(shell.camera.lon, shell.camera.lat, 40, 0);
+    await until(() => !session().near.close);
     await page.frames(3);
   };
+  /** A press and release on the map, as a click makes them. */
+  const tap = async (x: number, y: number) => {
+    for (const type of ['pointerdown', 'pointerup']) find('.map')!.dispatchEvent(new window.PointerEvent(type, { button: 0, clientX: x, clientY: y, bubbles: true }));
+    await page.frames(3);
+  };
+  /** A notch of the wheel over the middle of the map. The stand-in page leaves the pointer's place out of wheel events. */
+  const wheel = (deltaY: number) => {
+    const event = new window.WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
+    Object.defineProperties(event, { clientX: { value: 640 }, clientY: { value: 360 } });
+    find('.map')!.dispatchEvent(event);
+  };
 
-  test('goes down to the street, follows someone and comes back', async () => {
+  test('flies down to a town, follows someone and comes back up', async () => {
     const world = session().live;
     const city = world.cities.find((c) => c.capital && !c.ruined)!;
+    session().setPace('watch');
     session().selectCity(city);
     await until(() => session().selection?.place);
     await click('Follow someone here');
-    expect(session().street?.cell).toBe(city.cell);
+    expect(session().selection).toBeNull();
+    // Someone is followed on arrival, without another click.
+    await until(() => find('.hs-dossier'), 60_000);
+    expect(session().near.close).toBe(true);
+    expect(session().near.following?.cell).toBe(city.cell);
     expect(session().status.pace).toBe('paused');
-    expect(find('.top')).toBeNull();
-    // Someone is followed at once, without another click.
-    await until(() => find('.hs-dossier'));
-    expect(find('.hs-heading h1')?.textContent).toBe(city.name);
-    // Keys belong to the street while it is open.
-    await key('c');
-    expect(session().chronicleOpen).toBe(false);
+    // It is the same page: the map and what frames it stay where they were.
+    expect(find('.top')).not.toBeNull();
+    expect(find('.map canvas')).not.toBeNull();
+    expect(find('.timeline')).not.toBeNull();
+    await until(() => find('.near-where b')?.textContent === city.name);
     expect(session().register.followed().length).toBe(1);
     const person = session().register.followed()[0];
-    await leaveStreet();
-    expect(session().street).toBeNull();
-    expect(find('.hs-screen')).toBeNull();
-    expect(find('.place h2')?.textContent).toBe(city.name);
+
+    // Space, comma and full stop now work the people's time.
+    await key(' ');
+    expect(session().near.pace).toBe(0);
+    await key(' ');
+    expect(session().near.pace).toBe(1);
+    await key('.');
+    expect(session().near.pace).toBe(2);
+    expect(find('.near-time button.on')?.textContent).toBe('15 min');
+    await key(',');
+    expect(session().near.pace).toBe(1);
+
+    // Closing the panel stays where it was; only zooming out takes the time controls away.
+    const { lon, lat, scale } = shell.camera;
+    await click('Close person details');
+    expect(find('.hs-dossier')).toBeNull();
+    expect([shell.camera.lon, shell.camera.lat, shell.camera.scale]).toEqual([lon, lat, scale]);
+    expect(find('.near-bar')).not.toBeNull();
+    await comeUp();
+    expect(find('.near-bar')).toBeNull();
+    expect(session().status.pace).toBe('watch');
+    session().setPace('paused');
     expect(find('.toolbar .badge')?.textContent).toBe('1');
 
     await key('p');
@@ -306,37 +342,79 @@ describe('the atlas interface', () => {
     expect([...dead.querySelectorAll('.followed .minor')].map((e) => e.textContent)).toEqual(['Born 58 BCE, died 41 BCE', 'Born 58 BCE']);
     render(null, dead);
     find('.followed .person')!.click();
-    await page.frames(3);
-    expect(session().street).toEqual(expect.objectContaining({ cell: person.cell, follow: person.id }));
-    await until(() => find('.hs-dossier'));
+    await until(() => find('.hs-dossier'), 60_000);
+    expect(session().near.following?.p.id).toBe(person.id);
     expect(find('.hs-dossier')?.textContent).toContain(person.name);
-    await leaveStreet();
     await key('Escape');
+    expect(session().near.following).toBeNull();
+    await comeUp();
 
     // Anyone on Earth: a peopled place somewhere.
     await session().followAnyone();
-    expect(session().street).not.toBeNull();
-    expect(world.cells.population[session().street!.cell]).toBeGreaterThan(0);
-    await until(() => find('.hs-footer'));
-    await leaveStreet();
-    expect(session().street).toBeNull();
-  });
+    await until(() => find('.hs-dossier'), 60_000);
+    expect(world.cells.population[session().near.following!.cell]).toBeGreaterThan(0);
+    await comeUp();
+    // Far up, nobody is followed any more.
+    expect(session().near.following).toBeNull();
+  }, 300_000);
 
-  test('zooming into a peopled place opens its street, and empty land does not', async () => {
+  test('zooming in puts houses and people on the map, and a click follows one', async () => {
     const world = session().live;
-    const city = world.cities.find((c) => !c.ruined)!;
-    session().push(0.4, city.cell);
+    const city = world.cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    const spot = geographyOf(earth).townSpot(city.cell, city.id);
+    shell.camera.flyTo(spot.lon, spot.lat, 900, 0);
     await page.frames(3);
-    expect(session().dive?.progress).toBeCloseTo(0.4, 5);
-    expect(find('.dive')).not.toBeNull();
-    session().push(0.7, city.cell);
-    await page.frames(3);
-    expect(session().street?.cell).toBe(city.cell);
-    await until(() => find('.hs-footer'));
-    await leaveStreet();
-    session().push(2, 0);
-    expect(session().street).toBeNull();
-  });
+    expect(session().near.stats.towns).toBe(0);
+    expect(find('.near-bar')).toBeNull();
+    // The wheel goes on past where the map used to stop, with nothing to push through.
+    for (let i = 0; i < 6; i++) wheel(-600);
+    await until(() => session().near.close && session().near.stats.people > 0, 60_000);
+    await until(() => find('.near-where b')?.textContent === city.name);
+
+    const near = session().near;
+    const stage = near.focus!.stage;
+    const [sx, sy] = shell.camera.toScreen(spot.lon, spot.lat);
+    const z = shell.camera.px / ART_PER_DEGREE;
+    const on = (w: { x: number; y: number }): [number, number] => [sx + w.x * z, sy + (w.y - 5) * z];
+    const walker = stage.walkers.find((w) => {
+      const [x, y] = on(w);
+      return x > 50 && x < 800 && y > 120 && y < 500 && near.pick(x, y)?.p.id === w.p.id;
+    })!;
+    expect(walker).toBeDefined();
+    await tap(...on(walker));
+    expect(near.following?.p.id).toBe(walker.p.id);
+    await until(() => find('.hs-dossier'));
+    // A drag lets go of them, and they can be found again.
+    shell.camera.grab(400, 300);
+    shell.camera.drag(700, 300, 0.1);
+    shell.camera.release();
+    await until(() => !near.tracking);
+    await until(() => all('.near-do button').some((b) => b.textContent?.startsWith('Find ')));
+
+    // Looking at a town changes nothing in the world.
+    const before = await session().history.fingerprint();
+    wheel(900);
+    await page.frames(10);
+    expect(await session().history.fingerprint()).toEqual(before);
+
+    // Open sea is just sea.
+    shell.camera.flyTo(-140, 0, 20_000, 0);
+    await until(() => near.stats.wanted === 0);
+    expect(near.caption()).toBeNull();
+
+    // Looking back at the past comes up to where the past can be seen.
+    shell.camera.flyTo(spot.lon, spot.lat, 20_000, 0);
+    await until(() => near.close);
+    session().scrub(session().status.year - 500);
+    await until(() => shell.camera.scale <= ATLAS_SCALE);
+    expect(near.close).toBe(false);
+    wheel(-5000);
+    await page.frames(60);
+    expect(shell.camera.scale).toBeLessThanOrEqual(ATLAS_SCALE);
+    session().leaveReplay(false);
+    expect(shell.camera.ceiling).toBe(MAX_SCALE);
+    await comeUp();
+  }, 300_000);
 
   test('saves the world, leaves, and continues it from the start screen', async () => {
     const year = session().live.year;
@@ -363,8 +441,8 @@ describe('the atlas interface', () => {
     expect(session().series.years.length).toBeGreaterThan(10);
     // A saved world keeps where it stood as its last sample, so Compare reads its present and not an older sample.
     expect(session().series.years.at(-1)).toBe(year);
-    // Both people followed above are still followed.
-    expect(session().register.followed().length).toBe(2);
+    // Everyone followed above is still followed.
+    expect(session().register.followed().length).toBe(3);
     expect(session().events(1).length).toBeGreaterThan(50);
     expect(find('.tour')).toBeNull();
     expect(find('.date-number')?.textContent).toBe(numberOf(year));
@@ -392,7 +470,7 @@ describe('the atlas interface', () => {
     history.save = write;
   }, 60_000);
 
-  test('shows the card about today once, and never over a street', () => {
+  test('shows the card about today once, and never over someone\'s day', () => {
     const base = session().live;
     // A shell of its own, so nothing here lands among the saved worlds of the other tests.
     const apart = new Shell(earth, memoryVault(), { createHistoryClient: history, createRegister });
@@ -437,17 +515,23 @@ describe('the atlas interface', () => {
     once.move(TODAY + 60);
     expect(once.own.today).toBe(false);
 
+    /** Brings the view of that shell down among people, or up again. */
+    const view = (own: InstanceType<typeof Session>, scale: number) => {
+      apart.camera.flyTo(10, 50, scale, 0);
+      own.near.frame(performance.now());
+    };
     const near = at(2020);
-    near.own.enterStreet(0);
+    view(near.own, 20_000);
+    expect(near.own.near.close).toBe(true);
     near.move(TODAY);
     expect(near.own.today).toBe(false);
-    near.own.exitStreet();
+    view(near.own, 40);
     expect(near.own.today).toBe(true);
 
     const far = at(2020);
-    far.own.enterStreet(0);
+    view(far.own, 20_000);
     far.move(2090);
-    far.own.exitStreet();
+    view(far.own, 40);
     expect(far.own.today).toBe(false);
     expect(far.own.sawToday).toBe(true);
     for (const own of [once.own, near.own, far.own]) own.close();
@@ -869,7 +953,7 @@ describe('the atlas interface', () => {
     await shell.remove(undone);
   }, 600_000);
 
-  test('blesses the person followed in the street, and the world keeps it', async () => {
+  test('blesses the person followed, and the world keeps it', async () => {
     find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await until(() => shell.session);
     await page.frames(3);
@@ -877,8 +961,8 @@ describe('the atlas interface', () => {
     await until(() => session().live.year >= -3000);
     await key('Escape');
     const city = session().live.cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
-    session().enterStreet(city.cell, undefined, true);
-    await until(() => find('.hs-dossier'));
+    session().meet(city.cell);
+    await until(() => find('.hs-dossier'), 60_000);
     const dossier = () => find('.hs-dossier')!;
     const name = dossier().querySelector('h2')!.textContent!;
     const first = name.split(' ')[0];
@@ -928,8 +1012,9 @@ describe('the atlas interface', () => {
     expect(kept.version).toBe(2);
     expect(kept.people.some((row: unknown[]) => row[4] === name && Array.isArray(row[15]) && (row[15] as { fate: string }[])[0].fate === 'long-life')).toBe(true);
 
-    find('.hs-back')!.click();
-    await page.frames(3);
+    await click('Close person details');
+    shell.camera.flyTo(shell.camera.lon, shell.camera.lat, 40, 0);
+    await until(() => !session().near.close);
     await click('Chronicle');
     expect(find('.event.act.g-fate')).not.toBeNull();
     await click('Chronicle');

@@ -3,7 +3,7 @@
  * frame clock the test turns by hand.
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
-import { createCanvas, type Canvas } from '@napi-rs/canvas';
+import { createCanvas, Path2D, type Canvas } from '@napi-rs/canvas';
 
 export const SCREEN = { width: 1440, height: 860 };
 
@@ -30,25 +30,25 @@ export function openPage(width = SCREEN.width, height = SCREEN.height) {
     return surfaceOf(this).context;
   };
   proto.setPointerCapture = () => {};
+  Object.assign(globalThis, { Path2D });
   window.HTMLElement.prototype.getBoundingClientRect = function () {
     const box = this.classList.contains('map') ? { width, height } : { width: 216, height: 144 };
     return { x: 0, y: 0, left: 0, top: 0, right: box.width, bottom: box.height, ...box, toJSON: () => box } as DOMRect;
   };
 
-  let frames: FrameRequestCallback[] = [];
+  const frames = new Map<number, FrameRequestCallback>();
+  let handle = 0;
   let now = performance.now();
-  window.requestAnimationFrame = globalThis.requestAnimationFrame = (callback: FrameRequestCallback) => frames.push(callback);
-  window.cancelAnimationFrame = globalThis.cancelAnimationFrame = () => {
-    frames = [];
-  };
+  window.requestAnimationFrame = globalThis.requestAnimationFrame = (callback: FrameRequestCallback) => (frames.set(++handle, callback), handle);
+  window.cancelAnimationFrame = globalThis.cancelAnimationFrame = (id: number) => void frames.delete(id);
 
   return {
     /** Run animation frames, a sixtieth of a second apart, and let the interface redraw. */
     async frames(count: number): Promise<void> {
       for (let i = 0; i < count; i++) {
         now += 1000 / 60;
-        const due = frames;
-        frames = [];
+        const due = [...frames.values()];
+        frames.clear();
         for (const callback of due) callback(now);
       }
       await new Promise((resolve) => setTimeout(resolve, 20));

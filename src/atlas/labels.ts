@@ -51,6 +51,11 @@ function nightly(style: Style): Style {
   return { ...style, color: NIGHT_TEXT, halo: NIGHT_HALO };
 }
 
+/** Closer than these the map is houses and people, and names across them would only be in the way. */
+const FEATURE_LAST_PX = 5000;
+const TOWN_LAST_PX = 9000;
+const TOWN_ABOVE_PX = 2600;
+
 /** Zoom (screen pixels per degree) from which a feature of a rank is named. */
 const RANK_PX = [0, 5, 10, 21, 42, 85, 150];
 
@@ -68,6 +73,8 @@ interface Candidate {
   angle: number;
   /** A sideways nudge in pixels, across the angle, so that a river's name sits beside it. */
   lift: number;
+  /** For a settlement: how far its houses reach, in degrees. */
+  reach?: number;
 }
 
 interface Metrics {
@@ -155,10 +162,11 @@ export class Labels {
           lat: p.lat,
           priority: 40 + Math.log10(p.importance + 10) * 6 - p.minPx * 0.04,
           minPx: p.minPx * 1.08,
-          maxPx: Infinity,
+          maxPx: TOWN_LAST_PX,
           point: p.radius,
           angle: 0,
           lift: 0,
+          reach: p.footprint,
         };
       });
     this.stale = true;
@@ -317,15 +325,18 @@ export class Labels {
       if (twins?.some(([tx, ty]) => Math.abs(tx - x) < 420 && Math.abs(ty - y) < 300)) continue;
       const before = this.shown.get(c.key);
       let chosen: { dx: number; dy: number; side: number } | null = null;
+      // Where the houses show, the name stands above the town rather than across them.
+      const above = c.reach !== undefined && px >= TOWN_ABOVE_PX;
+      const point = above ? Math.max(c.point, c.reach! * px * 0.75) : c.point;
       if (c.point > 0) {
-        const gap = c.point + 3;
+        const gap = point + 3;
         const sides: [number, number][] = [
           [gap + lw / 2 - 3, 0],
           [-(gap + lw / 2 - 3), 0],
           [0, -(gap + lh / 2 - 4)],
           [0, gap + lh / 2 - 4],
         ];
-        const first = before?.side ?? 0;
+        const first = above ? 2 : (before?.side ?? 0);
         for (let k = 0; k < 4 && !chosen; k++) {
           const side = (first + k) % 4;
           const [dx, dy] = sides[side];
@@ -465,7 +476,7 @@ function featureCandidates(earth: Earth, onLand: (lon: number, lat: number) => b
     if (index === 0 || !f.name) return;
     const rank = Math.min(6, Math.max(0, f.rank));
     let minPx = RANK_PX[rank];
-    let maxPx = Infinity;
+    let maxPx = FEATURE_LAST_PX;
     // Hundreds of lakes share one rank; keep them for the closer views.
     if (f.kind === 'lake') minPx = Math.max(minPx, 60);
     if (f.kind === 'ocean') maxPx = 46;
