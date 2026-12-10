@@ -2,9 +2,9 @@
  * Plays a `Scape` through Web Audio. It works on a live context and on an offline one alike: it is
  * told the time, and books everything against that.
  *
- *   world (beds and single sounds, with the open air's echo) -> water filters -> level -> duck -+
- *   the person followed (with a small room) -----------------------------------------------------+-> limiter -> volume
- *   the user's powers ---------------------------------------------------------------------------+
+ *   world (beds and single sounds, with the open air's echo) -> low cut -> water -> level -> duck -+
+ *   the person followed (with a small room) --------------------------------------------------------+-> limiter -> volume
+ *   the user's powers ------------------------------------------------------------------------------+
  */
 import { recipe, type SoundName } from './bank.ts';
 import type { Buffers } from './buffers.ts';
@@ -113,8 +113,15 @@ export class Engine {
     });
     this.water[0].connect(this.water[1]);
     this.water[1].connect(this.level);
+    // Many sounds at once pile up a deep rumble that only muddies headphones: it is cut from the
+    // world, though not from the user's powers, which are meant to be felt.
+    const lowCut = c.createBiquadFilter();
+    lowCut.type = 'highpass';
+    lowCut.frequency.value = 75;
+    lowCut.Q.value = -3;
+    lowCut.connect(this.water[0]);
     // The world is kept well under full, so that the one followed and the user's powers stand clear of it.
-    this.world = gain(0.7, this.water[0]);
+    this.world = gain(0.7, lowCut);
     this.person = gain(1.45, mix);
     this.cues = gain(1.4, mix);
 

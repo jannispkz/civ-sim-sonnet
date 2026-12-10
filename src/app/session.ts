@@ -21,10 +21,10 @@ import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import { APPEAR, NearView, alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
-/** A value that components can wait on: they redraw when it says it changed. */
 /** A greater rock sounds larger and lower. */
 const METEOR_WEIGHT = { city: 0.88, country: 1, extinction: 1.22 };
 
+/** A value that components can wait on: they redraw when it says it changed. */
 export class Store {
   private readonly listeners = new Set<() => void>();
   subscribe = (listener: () => void): (() => void) => {
