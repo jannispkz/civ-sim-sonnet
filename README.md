@@ -2,6 +2,8 @@
 
 # civ-sim: Hearth
 
+Made by Claude Sonnet 5.6 / Next.
+
 The real Earth, from 10,000 BCE to today and on into the future, with a history that never happened. A few million
 foragers, no farms, no towns, no states. Watch farming, cities, borders, roads, sea lanes,
 railways, flights and night lights appear, then zoom into any place, click anyone and follow
