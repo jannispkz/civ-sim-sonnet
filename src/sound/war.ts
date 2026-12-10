@@ -101,8 +101,8 @@ export function warSources(siege: Siege, clock: Clock, town: { centre: Place; te
   if (fighting(siege)) {
     const melee: Place[] = siege.melee.map(([x, y]) => [x, y, 1]);
     const line: Place[] = melee.length ? [front, ...melee] : [front];
-    // The town cries out: a siren where there is current, the bell where there is metal for one.
-    if (town.electric) now('siren', [town.centre], 11, 0.85, 3);
+    // The town cries out: a siren once there is current to wind one, the bell where there is metal.
+    if (town.electric) now('siren', [town.centre], 9, 1, 4.5);
     else if (town.metal) now('alarmBell', town.temples.length ? town.temples : [town.centre], 6, war.mode === 'storm' ? 0.9 : 0.5, 2.6);
     else now('templeDrum', [town.centre], 5, 0.9, 2.6);
     loop('unrest', [front, melee[0] ?? square], old ? 0.8 : 0.4);

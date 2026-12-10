@@ -161,7 +161,7 @@ export const SOUNDS = {
   shellFall: shot(thing.shellFall, 0.4, 3, 0.05, 0),
   zap: shot(thing.zap, 0.14, 5, 0.12, 0.1),
   alarmBell: shot(thing.alarmBell, 0.3, 2, 0.012, 0.2),
-  siren: shot(thing.siren, 0.2, 2, 0.01, 0.15),
+  siren: shot(thing.siren, 0.34, 2, 0.01, 0.15),
   marchDrum: shot(thing.marchDrum, 0.26, 3, 0.02, 0.2),
   farGuns: shot(thing.farGuns, 0.36, 4, 0.1, 0.1),
   farDrums: shot(thing.farDrums, 0.34, 3, 0.05, 0.1),

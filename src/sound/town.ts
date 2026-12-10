@@ -328,7 +328,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   }
 
   // Trouble.
-  if (siege && alive) found.push(...warSources(siege, clock, { centre: here.centre, temples, electric, metal, day }));
+  if (siege && alive) found.push(...warSources(siege, clock, { centre: here.centre, temples, electric: place.has.electricity > 0.1, metal, day }));
   if (plague && alive && moving) {
     now('cough', here.streets, 3.2, 1);
     if (metal) now('toll', temples.length ? temples : [here.centre], 17, 0.8, 2.4);
