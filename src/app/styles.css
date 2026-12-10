@@ -1650,6 +1650,12 @@ kbd {
     top: 112px;
   }
 }
+/* Beside the chronicle the bar is narrower and so taller: a low window has no room for the legend too and still a map to aim at. */
+@media (min-width: 820px) and (max-height: 759px) {
+  .app:has(.chronicle) .foot:has(.powers) .legend {
+    display: none;
+  }
+}
 /* A window both narrow and low has no room for the card above the bar: the card takes its place, as it does the legend's. */
 @media (min-width: 820px) and (max-width: 1279px) and (max-height: 759px) {
   .foot:has(.power-card) .powers {
