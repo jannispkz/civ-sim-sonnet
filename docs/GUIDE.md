@@ -147,6 +147,21 @@ news for three years, and at speed its mark lingers a few seconds so that it can
 off one mark stands for a crowd of them. All of it fades away as the houses come into view, and none
 of it changes history (`src/atlas/war.ts`).
 
+### The wars in a list
+
+The **Wars** button (key `W`) opens an account of every war being fought and of those over within
+the last 150 years, those that are over taking a line each until you open them. A war shows its two
+sides in their map colours, when it began, how long it has run and the place it began over; for each
+side the provinces it has taken, the attacks it has beaten off and its own people killed; and who
+has the upper hand, or won. That is judged by provinces taken; where those are level, by whose
+people died less, then by who beat off more attacks. The wars of one great war stand together under
+its name. A war's battles are listed newest first, with who attacked where, whether it was taken,
+whether the armies met on the way and how many they were: click one to go to the town, or **Field
+fight** or **Sea fight** to go where they met. Click a side for its card; the enemies on a state's
+card lead back to the war. Looking back, only the wars then being fought are shown, with their
+latest battles. A war already being fought when an older saved world last stopped has its two sides
+and nothing more (`src/app/wars.ts`).
+
 ## God powers
 
 The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,

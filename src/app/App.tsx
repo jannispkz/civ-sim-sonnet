@@ -13,6 +13,7 @@ import { StartScreen, Today, Tour } from './Screens.tsx';
 import type { Session, Shell } from './session.ts';
 import { HelpSheet, MenuSheet, PeopleSheet, StatsSheet } from './Sheets.tsx';
 import { Timeline } from './Timeline.tsx';
+import { WarsSheet } from './Wars.tsx';
 
 /** What a key does. Returns false for keys that mean nothing here, which are left to the browser. */
 export function pressKey(shell: Shell, key: string): boolean {
@@ -50,6 +51,9 @@ export function pressKey(shell: Shell, key: string): boolean {
       return true;
     case 'c':
       session.toggleChronicle();
+      return true;
+    case 'w':
+      session.openSheet('wars');
       return true;
     case 's':
       session.openSheet('stats');
@@ -133,6 +137,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
         <NearBar session={session} />
         <Timeline session={session} />
       </div>
+      {session.sheet === 'wars' && <WarsSheet session={session} />}
       {session.sheet === 'stats' && <StatsSheet session={session} />}
       {session.sheet === 'people' && <PeopleSheet session={session} />}
       {session.sheet === 'help' && <HelpSheet session={session} />}
