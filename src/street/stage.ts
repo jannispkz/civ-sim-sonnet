@@ -1,4 +1,5 @@
 import type { Earth } from '../shared/earth.ts';
+import type { Spot } from '../shared/geography.ts';
 import { mix } from '../shared/rng.ts';
 import type { ActRecord, PlaceContext } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
@@ -9,7 +10,7 @@ import type { StreetRegister } from './register.ts';
 export class Stage {
   readonly families: Families;
   readonly ground: Ground;
-  readonly walkers: Walker[];
+  readonly walkers: Walker[] = [];
   readonly people = new Map<string, Walker>();
   minute = 8 * 60 + 32;
   day = 0;
@@ -22,27 +23,38 @@ export class Stage {
     readonly place: PlaceContext,
     readonly earth: Earth,
     readonly register: StreetRegister,
-    follow?: string,
-    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[] } = {},
+    private readonly follow?: string,
+    /** `unpeopled` leaves the residents for `populate`, which can be run a few at a time. */
+    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[]; spot?: Spot; unpeopled?: boolean } = {},
   ) {
-    this.ground = new Ground(place, earth, kept.past);
+    this.ground = new Ground(place, earth, kept.past, kept.spot);
     this.families = kept.families ?? new Families(place.seed, earth);
     if (kept.acts) this.families.use(kept.acts);
     this.weather = conditions(place, earth);
     register.observe(place);
     // The acts of the world decide what people's lives are, and the register is brought into line with them.
     if (kept.acts) register.reconcile(this.families);
+    if (!kept.unpeopled) for (const _ of this.populate());
+  }
+  /** Gives the town its residents, yielding between handfuls. */
+  *populate(): Generator<void, void> {
+    const { place, register, follow } = this;
     const count = Math.max(0, Math.min(this.ground.capacity, Math.round(place.population)));
     const present = new Set(place.notables.map((n) => n.id));
     const existing = register.locals(place.cell, place.year).filter((p) => !p.notable || present.has(p.notable.id));
     const known = new Map(existing.map((p) => [p.id, p]));
     const all = this.families.residents(place, count).map((p) => known.get(p.id) ?? p);
+    yield;
     const ids = new Set(all.map((p) => p.id));
     const extra = existing.filter((p) => !ids.has(p.id));
     // Keep room for remembered households when a later census has a different age structure.
     const lives = [...all.filter((p) => p.notable), ...extra, ...all.filter((p) => !p.notable)].slice(0, count);
-    this.walkers = lives.map((p) => resident(p, this.families, this.ground, this.weather));
-    for (const w of this.walkers) this.people.set(w.p.id, w);
+    for (const p of lives) {
+      const w = resident(p, this.families, this.ground, this.weather);
+      this.walkers.push(w);
+      this.people.set(w.p.id, w);
+      if (this.walkers.length % 20 === 0) yield;
+    }
     if (follow) {
       const p = register.get(follow) ?? this.people.get(follow)?.p;
       if (p) this.select(p);

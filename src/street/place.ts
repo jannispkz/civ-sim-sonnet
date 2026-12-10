@@ -1,4 +1,5 @@
 import { BIOME_NAMES, type Earth } from '../shared/earth.ts';
+import type { Spot } from '../shared/geography.ts';
 import { cellLat } from '../shared/grid.ts';
 import { hashString, mix, roll } from '../shared/rng.ts';
 import type { ChronicleEvent, PlaceContext } from '../shared/world.ts';
@@ -224,12 +225,13 @@ export class Ground {
   stops: number[] = [];
   private cleared: { u: number; v: number; r: number }[] = [];
 
-  constructor(readonly place: PlaceContext, readonly earth: Earth, readonly past: Past = { reach: 0, burned: false }) {
+  /** `spot` is where the town stands on the map. Then the countryside round it is the map's own. */
+  constructor(readonly place: PlaceContext, readonly earth: Earth, readonly past: Past = { reach: 0, burned: false }, readonly spot?: Spot) {
     this.key = mix(hashString(place.seed), place.cell);
     this.biome = earth.biome[place.cell];
     this.rugged = earth.rugged[place.cell] / 255;
     const town = place.settlement;
-    this.layout = layoutFor(place.seed, place.cell, earth, town?.founded ?? 0, Boolean(place.transport.port || town?.port));
+    this.layout = layoutFor(place.seed, place.cell, earth, town?.founded ?? 0, Boolean(place.transport.port || town?.port), spot);
     this.style = styleFor(place.culture, earth, place.cell);
     this.water = this.layout.water;
     const seaside = this.layout.coasts.length > 0 || this.layout.island > 0;
@@ -259,6 +261,12 @@ export class Ground {
     this.spaceport = town?.spaceport ?? guess('rockets');
     this.paths = this.layout.pathsAt(this.rise);
     this.build();
+  }
+
+  /** How far out the town's own ground reaches before it is just country. */
+  get apron(): number {
+    if (!this.place.population && !this.ruined) return 0;
+    return Math.max(12, this.reach + (this.place.grows.length ? 12 : 7));
   }
 
   /**
@@ -767,10 +775,12 @@ export class Ground {
     }
     const forest = Math.min(0.93, Math.max(0.06, p.land.forest)) * (poisoned ? 0.2 : 1);
     const inside = p.population > 0 || this.ruined ? this.reach + (p.grows.length ? 9 : 1.5) : 0;
+    // On the map the woods further out belong to the country, which is drawn there.
+    const outside = this.spot ? this.apron : Infinity;
     for (let i = 0; i < 5400; i++) {
       const u = roll(this.key, i, 61) * 90 - 45, v = roll(this.key, i, 62) * 90 - 45;
       const d = Math.hypot(u, v);
-      if (d < inside || this.wet(u, v)) continue;
+      if (d < inside || d > outside || this.wet(u, v)) continue;
       const grove = 0.55 + Math.sin(u * 0.33) * Math.sin(v * 0.27) * 0.45;
       if (roll(this.key, i, 63) < forest * grove) this.add('tree', u, v);
       else if (i % 24 === 0) this.add('rock', u, v);

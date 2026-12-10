@@ -6,19 +6,20 @@ import { BranchBanner, Working } from './Branching.tsx';
 import { Herald, LayerBar, Legend, Masthead, Toolbar } from './Chrome.tsx';
 import { useMountEffect, useStore } from './hooks.ts';
 import { MapView } from './MapView.tsx';
+import { NearBar, NearNews, NearPerson } from './Near.tsx';
 import { PowerBar } from './Powers.tsx';
 import { SidePanel } from './Panels.tsx';
 import { StartScreen, Today, Tour } from './Screens.tsx';
 import type { Session, Shell } from './session.ts';
 import { HelpSheet, MenuSheet, PeopleSheet, StatsSheet } from './Sheets.tsx';
 import { Timeline } from './Timeline.tsx';
-import { StreetScreen } from './wiring.ts';
 
 /** What a key does. Returns false for keys that mean nothing here, which are left to the browser. */
 export function pressKey(shell: Shell, key: string): boolean {
   const session = shell.session;
-  if (!session || session.street || shell.progress) return false;
-  const camera = shell.map?.camera;
+  if (!session || shell.progress) return false;
+  const camera = shell.camera;
+  const near = session.near;
   const layer = Number(key);
   if (layer >= 1 && layer <= LAYERS.length) {
     session.setLayer(LAYERS[layer - 1]);
@@ -26,13 +27,22 @@ export function pressKey(shell: Shell, key: string): boolean {
   }
   switch (key.length === 1 ? key.toLowerCase() : key) {
     case ' ':
-      session.togglePause();
+      if (near.close) near.togglePause();
+      else session.togglePause();
       return true;
     case ',':
-      session.shiftPace(-1);
+    case '<':
+      if (near.close) near.setPace(near.pace - 1);
+      else session.shiftPace(-1);
       return true;
     case '.':
-      session.shiftPace(1);
+    case '>':
+      if (near.close) near.setPace(near.pace + 1);
+      else session.shiftPace(1);
+      return true;
+    case 'Enter':
+      if (!near.close) return false;
+      near.meet();
       return true;
     case 'c':
       session.toggleChronicle();
@@ -70,27 +80,27 @@ export function pressKey(shell: Shell, key: string): boolean {
     case 'Escape':
       return session.dismiss();
     case 'ArrowLeft':
-      camera?.panBy(-140, 0);
+      camera.panBy(-140, 0);
       return true;
     case 'ArrowRight':
-      camera?.panBy(140, 0);
+      camera.panBy(140, 0);
       return true;
     case 'ArrowUp':
-      camera?.panBy(0, -110);
+      camera.panBy(0, -110);
       return true;
     case 'ArrowDown':
-      camera?.panBy(0, 110);
+      camera.panBy(0, 110);
       return true;
     case '+':
     case '=':
-      camera?.zoomAt(...camera.focus, 1.7);
+      camera.zoomAt(...camera.focus, 1.7);
       return true;
     case '-':
     case '_':
-      camera?.zoomAt(...camera.focus, 1 / 1.7);
+      camera.zoomAt(...camera.focus, 1 / 1.7);
       return true;
     case '0':
-      camera?.flyTo(camera.lon, 18, camera.minScale);
+      camera.flyTo(camera.lon, 18, camera.minScale);
       return true;
   }
   return false;
@@ -98,25 +108,6 @@ export function pressKey(shell: Shell, key: string): boolean {
 
 function World({ session, shell }: { session: Session; shell: Shell }) {
   useStore(session.ui);
-  const street = session.street;
-  if (street) {
-    return (
-      <div class="street-holder">
-        <StreetScreen
-          earth={shell.earth}
-          history={session.history}
-          register={session.register}
-          cell={street.cell}
-          follow={street.follow}
-          followSomeone={street.meet}
-          onMove={(cell) => {
-            street.cell = cell;
-          }}
-          onExit={() => session.exitStreet()}
-        />
-      </div>
-    );
-  }
   return (
     <>
       <div class="top">
@@ -124,15 +115,18 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
         <div class="top-middle">
           <LayerBar session={session} />
           <Herald session={session} />
+          <NearNews session={session} />
           <BranchBanner session={session} />
         </div>
         <Toolbar session={session} />
       </div>
       {session.chronicleOpen && <Chronicle session={session} />}
       <SidePanel session={session} />
+      <NearPerson session={session} />
       <div class="foot">
         <Legend session={session} />
         <PowerBar session={session} />
+        <NearBar session={session} />
         <Timeline session={session} />
       </div>
       {session.sheet === 'stats' && <StatsSheet session={session} />}

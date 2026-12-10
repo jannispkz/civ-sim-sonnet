@@ -34,8 +34,9 @@ You need [Bun](https://bun.sh) and a browser with WebGL2. `bun run build` writes
 
 ## Zoom all the way in
 
-Keep zooming into a peopled place and you arrive on its street. Click anyone and follow them through
-the day: sleep, meals, the walk or the train to work, the market, the evening at home.
+Keep zooming into a peopled place and little houses and people appear on the map itself, growing as
+you come closer. Drag from town to town across the country. Click anyone and follow them through the
+day: sleep, meals, the walk or the train to work, the market, the evening at home.
 
 <table>
   <tr>
@@ -87,8 +88,8 @@ calendar at all, where some peoples are still riding horses in 2026.
 | Move and zoom the map | Drag, scroll, arrows, `+`, `-`, `0` for the whole world |
 | See the planet | Zoom out past the whole world; drag to spin it, zoom in to unroll the map again |
 | Change what the map shows | `1` to `7`: natural, political, population, faith, culture, wealth, night |
-| Go down to a street | Keep zooming into a peopled place, or "Follow someone here" |
-| Follow anyone on Earth | `F` |
+| See houses and people | Keep zooming into a peopled place; zoom out to leave them |
+| Follow someone | Click them, "Follow someone here" on a place, or `F` for anyone on Earth |
 | Read the history | `C` chronicle, `S` statistics, `P` people you follow |
 | Use your powers | `G` |
 | Look back in time | Drag the timeline, or `[` and `]`; `End` returns to the present |

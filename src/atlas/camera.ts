@@ -10,7 +10,11 @@
 import { FLAT, project, unproject, type Globe, type Projected } from './globe.ts';
 
 /** Screen pixels per degree of latitude when a region a few cells across fills the view. */
-export const MAX_SCALE = 1000;
+export const ATLAS_SCALE = 1000;
+/** The closest the view goes, where one person stands tall enough to be picked out. */
+export const MAX_SCALE = 70000;
+/** How much a long flight close to the ground pulls back on the way (van Wijk and Nuij's rho). */
+const RHO = 1.42;
 /** Where the planet is whole, as a share of the scale of the whole flat world. */
 const GLOBE_AT = 0.55;
 /** The farthest out the planet can be pushed, as a share of where it is whole. */
@@ -44,6 +48,36 @@ interface Flight {
   duration: number;
   /** How far to pull back on the way, in powers of two. */
   lift: number;
+  /** Close to the ground the flight keeps the speed on screen even: see `sweep`. */
+  sweep: Sweep | null;
+}
+
+/** At a share of the flight: how far along the way, and the log2 of the scale. */
+type Sweep = (t: number) => [number, number];
+
+/**
+ * A pan and zoom that looks equally quick all the way (van Wijk and Nuij). `w` is the width of the
+ * view in degrees and `far` the way to go, also in degrees. Returns the path and its length.
+ */
+function sweep(w0: number, w1: number, far: number, width: number): { at: Sweep; length: number } {
+  const rho2 = RHO * RHO;
+  if (far < w0 * 1e-6) {
+    const length = Math.abs(Math.log(w1 / w0)) / RHO;
+    return { at: (t) => [t, Math.log2(width / (w0 * (w1 / w0) ** t))], length };
+  }
+  const b = (w: number, sign: number) => (w1 * w1 - w0 * w0 + sign * rho2 * rho2 * far * far) / (2 * w * rho2 * far);
+  const r = (v: number) => -Math.asinh(v);
+  const r0 = r(b(w0, 1));
+  const r1 = r(b(w1, -1));
+  const length = (r1 - r0) / RHO;
+  return {
+    at: (t) => {
+      const s = t * length;
+      const along = ((w0 / rho2) * (Math.cosh(r0) * Math.tanh(RHO * s + r0) - Math.sinh(r0))) / far;
+      return [along, Math.log2((width * Math.cosh(RHO * s + r0)) / (w0 * Math.cosh(r0)))];
+    },
+    length,
+  };
 }
 
 export class Camera {
@@ -55,6 +89,10 @@ export class Camera {
   height = 720;
   /** Parts of the view covered by panels; flights centre on what is left. */
   inset: Inset = { top: 0, right: 0, bottom: 0, left: 0 };
+  /** The closest the view may go now. Lowered while the past is on show. */
+  ceiling = MAX_SCALE;
+  /** The place the view stays on while it moves, or null. A drag, a pan or a flight lets it go. */
+  tracked: { lon: number; lat: number } | null = null;
 
   private goal = 4;
   private anchor: { x: number; y: number; lon: number; lat: number } | null = null;
@@ -138,8 +176,8 @@ export class Camera {
     this.height = Math.max(1, height);
     // The planet stays as far along as it was; the flat map never turns into one by itself.
     const keep = (scale: number): number => (scale < before * 0.999 ? (scale / before) * this.minScale : Math.max(scale, this.minScale));
-    this.goal = clamp(keep(this.goal), this.outerScale, MAX_SCALE);
-    this.scale = clamp(keep(this.scale), this.outerScale, MAX_SCALE);
+    this.goal = clamp(keep(this.goal), this.outerScale, this.ceiling);
+    this.scale = clamp(keep(this.scale), this.outerScale, this.ceiling);
     this.settle();
   }
 
@@ -218,6 +256,9 @@ export class Camera {
     if (!this.anchor) return;
     const dx = x - this.anchor.x;
     const dy = y - this.anchor.y;
+    // A press that wavers a pixel or two is still a click.
+    if (this.tracked && Math.hypot(dx, dy) > 3) this.tracked = null;
+    if (this.tracked) return;
     if (dt > 0) {
       // Blend, so that one jittery pointer event does not decide the throw.
       const k = Math.min(1, dt / 0.05);
@@ -259,7 +300,9 @@ export class Camera {
   zoomAt(x: number, y: number, factor: number): void {
     this.flight = null;
     this.velocity = { x: 0, y: 0 };
-    const goal = clamp(this.goal * factor, this.outerScale, MAX_SCALE);
+    const goal = clamp(this.goal * factor, this.outerScale, this.ceiling);
+    // Zooming keeps whoever is followed where they are on screen.
+    if (this.tracked) [x, y] = this.toScreen(this.tracked.lon, this.tracked.lat);
     this.zoomed = { at: this.clock, out: factor < 1 };
     // A zoom in from the planet carries on holding its place until it has caught up with it.
     if (this.planet || goal < this.minScale * 0.999 || (factor > 1 && this.turn)) {
@@ -288,13 +331,30 @@ export class Camera {
   }
   private zoomAnchor: { x: number; y: number; lon: number; lat: number } | null = null;
 
-  /** The last zoom request reached the closest view; more wheel from here dives into a street. */
-  get atClosest(): boolean {
-    return this.goal >= MAX_SCALE * 0.999;
+  /** Keeps the view on a place that moves, easing it to the focus. Call it every frame. */
+  track(lon: number, lat: number, dt: number): void {
+    this.tracked = { lon, lat };
+    if (this.flight || this.planet) return;
+    const [x, y] = this.toScreen(lon, lat);
+    const [fx, fy] = this.focus;
+    const left = Math.exp(-dt * 7);
+    if (Math.hypot(x - fx, y - fy) < 0.5) return;
+    this.zoomAnchor = null;
+    this.pin(lon, lat, fx + (x - fx) * left, fy + (y - fy) * left);
+  }
+
+  /** Brings the view no closer than a scale until told otherwise. */
+  limit(ceiling: number): void {
+    this.ceiling = ceiling;
+    if (this.goal <= ceiling && this.scale <= ceiling) return;
+    const [x, y] = this.focus;
+    const [lon, lat] = this.toWorld(x, y);
+    this.flyTo(lon, lat, ceiling, 0.7);
   }
 
   panBy(dx: number, dy: number): void {
     this.flight = null;
+    this.tracked = null;
     this.aim = this.turn = null;
     if (this.planet) return this.spin(-dx, -dy);
     const [lon, lat] = this.toWorld(this.width / 2 + dx, this.height / 2 + dy);
@@ -307,7 +367,8 @@ export class Camera {
   }
 
   flyTo(lon: number, lat: number, scale = this.scale, seconds = 1.6): void {
-    const target = clamp(scale, this.outerScale, MAX_SCALE);
+    const target = clamp(scale, this.outerScale, this.ceiling);
+    this.tracked = null;
     this.velocity = { x: 0, y: 0 };
     this.zoomAnchor = null;
     this.aim = this.turn = null;
@@ -321,7 +382,7 @@ export class Camera {
     const fromLat = this.planet ? (this.want ?? this.lat) : this.lat;
     const dLon = wrapLon(toLon - this.lon);
     const pixels = Math.hypot(dLon * this.scaleX, (toLat - fromLat) * this.px);
-    const lift = clamp(Math.log2(pixels / Math.max(this.width, this.height) + 1), 0, 4);
+    let lift = clamp(Math.log2(pixels / Math.max(this.width, this.height) + 1), 0, 4);
     this.goal = target;
     if (seconds <= 0) {
       this.scale = target;
@@ -332,7 +393,20 @@ export class Camera {
       if (!far) this.want = null;
       return;
     }
-    this.flight = { from: [this.lon, fromLat, Math.log2(this.scale)], to: [this.lon + dLon, toLat, Math.log2(target)], start: this.clock, duration: seconds * (1 + lift * 0.25), lift };
+    let duration = seconds * (1 + lift * 0.25);
+    let close: Sweep | null = null;
+    if (!this.planet && !far && Math.max(this.scale, target) > ATLAS_SCALE) {
+      const path = sweep(this.width / this.scale, this.width / target, Math.hypot(dLon * Camera.stretch(ATLAS_SCALE, toLat), toLat - fromLat), this.width);
+      close = path.at;
+      duration = clamp(path.length * 0.4, Math.min(seconds, 0.7), 4.5);
+      lift = 0;
+    }
+    this.flight = { from: [this.lon, fromLat, Math.log2(this.scale)], to: [this.lon + dLon, toLat, Math.log2(target)], start: this.clock, duration, lift, sweep: close };
+  }
+
+  /** On the way somewhere by itself. */
+  get flying(): boolean {
+    return this.flight !== null;
   }
 
   get moving(): boolean {
@@ -367,9 +441,10 @@ export class Camera {
       const e = t * t * t * (t * (6 * t - 15) + 10);
       // A flight between two places on the flat map stays on it.
       const floor = Math.min(f.from[2], f.to[2], Math.log2(this.minScale));
-      this.scale = 2 ** Math.max(floor, f.from[2] + (f.to[2] - f.from[2]) * e - f.lift * Math.sin(Math.PI * e));
-      this.want = f.from[1] + (f.to[1] - f.from[1]) * e;
-      this.lon = f.from[0] + (f.to[0] - f.from[0]) * e;
+      const [along, zoom] = f.sweep && t < 1 ? f.sweep(e) : [e, f.from[2] + (f.to[2] - f.from[2]) * e - f.lift * Math.sin(Math.PI * e)];
+      this.scale = 2 ** Math.max(floor, zoom);
+      this.want = f.from[1] + (f.to[1] - f.from[1]) * along;
+      this.lon = f.from[0] + (f.to[0] - f.from[0]) * along;
       this.settle();
       if (t >= 1) {
         this.flight = null;
@@ -428,11 +503,12 @@ export class Camera {
 
   set view(v: { lon: number; lat: number; scale: number }) {
     this.flight = null;
+    this.tracked = null;
     this.zoomAnchor = null;
     this.aim = this.turn = null;
     this.zoomed = null;
     this.velocity = { x: 0, y: 0 };
-    this.scale = this.goal = clamp(v.scale > 0 ? v.scale : this.minScale, this.outerScale, MAX_SCALE);
+    this.scale = this.goal = clamp(v.scale > 0 ? v.scale : this.minScale, this.outerScale, this.ceiling);
     this.want = null;
     this.lat = v.lat;
     this.lon = v.lon;

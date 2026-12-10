@@ -3,9 +3,10 @@
  * page; a `Session` is one world being watched. Components read these and call their methods.
  */
 import type { AtlasMap } from '../atlas/map.ts';
-import { MAX_SCALE, wrapLon } from '../atlas/camera.ts';
+import { ATLAS_SCALE, Camera, MAX_SCALE, wrapLon } from '../atlas/camera.ts';
 import type { Layer, Rgb } from '../atlas/layers.ts';
 import type { Earth } from '../shared/earth.ts';
+import { geographyOf } from '../shared/geography.ts';
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
@@ -17,7 +18,7 @@ import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type Bar
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
-import { alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
+import { APPEAR, NearView, alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
 export class Store {
@@ -94,14 +95,13 @@ export class Session {
   card: { kind: CardKind; id: number } | null = null;
   /** Set while the past is on show. */
   replay: { year: number } | null = null;
-  street: { cell: number; follow?: string; meet: boolean; view: { lon: number; lat: number; scale: number }; pace: Pace } | null = null;
+  /** The houses and people that show as the map comes close. */
+  readonly near: NearView;
   tour: number | null = null;
   today = false;
   sawToday = false;
   /** A turning point that just happened, shown for a few seconds. */
   herald: ChronicleEvent | null = null;
-  /** Zooming in past the closest view of a peopled place: 0 to 1 until the street opens. */
-  dive: { cell: number; name: string; progress: number } | null = null;
   /** The least importance the chronicle lists. */
   filter: Importance = 2;
   savedAt = 0;
@@ -129,6 +129,12 @@ export class Session {
   acting = false;
 
   private lastPace: Pace = 'watch';
+  /** The pace history goes back to once the view is up from among the people. */
+  private heldPace: Pace = 'paused';
+  /** Time is already held for the people, on the way down to them or there. */
+  private held = false;
+  /** What the panels last knew of the close view. */
+  private nearMark = '';
   private paceBeforeReplay: Pace = 'paused';
   private savedYear = NaN;
   private saveRun: Promise<boolean> | null = null;
@@ -138,7 +144,6 @@ export class Session {
   private replayWanted: Keyframe | null = null;
   private replayBusy = false;
   private heraldTimer: ReturnType<typeof setTimeout> | undefined;
-  private diveTimer: ReturnType<typeof setTimeout> | undefined;
   private autosave: ReturnType<typeof setInterval> | undefined;
   private salt = 0;
   private lookups: { of: WorldSnapshot | null; polities: Map<number, PolityInfo>; cities: Map<number, CityInfo>; faiths: Map<number, FaithInfo>; cultures: Map<number, CultureInfo> } = {
@@ -192,6 +197,18 @@ export class Session {
       this.savedAt = saved.meta.savedAt;
       this.savedYear = saved.meta.year;
     }
+    this.near = new NearView({
+      earth: shell.earth,
+      camera: shell.camera,
+      history,
+      register,
+      shown: () => this.shown,
+      layer: () => this.layer,
+      past: () => this.replay !== null,
+      cityAt: (cell) => this.cityAt(cell),
+      closeChanged: (close) => this.onClose(close),
+      changed: () => this.onNear(),
+    });
     this.absorb(history.events, false);
     this.ui.subscribe(() => this.markAim());
     // The followed lives this world was given (a branch gets its parent's) are what its acts make them.
@@ -207,8 +224,8 @@ export class Session {
     if (map) {
       map.setLayer(this.layer);
       map.setWorld(this.shown);
-      if (saved) map.camera.view = saved.data.view;
     }
+    if (saved) shell.camera.view = saved.data.view;
   }
 
   get map(): AtlasMap | null {
@@ -250,6 +267,7 @@ export class Session {
       if (!this.replay) {
         this.show(this.live);
         this.refreshPlace();
+        this.near.worldChanged();
       }
       this.world.emit();
     }
@@ -266,11 +284,11 @@ export class Session {
     this.clock.emit();
   }
 
-  /** The first time history gets to today it is said so, once, and never over a street. */
+  /** The first time history gets to today it is said so, once, and never over someone's day. */
   private reachToday(): void {
-    if (!this.status.finished || this.sawToday || this.street) return;
+    if (!this.status.finished || this.sawToday || this.held) return;
     this.sawToday = true;
-    // A world that got there and ran on while a street was open has left that day behind.
+    // A world that got there and ran on while the view was among the people has left that day behind.
     this.today = this.status.year < TODAY + 1;
     this.ui.emit();
     void this.save();
@@ -289,10 +307,12 @@ export class Session {
       }
       // At speed a great many things happen at once; a handful of ripples says enough.
       if (fresh && !this.replay && event.act && event.cell >= 0) {
-        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), GROUP_RGB[event.group ?? 'wrath'], true);
+        const at = this.spot(event.cell);
+        this.map?.ripple(at.lon, at.lat, GROUP_RGB[event.group ?? 'wrath'], true);
       } else if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
         ripples++;
-        this.map?.ripple(cellLon(event.cell), cellLat(event.cell), EVENT_COLORS[event.kind] ?? GOLD);
+        const at = this.spot(event.cell);
+        this.map?.ripple(at.lon, at.lat, EVENT_COLORS[event.kind] ?? GOLD);
       }
     }
     if (fresh && herald && !this.replay && (herald.act || (!this.herald?.act && (!this.herald?.fork || herald.fork)))) {
@@ -347,8 +367,20 @@ export class Session {
     return this.replay ? this.replay.year : this.status.year;
   }
 
+  /** Where a cell is on the map: at its town, or close up where its few houses stand. */
+  private spot(cell: number): { lon: number; lat: number } {
+    const city = this.cityAt(cell);
+    if (!city && this.shell.camera.px < APPEAR) return { lon: cellLon(cell), lat: cellLat(cell) };
+    return geographyOf(this.shell.earth).townSpot(cell, city?.id ?? cell + 1_000_000);
+  }
+
   setPace(pace: Pace): void {
     if (this.replay) this.leaveReplay(false);
+    // Among the people, time is theirs. The pace asked for is taken up again on the way out.
+    if (this.held) {
+      this.heldPace = pace;
+      return;
+    }
     if (pace !== 'paused') {
       this.lastPace = pace;
       if (this.today) {
@@ -383,6 +415,61 @@ export class Session {
   setLayer(layer: Layer): void {
     this.layer = layer;
     this.map?.setLayer(layer);
+    this.ui.emit();
+  }
+
+  /** History stands still from here, and takes its pace back later. */
+  private hold(): void {
+    if (this.held) return;
+    this.held = true;
+    this.heldPace = this.status.pace;
+    this.history.setPace('paused');
+    this.status = { ...this.history.status };
+  }
+
+  private release(): void {
+    if (!this.held) return;
+    this.held = false;
+    // Time may have passed down there; the present is whatever the history says now.
+    this.live = this.history.snapshot;
+    if (this.replay) this.paceBeforeReplay = this.heldPace;
+    else {
+      this.show(this.live);
+      this.history.setPace(this.heldPace);
+    }
+    this.status = { ...this.history.status };
+    this.placeAskedAt = 0;
+    this.refreshPlace();
+    this.world.emit();
+    this.clock.emit();
+    this.reachToday();
+    void this.save();
+  }
+
+  /** The view came down among the people, or went up again. */
+  private onClose(close: boolean): void {
+    if (close) {
+      this.hold();
+      this.today = false;
+      this.clock.emit();
+    } else this.release();
+    this.ui.emit();
+  }
+
+  /** Someone is followed, let go or sought: the panels make room. */
+  private onNear(): void {
+    const following = this.near.following;
+    // A visit called off on the way leaves time as it was.
+    if (this.held && !this.near.busy && !this.near.close) this.release();
+    const mark = `${following?.p.id ?? ''}:${this.near.busy}`;
+    if (mark === this.nearMark) return;
+    this.nearMark = mark;
+    if (following && (this.selection || this.card)) {
+      this.selection = null;
+      this.card = null;
+      this.map?.setSelection(null);
+    }
+    this.applyInsets();
     this.ui.emit();
   }
 
@@ -452,17 +539,16 @@ export class Session {
   }
 
   flyTo(lon: number, lat: number, scale?: number): void {
-    const camera = this.map?.camera;
-    if (!camera) return;
+    const camera = this.shell.camera;
     camera.flyTo(lon, lat, scale ?? Math.max(camera.scale, 26));
   }
 
   /** Flies to where something in the chronicle happened and marks the spot. */
   visit(event: ChronicleEvent): void {
     if (event.cell < 0) return;
-    const lon = cellLon(event.cell);
-    const lat = cellLat(event.cell);
-    this.flyTo(lon, lat, Math.max(this.map?.camera.scale ?? 0, 34));
+    const { lon, lat } = this.spot(event.cell);
+    // Near enough to see where it happened, and no closer: it may be a long way from here.
+    this.flyTo(lon, lat, Math.min(ATLAS_SCALE / 4, Math.max(this.shell.camera.scale, 34)));
     this.map?.ripple(lon, lat, EVENT_COLORS[event.kind] ?? GOLD);
     this.map?.setSelection({ lon, lat });
     this.selection = null;
@@ -475,8 +561,8 @@ export class Session {
   showOnMap(kind: CardKind, id: number): void {
     const extent = this.extent(kind, id);
     this.setLayer(kind === 'state' ? 'political' : kind);
-    const camera = this.map?.camera;
-    if (!extent || !camera) return;
+    const camera = this.shell.camera;
+    if (!extent) return;
     const room = Math.min(camera.width - camera.inset.left - camera.inset.right, camera.height - camera.inset.top - camera.inset.bottom);
     camera.flyTo(extent.lon, extent.lat, Math.min(90, Math.max(camera.minScale, (room * 0.8) / extent.span)));
   }
@@ -484,6 +570,7 @@ export class Session {
   // ---------------------------------------------------------------- places and cards
 
   select(cell: number, lon = cellLon(cell), lat = cellLat(cell)): void {
+    this.near.unfollow();
     this.selection = { cell, lon, lat, place: null };
     this.card = null;
     this.map?.setSelection({ lon, lat });
@@ -496,7 +583,7 @@ export class Session {
   selectCity(city: CityInfo, fly = true): void {
     const at = this.map?.cityPlace(city.id) ?? { lon: cellLon(city.cell), lat: cellLat(city.cell) };
     this.select(city.cell, at.lon, at.lat);
-    if (fly) this.flyTo(at.lon, at.lat, Math.max(this.map?.camera.scale ?? 0, 60));
+    if (fly) this.flyTo(at.lon, at.lat, Math.max(this.shell.camera.scale, 60));
   }
 
   clearSelection(): void {
@@ -523,6 +610,7 @@ export class Session {
 
   openCard(kind: CardKind, id: number): void {
     if (id <= 0) return;
+    this.near.unfollow();
     this.card = { kind, id };
     this.applyInsets();
     this.ui.emit();
@@ -553,10 +641,10 @@ export class Session {
 
   /** Tells the map which part of it the panels leave free, so that flights end in the open. */
   applyInsets(): void {
-    const camera = this.map?.camera;
-    if (!camera) return;
+    const camera = this.shell.camera;
     const narrow = camera.width < 1100;
-    camera.inset = { top: 56, bottom: 92, left: this.chronicleOpen && !narrow ? 350 : 0, right: (this.selection || this.card) && !narrow ? 372 : 0 };
+    const beside = this.selection || this.card || this.near?.following || this.near?.busy;
+    camera.inset = { top: 56, bottom: 92, left: this.chronicleOpen && !narrow ? 350 : 0, right: beside && !narrow ? 372 : 0 };
   }
 
   /** Closes the topmost thing that is open. Returns whether there was one. */
@@ -567,6 +655,7 @@ export class Session {
     else if (this.sheet) this.sheet = null;
     else if (this.card) this.card = null;
     else if (this.selection) return this.clearSelection(), true;
+    else if (this.near.following) return this.near.unfollow(), true;
     else if (this.replay) return this.leaveReplay(true), true;
     else if (this.powersOpen) this.powersOpen = false;
     else if (this.chronicleOpen) this.chronicleOpen = false;
@@ -578,9 +667,9 @@ export class Session {
 
   // ---------------------------------------------------------------- powers
 
-  /** Whether the user may use a power now: not in the past, and not with a street open. */
+  /** Whether the user may use a power now: not in the past. */
   get canAct(): boolean {
-    return !this.replay && !this.street;
+    return !this.replay;
   }
 
   /** Why the powers are off, in words, or null. */
@@ -589,7 +678,6 @@ export class Session {
   }
 
   togglePowers(): void {
-    if (this.street) return;
     this.powersOpen = !this.powersOpen;
     if (!this.powersOpen) this.clearPower();
     this.ui.emit();
@@ -803,6 +891,9 @@ export class Session {
       this.history.setPace('paused');
       this.status = { ...this.history.status };
       if (this.selection) this.selection.place = null;
+      // The past is kept only as a map: the view comes up out of the towns to see it.
+      this.near.unfollow();
+      this.shell.camera.limit(ATLAS_SCALE);
     }
     this.replay = { year };
     const frame = this.keyframes.nearest(year);
@@ -855,6 +946,7 @@ export class Session {
     if (!this.replay) return;
     this.replay = null;
     this.replayWanted = null;
+    this.shell.camera.limit(MAX_SCALE);
     this.show(this.live);
     if (resume && this.paceBeforeReplay !== 'paused') {
       this.history.setPace(this.paceBeforeReplay);
@@ -862,6 +954,7 @@ export class Session {
     }
     this.placeAskedAt = 0;
     this.refreshPlace();
+    this.near.worldChanged();
     this.world.emit();
     this.clock.emit();
     this.chronicle.emit();
@@ -870,85 +963,37 @@ export class Session {
 
   // ---------------------------------------------------------------- people
 
-  /** Opens the street level in a cell, with history paused. `meet` follows someone at once. */
-  enterStreet(cell: number, follow?: string, meet = false): void {
-    if (this.street) return;
+  /** Gets ready to go and meet people: out of the past, and nothing else in the way. */
+  private setOut(): void {
     this.leaveReplay(false);
+    this.hold();
     this.clearPower();
-    const pace = this.status.pace;
-    this.history.setPace('paused');
-    this.status = { ...this.history.status };
-    this.street = { cell, follow, meet, pace, view: this.map?.camera.view ?? { lon: cellLon(cell), lat: cellLat(cell), scale: MAX_SCALE } };
-    this.dive = null;
+    this.clearSelection();
     this.sheet = null;
     this.today = false;
-    if (this.map) this.map.motion = 0;
-    this.clock.emit();
     this.ui.emit();
   }
 
-  /** Comes back to the map exactly as it was left. */
-  exitStreet(): void {
-    const street = this.street;
-    if (!street) return;
-    this.street = null;
-    if (this.map) {
-      this.map.motion = 1;
-      this.map.camera.view = street.view;
-      this.map.setWorld(this.history.snapshot);
-    }
-    // The street may have skipped years; the present is whatever the history says now.
-    this.live = this.shown = this.history.snapshot;
-    this.history.setPace(street.pace);
-    this.status = { ...this.history.status };
-    this.placeAskedAt = 0;
-    this.refreshPlace();
-    this.world.emit();
-    this.clock.emit();
-    this.ui.emit();
-    this.reachToday();
-    void this.save();
+  /** Flies down to a place and follows someone there. */
+  meet(cell: number): void {
+    this.setOut();
+    this.near.go(cell, { meet: true });
   }
 
-  /** Picks a peopled place anywhere, flies there and opens its street. */
+  /** Flies to a person followed before, wherever their life has taken them. */
+  seek(id: string): void {
+    // Someone this world does not know cannot be visited, and nothing is held for it.
+    if (!this.register.followed().some((p) => p.id === id)) return;
+    this.setOut();
+    void this.near.seek(id);
+  }
+
+  /** Picks a peopled place anywhere, flies there and follows someone. */
   async followAnyone(): Promise<void> {
-    if (this.street) return;
-    this.leaveReplay(false);
-    this.sheet = null;
-    this.ui.emit();
+    this.setOut();
     const cell = await this.history.somewhere(Date.now() + this.salt++);
-    if (this.closed || this.street) return;
-    const camera = this.map?.camera;
-    if (!camera) return this.enterStreet(cell, undefined, true);
-    camera.flyTo(cellLon(cell), cellLat(cell), 420, 2.4);
-    setTimeout(() => {
-      if (!this.closed) this.enterStreet(cell, undefined, true);
-    }, 2500);
-  }
-
-  /** Called while the wheel turns inward at the closest view. Enough of it opens the street. */
-  push(amount: number, cell: number): void {
-    if (this.street) return;
-    const people = this.shown.cells.population[cell];
-    if (!(people >= 1)) {
-      this.dive = null;
-      this.ui.emit();
-      return;
-    }
-    const before = this.dive?.cell === cell ? this.dive.progress : 0;
-    const progress = before + amount;
-    clearTimeout(this.diveTimer);
-    if (progress >= 1) {
-      this.dive = null;
-      this.enterStreet(cell);
-      return;
-    }
-    this.dive = { cell, name: this.cityAt(cell)?.name ?? '', progress };
-    this.diveTimer = setTimeout(() => {
-      this.dive = null;
-      this.ui.emit();
-    }, 1600);
-    this.ui.emit();
+    if (this.closed) return;
+    this.near.go(cell, { meet: true });
   }
 
   // ---------------------------------------------------------------- saving
@@ -988,7 +1033,7 @@ export class Session {
       const meta = this.meta;
       const world = {
         meta,
-        data: { id: this.id, history, register: this.register.serialize(), series, view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
+        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.layer, sawToday: this.sawToday },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
       };
@@ -1022,18 +1067,19 @@ export class Session {
     this.closed = true;
     clearInterval(this.autosave);
     clearTimeout(this.heraldTimer);
-    clearTimeout(this.diveTimer);
+    this.near.dispose();
+    this.shell.camera.tracked = null;
+    this.shell.camera.ceiling = MAX_SCALE;
     this.unsubscribe();
     this.unhand();
     this.uncount?.();
     this.unregister();
     this.history.dispose();
+    this.shell.camera.inset = { top: 0, right: 0, bottom: 0, left: 0 };
     const map = this.map;
     if (map) {
-      map.motion = 1;
       map.setSelection(null);
       map.setAim([], GOLD);
-      map.camera.inset = { top: 0, right: 0, bottom: 0, left: 0 };
     }
   }
 }
@@ -1041,6 +1087,8 @@ export class Session {
 /** The page: the planet, the saved worlds, the map, and the world being watched if there is one. */
 export class Shell {
   readonly store = new Store();
+  /** The one view of the Earth, which the map draws and the close view stands on. */
+  readonly camera = new Camera();
   map: AtlasMap | null = null;
   session: Session | null = null;
   worlds: WorldMeta[] = [];
@@ -1086,7 +1134,7 @@ export class Shell {
       const name = seed.trim() || 'hearth';
       const history = await this.sources.createHistoryClient({ seed: name, mode });
       const session = new Session(this, history, this.sources.createRegister(name), null);
-      this.map?.camera.flyTo(18, 22, this.map.camera.minScale * 1.02, 0);
+      this.camera.flyTo(18, 22, this.camera.minScale * 1.02, 0);
       return session;
     });
   }
@@ -1140,6 +1188,8 @@ export class Shell {
     session.close();
     this.session = null;
     this.map?.setWorld(emptyWorld(session.live));
+    // An Earth with nobody on it has nothing to show close up.
+    if (this.camera.scale > ATLAS_SCALE / 4) this.camera.flyTo(this.camera.lon, this.camera.lat, this.camera.minScale * 1.02, 0);
     await this.refresh();
   }
 

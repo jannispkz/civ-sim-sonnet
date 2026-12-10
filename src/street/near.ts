@@ -1,0 +1,911 @@
+/**
+ * The close view: houses and people standing on the map itself. It has no screen and no camera of
+ * its own. As the map's camera comes down it paints the country and the towns in view, a little each
+ * frame, into one picture the map lays over itself, and it keeps the clock by which people live.
+ */
+import type { Camera } from '../atlas/camera.ts';
+import { wrapLon } from '../atlas/camera.ts';
+import { landAt, snowOver } from '../atlas/ground.ts';
+import type { Layer } from '../atlas/layers.ts';
+import { townReach } from '../atlas/scene.ts';
+import { BIOME_NAMES, type Earth } from '../shared/earth.ts';
+import { ART_PER_DEGREE, fromArt, type Geography, geographyOf, type Spot, squash } from '../shared/geography.ts';
+import { cellAt, cellIndex, cellX, cellY, distanceKm } from '../shared/grid.ts';
+import { mix, roll } from '../shared/rng.ts';
+import type { Register } from '../shared/street.ts';
+import type { ActResult, CityInfo, FateKind, HistoryClient, PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import { Countryside, type Sprawl } from './countryside.ts';
+import { planDay, position, type Walker } from './day.ts';
+import { PLAN_NAMES } from './layout.ts';
+import { ageAt, deadAt, Families, type Life, livesAt } from './lives.ts';
+import { LANDMARK_NAMES } from './monuments.ts';
+import { pastOf, townLine, yearDays } from './place.ts';
+import type { StreetRegister } from './register.ts';
+import { TownArt } from './renderer.ts';
+import { Stage } from './stage.ts';
+import { canvas } from './terrain.ts';
+import { nextTarget, SPEEDS, stepAt, yearsPerSecond } from './time.ts';
+
+/** Camera scales (screen pixels per degree): towns are got ready, begin to show, and have fully come. */
+const PREPARE = 1600;
+export const APPEAR = 2400;
+const SOLID = 5600;
+/** From here people can be told apart and the time controls appear; and where they go again. */
+export const CLOSE = 7600;
+const AWAY = 6200;
+/** Where "follow someone" comes down to. */
+export const FOLLOW_SCALE = 48000;
+/** The most towns kept painted. */
+const KEPT = 26;
+/** Milliseconds a frame may spend painting towns and country. */
+const BUDGET = 6;
+
+export interface NearHost {
+  readonly earth: Earth;
+  readonly camera: Camera;
+  readonly history: HistoryClient;
+  readonly register: Register;
+  /** The world on show, which is the past while the timeline is dragged back. */
+  shown(): WorldSnapshot;
+  layer(): Layer;
+  past(): boolean;
+  cityAt(cell: number): CityInfo | undefined;
+  /** The view came down among the people, or went up again. */
+  closeChanged(close: boolean): void;
+  /** Something the panels show has changed. */
+  changed(): void;
+}
+
+export interface Picture {
+  image: HTMLCanvasElement;
+  /** How strongly it lies over the map, 0 to 1. */
+  alpha: number;
+  /** Nothing of the map under it can be seen. */
+  opaque: boolean;
+}
+
+interface Town {
+  cell: number;
+  spot: Spot;
+  stage: Stage | null;
+  art: TownArt | null;
+  /** When it first showed, for fading in. */
+  born: number;
+  /** What history said of the place when this was built. */
+  said: string;
+  /** The change of the world it was last checked against, and when it was last asked about. */
+  seen: number;
+  asked: number;
+  waiting: boolean;
+  job: Generator<void, void> | null;
+  /** The frame it was last in view. */
+  used: number;
+}
+
+export interface Notice {
+  id: number;
+  year: number;
+  text: string;
+  until: number;
+}
+
+export interface Caption {
+  title: string;
+  line: string;
+  weather: string;
+  sky: string;
+  trouble: string;
+  /** Someone lives here to be followed. */
+  peopled: boolean;
+}
+
+interface Target {
+  cell: number;
+  follow?: string;
+  meet: boolean;
+}
+
+const smooth = (a: number, b: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Open country with people in it has no town to name its spot by. */
+const hamlet = (cell: number) => 1_000_000 + cell;
+
+/** What of a place changes how it looks or who lives there. */
+function said(place: PlaceContext, acts: number): string {
+  const s = place.settlement;
+  const about = (n: number) => Math.round(Math.log(Math.max(1, n)) * 40);
+  return JSON.stringify([
+    Math.floor(place.year),
+    acts,
+    about(place.population),
+    s && [s.id, s.name, about(s.population), s.kind, s.ruined, s.walled, s.port, s.capital, s.seawall, s.afloat, s.arcology, s.spaceport, s.scorched],
+    place.techniques.length,
+    place.strife,
+    place.wild,
+    place.future?.flooded.toFixed(2),
+    place.faith?.id,
+    place.culture.id,
+    place.polity?.id,
+    place.transport,
+    place.notables.map((n) => n.id),
+  ]);
+}
+
+export class NearView {
+  /** Down among the people: history holds still but for the time controls. */
+  close = false;
+  /** Which of `SPEEDS` time passes at, while close. */
+  pace = 1;
+  private resume = 1;
+  /** Minute of the day, and the date on show in years. */
+  minute = 8 * 60 + 32;
+  date: number;
+  failure = '';
+  notices: Notice[] = [];
+  /** The date when the view last came down among the people. */
+  arrived = 0;
+  private readonly listeners = new Set<() => void>();
+  /** Whom the view is following, with the town they were found in. */
+  following: { cell: number; stage: Stage; p: Life } | null = null;
+  /** The view stays on them as they move. */
+  tracking = false;
+  /** On the way somewhere to meet someone. */
+  private target: Target | null = null;
+
+  private readonly towns = new Map<number, Town>();
+  private families: Families;
+  private readonly geography: Geography;
+  private country: Countryside | null = null;
+  private image: HTMLCanvasElement | null = null;
+  private visible: Town[] = [];
+  private changes = 0;
+  private frames = 0;
+  private last = 0;
+  private spoke = 0;
+  private advancing = false;
+  private read: number;
+  private fate = '';
+  private serial = 0;
+  private alive = true;
+  private z = 0;
+
+  constructor(private readonly host: NearHost) {
+    this.geography = geographyOf(host.earth);
+    this.families = new Families(host.history.seed, host.earth);
+    this.date = host.history.status.year;
+    this.read = host.history.events.length;
+  }
+
+  /** The people of this world, as the street level knows them. */
+  private get register(): StreetRegister {
+    return this.host.register as StreetRegister;
+  }
+
+  /** Tells of changes to what the panels over the map show. */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  private emit(): void {
+    if (!this.alive) return;
+    this.host.changed();
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  /** Whether people are being sought: the flight there, and the painting of the town. */
+  get busy(): boolean {
+    return this.target !== null;
+  }
+
+  get speed() {
+    return SPEEDS[this.pace];
+  }
+
+  /** The followed person's town, as last painted. */
+  get followed(): Stage | null {
+    const following = this.following;
+    return following && (this.townOf(following.cell)?.stage ?? following.stage);
+  }
+
+  /** The town in the middle of the view. */
+  get focus(): { cell: number; stage: Stage } | null {
+    const [fx, fy] = this.host.camera.focus;
+    let best: Town | null = null;
+    let near = Infinity;
+    for (const town of this.visible) {
+      if (!town.stage) continue;
+      const [x, y] = this.at(town.spot);
+      const d = Math.hypot(x - fx, y - fy);
+      if (d < near) {
+        near = d;
+        best = town;
+      }
+    }
+    return best ? { cell: best.cell, stage: best.stage! } : null;
+  }
+
+  caption(): Caption | null {
+    const focus = this.focus;
+    if (!focus) return null;
+    const { stage } = focus;
+    const place = stage.place, ground = stage.ground, weather = stage.weather, earth = stage.earth;
+    const area = earth.features[earth.region[place.cell]]?.name;
+    const river = earth.features[earth.riverName[place.cell]]?.name;
+    const known = ground.camp || ground.ruined || ground.radius <= 0 ? [] : [PLAN_NAMES[ground.layout.kind], 'known for ' + LANDMARK_NAMES[ground.landmark]];
+    return {
+      title: place.settlement?.name || area || 'Open country',
+      line: [...townLine(place, ground), place.polity?.name || place.culture.name, ...known].filter(Boolean).join(' · '),
+      weather: `${weather.season} · ${weather.temperature}°C`,
+      sky: [weather.sky, river || BIOME_NAMES[ground.biome]].join(' · '),
+      trouble: [place.strife.war ? 'War' : '', place.strife.famine ? 'Food shortage' : '', place.strife.plague ? 'Epidemic' : ''].filter(Boolean).join(' · '),
+      peopled: stage.walkers.length > 0,
+    };
+  }
+
+  /** The history changed: the towns in view ask after themselves again, in turn. */
+  worldChanged(): void {
+    this.changes++;
+    // Moved by something other than the clock down here, such as an act: the date goes with it.
+    const year = this.host.history.status.year;
+    if (this.close && !this.advancing && !this.speed.years && year > this.date + 0.01) {
+      this.date = year;
+      this.newDay(true);
+    }
+  }
+
+  // ---------------------------------------------------------------- where things are
+
+  private spotOf(cell: number): Spot {
+    return this.geography.townSpot(cell, this.host.cityAt(cell)?.id ?? hamlet(cell));
+  }
+
+  /** Where a place is on screen. The flat map close up is a plain grid, so this is simple. */
+  private at(spot: Spot): [number, number] {
+    const c = this.host.camera;
+    return [c.width / 2 + wrapLon(spot.lon - c.lon) * c.scaleX, c.height / 2 - (spot.lat - c.lat) * c.scale];
+  }
+
+  private townOf(cell: number): Town | undefined {
+    return this.towns.get(cell);
+  }
+
+  /** The person under a point of the screen. */
+  pick(x: number, y: number): { cell: number; p: Life } | null {
+    const z = this.z;
+    if (z < AWAY / ART_PER_DEGREE || this.host.past()) return null;
+    let best: { cell: number; p: Life } | null = null;
+    let near = Infinity;
+    for (const town of this.visible) {
+      if (!town.art || !town.stage) continue;
+      const [sx, sy] = this.at(town.spot);
+      const lx = (x - sx) / z, ly = (y - sy) / z;
+      const w = town.art.pick(town.stage.walkers, lx, ly, z);
+      if (!w) continue;
+      const d = Math.hypot(lx - w.x, ly - w.y + 5);
+      if (d < near) {
+        near = d;
+        best = { cell: town.cell, p: w.p };
+      }
+    }
+    return best;
+  }
+
+  /** The cell of the town whose streets lie under a point, which may reach into the next cell. */
+  townAt(x: number, y: number): number | null {
+    const z = this.z;
+    if (z <= APPEAR / ART_PER_DEGREE) return null;
+    for (const town of this.visible) {
+      if (!town.stage) continue;
+      const [sx, sy] = this.at(town.spot);
+      const lx = (x - sx) / z, ly = (y - sy) / z;
+      if (Math.hypot(lx / 32 + ly / 16, ly / 16 - lx / 32) <= town.stage.ground.radius + 1) return town.cell;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- following
+
+  /** Flies down to a cell and follows someone there: a named person, or anyone worth watching. */
+  go(cell: number, who: { follow?: string; meet?: boolean } = {}): void {
+    this.target = { cell, follow: who.follow, meet: who.meet ?? false };
+    this.unfollow(false);
+    const spot = this.spotOf(cell);
+    const camera = this.host.camera;
+    camera.flyTo(spot.lon, spot.lat, Math.max(FOLLOW_SCALE, camera.scale), 1.6);
+    this.emit();
+  }
+
+  /** Goes to a followed person, wherever their life has taken them. */
+  async seek(id: string): Promise<void> {
+    const { history } = this.host;
+    const register = this.register;
+    const saved = register.get(id);
+    if (!saved) return;
+    if (saved.notable) {
+      const record = await history.notable?.(saved.notable.id);
+      if (!this.alive) return;
+      if (record) register.updateNotable(record);
+    }
+    this.go(livesAt(register.get(id) ?? saved, history.status.year), { follow: id });
+  }
+
+  choose(p: Life, cell = this.following?.cell ?? this.focus?.cell): void {
+    if (cell === undefined) return;
+    const town = this.townOf(cell);
+    const year = this.date;
+    if (!deadAt(p, year) && livesAt(p, year) !== cell) {
+      if (town?.stage) this.register.remember(p, town.stage.families, town.stage.place);
+      this.go(livesAt(p, year), { follow: p.id });
+      return;
+    }
+    if (!town?.stage) return;
+    this.take(town, p);
+  }
+
+  private take(town: Town, p: Life): void {
+    const stage = town.stage!;
+    // Only one person is followed at a time, in whichever town they are.
+    for (const other of this.towns.values()) if (other.stage && other !== town) other.stage.selected = undefined;
+    stage.select(p);
+    this.following = { cell: town.cell, stage, p: stage.selected! };
+    this.target = null;
+    const w = stage.people.get(p.id);
+    if (w) position(w, this.minute, stage.ground);
+    this.tracking = true;
+    const spot = this.whereabouts(town);
+    if (spot) this.host.camera.track(spot.lon, spot.lat, 0);
+    else this.tracking = false;
+    this.emit();
+  }
+
+  /** Someone in the town in view who is worth watching. */
+  meet(): void {
+    const focus = this.focus;
+    const someone = focus?.stage.interesting();
+    if (focus && someone) this.choose(someone, focus.cell);
+  }
+
+  unfollow(tell = true): void {
+    if (!this.following) return;
+    for (const town of this.towns.values()) if (town.stage) town.stage.selected = undefined;
+    this.following.stage.selected = undefined;
+    this.following = null;
+    this.tracking = false;
+    this.host.camera.tracked = null;
+    if (tell) this.emit();
+  }
+
+  /** Comes back to the followed person after the view has wandered off. */
+  find(): void {
+    const following = this.following;
+    if (!following) return;
+    const town = this.townOf(following.cell);
+    if (!town?.stage) return this.go(following.cell, { follow: following.p.id });
+    const spot = this.whereabouts(town);
+    if (!spot) return;
+    const camera = this.host.camera;
+    if (camera.scale < CLOSE * 1.5) camera.flyTo(spot.lon, spot.lat, FOLLOW_SCALE);
+    this.tracking = true;
+    camera.track(spot.lon, spot.lat, 0);
+    this.emit();
+  }
+
+  /** Where the followed person, or their grave, is on the map. */
+  private whereabouts(town: Town): Spot | null {
+    const stage = town.stage, p = this.following?.p;
+    if (!stage || !p) return null;
+    if (deadAt(p, this.date)) {
+      const at = town.art?.burial(p);
+      return at ? fromArt(town.spot, at.x, at.y - 6) : town.spot;
+    }
+    const w = stage.people.get(p.id);
+    return w ? fromArt(town.spot, w.x, w.y - 9) : null;
+  }
+
+  /** Blesses or curses a person: an act of the history, after which their life is what the acts say. */
+  async lay(p: Life, fate: FateKind): Promise<ActResult> {
+    const { history } = this.host;
+    const register = this.register;
+    const cell = livesAt(p, history.status.year);
+    const stage = this.following?.stage;
+    const { origin, line, generation, member } = p;
+    const result = await history.act({
+      kind: 'fate',
+      cell,
+      person: { origin, line, generation, member },
+      fate,
+      name: p.name,
+      place: stage && cell === stage.place.cell ? (stage.place.settlement?.name ?? '') : '',
+      ...(p.notable ? { notable: p.notable.id } : {}),
+    });
+    if (!result.ok) return result;
+    this.families.use(history.snapshot.acts);
+    register.reconcile(this.families);
+    if (p.notable) {
+      const record = await history.notable?.(p.notable.id);
+      if (record) register.updateNotable(record);
+    }
+    if (this.following?.p.id === p.id) {
+      this.following.p = register.get(p.id) ?? this.following.p;
+      this.following.stage.selected = this.following.p;
+    }
+    this.emit();
+    return result;
+  }
+
+  // ---------------------------------------------------------------- time
+
+  setPace(i: number): void {
+    i = Math.max(0, Math.min(SPEEDS.length - 1, i));
+    const next = SPEEDS[i];
+    if (!next.years && this.speed.years) {
+      // Back from the lapse: the date, the sky and everyone's day line up with the towns again.
+      this.date = Math.max(this.date, this.host.history.status.year);
+      this.newDay(true);
+    }
+    if (i) this.resume = i;
+    this.pace = i;
+    this.failure = '';
+    this.emit();
+  }
+
+  togglePause(): void {
+    this.setPace(this.pace ? 0 : this.resume);
+  }
+
+  /** Brings every town's sky, and if asked everyone's plans, up to the date on show. */
+  private newDay(plans: boolean): void {
+    for (const town of this.towns.values()) {
+      const stage = town.stage;
+      if (!stage) continue;
+      const day = stage.weather.day;
+      stage.date = this.date;
+      stage.look();
+      if (plans && stage.weather.day !== day) for (const w of stage.walkers) planDay(w, stage.ground, stage.weather);
+    }
+  }
+
+  private pass(dt: number): void {
+    const { history } = this.host;
+    if (!this.close) {
+      // From higher up the history may be running: the towns keep its date, in daylight.
+      this.date = history.status.year;
+      this.minute += dt;
+      if (this.minute > 17.5 * 60 || this.minute < 7.5 * 60) this.minute = 8 * 60;
+      return;
+    }
+    if (this.target) return;
+    const speed = this.speed;
+    if (speed.years) {
+      const world = history.status.year;
+      const before = this.date;
+      this.date = Math.min(this.date + speed.years * dt, world + stepAt(world));
+      // While years race, keep the towns in daylight with people about.
+      this.minute += dt * 25;
+      if (this.minute > 17.5 * 60 || this.minute < 7.5 * 60) this.minute = 7.5 * 60;
+      if (speed.years < 1 && Math.floor(before * 365) !== Math.floor(this.date * 365)) this.newDay(false);
+    } else if (speed.minutes) {
+      this.minute += dt * speed.minutes;
+      if (this.minute >= 1440) {
+        const days = Math.floor(this.minute / 1440);
+        this.minute %= 1440;
+        this.date += days / yearDays(this.date);
+        this.newDay(true);
+      }
+    }
+    const target = this.advancing ? null : nextTarget(this.date, yearsPerSecond(speed), history.status.year);
+    if (target !== null) void this.advance(target);
+  }
+
+  private async advance(target: number): Promise<void> {
+    const { history } = this.host;
+    const register = this.register;
+    this.advancing = true;
+    try {
+      const before = history.status.year;
+      await history.advanceTo(target);
+      if (!this.alive) return;
+      if (history.status.year <= before) {
+        this.pace = 0;
+        this.failure = 'History has not been written beyond this year.';
+        this.emit();
+        return;
+      }
+      const p = this.following?.p;
+      if (p?.notable) {
+        const record = await history.notable?.(p.notable.id);
+        if (record) register.updateNotable(record);
+      }
+      this.changes++;
+    } catch (error) {
+      this.pace = 0;
+      this.failure = error instanceof Error ? error.message : String(error);
+      this.emit();
+    } finally {
+      this.advancing = false;
+    }
+  }
+
+  private news(now: number): void {
+    const { history } = this.host;
+    const events = history.events;
+    const cell = this.focus?.cell;
+    const tell = (year: number, text: string) => {
+      this.notices = [...this.notices.slice(-2), { id: ++this.serial, year, text, until: now + 7000 }];
+    };
+    if (!this.close || cell === undefined) this.read = events.length;
+    for (; this.read < events.length; this.read++) {
+      const e = events[this.read];
+      // What the user did has its own card.
+      if (e.act) continue;
+      const near = e.cell >= 0 ? distanceKm(cell!, e.cell) : Infinity;
+      if (near < 150 || (e.importance >= 2 && near < 600) || (e.cell < 0 && e.importance === 3)) tell(e.year, e.text);
+    }
+    const following = this.following;
+    const state = !following ? '' : following.p.id + (deadAt(following.p, this.date) ? ':dead' : livesAt(following.p, this.date) !== following.cell ? ':away' : ':here');
+    if (following && this.fate === following.p.id + ':here') {
+      if (state.endsWith(':dead')) tell(this.date, `${following.p.name} has died, aged ${ageAt(following.p, this.date)}.`);
+      else if (state.endsWith(':away')) tell(this.date, `${following.p.name} has moved away.`);
+    }
+    this.fate = state;
+    this.notices = this.notices.filter((n) => n.until > now);
+  }
+
+  // ---------------------------------------------------------------- the towns in view
+
+  /** The cells whose towns could show on screen, nearest the middle first. */
+  private inView(): { cell: number; spot: Spot; away: number }[] {
+    const camera = this.host.camera;
+    const world = this.host.shown();
+    const [west, north] = camera.toWorld(0, 0);
+    const [, south] = camera.toWorld(0, camera.height);
+    const across = camera.width / camera.scaleX;
+    // A town's streets reach this far from its spot, in degrees of latitude, and the outskirts of the
+    // greatest cities much further.
+    const streets = 0.07;
+    const reach = 0.7;
+    const wide = reach / squash(camera.lat);
+    const [fx, fy] = camera.focus;
+    const found: { cell: number; spot: Spot; away: number }[] = [];
+    const top = cellAt(west - wide, Math.min(89.9, north + reach));
+    const columns = Math.ceil((across + wide * 2) / 0.25) + 1;
+    const rows = Math.ceil((north - south + reach * 2) / 0.25) + 1;
+    for (let dy = 0; dy < rows; dy++) {
+      for (let dx = 0; dx < columns; dx++) {
+        const cell = cellIndex(cellX(top) + dx, cellY(top) + dy);
+        if (cell < 0) continue;
+        const city = this.host.cityAt(cell);
+        if (!city && !(world.cells.population[cell] >= 1)) continue;
+        const spot = this.spotOf(cell);
+        const [x, y] = this.at(spot);
+        const margin = Math.max(streets, city ? townReach(city.population, world.year) * 1.3 : 0) * camera.px;
+        if (x < -margin || x > camera.width + margin || y < -margin || y > camera.height + margin) continue;
+        found.push({ cell, spot, away: Math.hypot(x - fx, y - fy) });
+      }
+    }
+    return found.sort((a, b) => a.away - b.away);
+  }
+
+  private sprawl(town: Town, year: number): Sprawl {
+    const city = this.host.cityAt(town.cell);
+    const whole = city && !city.ruined && !city.scorched;
+    return {
+      id: town.cell,
+      lon: town.spot.lon,
+      lat: town.spot.lat,
+      reach: whole ? townReach(city.population, year) : 0,
+      seed: city ? roll(city.id, 5) : 0,
+      ground: town.stage!.ground,
+      weather: town.stage!.weather,
+    };
+  }
+
+  private town(cell: number, spot: Spot): Town {
+    let town = this.towns.get(cell);
+    if (!town) {
+      town = { cell, spot, stage: null, art: null, born: 0, said: '', seen: -1, asked: -1e9, waiting: false, job: null, used: 0 };
+      this.towns.set(cell, town);
+    }
+    return town;
+  }
+
+  /** Asks history about a town, and if what it says is new, starts painting it afresh. */
+  private ask(town: Town, spot: Spot, now: number): void {
+    const { history } = this.host;
+    town.waiting = true;
+    town.asked = now;
+    const seen = this.changes;
+    void history.place(town.cell).then(
+      (place) => {
+        town.waiting = false;
+        if (!this.alive || this.towns.get(town.cell) !== town) return;
+        town.seen = seen;
+        const acts = history.snapshot.acts;
+        const text = said(place, acts?.length ?? 0) + spot.lon.toFixed(4);
+        if (text === town.said) return;
+        town.job = this.paint(town, spot, place, text);
+      },
+      () => {
+        town.waiting = false;
+      },
+    );
+  }
+
+  private *paint(town: Town, spot: Spot, place: PlaceContext, text: string): Generator<void, void> {
+    const { history, earth } = this.host;
+    const register = this.register;
+    const chosen = this.following?.cell === town.cell ? this.following.p.id : undefined;
+    const stage = new Stage(place, earth, register, undefined, {
+      past: pastOf(history.events, place.cell, place.year),
+      families: this.families,
+      acts: history.snapshot.acts ?? [],
+      spot,
+      unpeopled: true,
+    });
+    yield;
+    yield* stage.populate();
+    if (!town.stage) this.date = Math.max(this.date, history.status.year);
+    stage.date = Math.max(place.year, this.date);
+    const day = stage.weather.day;
+    stage.look();
+    if (stage.weather.day !== day) for (const w of stage.walkers) planDay(w, stage.ground, stage.weather);
+    for (const w of stage.walkers) position(w, this.minute, stage.ground);
+    yield;
+    const land = landAt(earth, this.host.shown(), spot.lon, spot.lat);
+    const art = new TownArt(stage.ground, stage.weather, snowOver(land.colour, earth, place.cell, stage.weather.season));
+    yield* art.build(town.art ?? undefined);
+    if (chosen && this.following?.p.id === chosen) {
+      stage.select(register.get(chosen) ?? this.following.p);
+      this.following = { cell: town.cell, stage, p: stage.selected! };
+    }
+    town.stage = stage;
+    town.art = art;
+    town.spot = spot;
+    town.said = text;
+    this.emit();
+  }
+
+  /** Gets towns ready for a few milliseconds: nearest first, one thing at a time. */
+  private work(order: Town[], now: number): void {
+    const until = performance.now() + (this.target ? BUDGET * 2 : BUDGET);
+    for (const town of order) {
+      while (town.job) {
+        const step = town.job.next();
+        if (step.done) {
+          town.job = null;
+          if (!town.born) town.born = now;
+        }
+        if (performance.now() >= until) return;
+      }
+    }
+  }
+
+  private arrive(): void {
+    const target = this.target;
+    if (!target) return;
+    const camera = this.host.camera;
+    const town = this.towns.get(target.cell);
+    // A wheel turned or a drag on the way there calls the visit off.
+    if (!camera.flying) {
+      const [x, y] = this.at(this.spotOf(target.cell));
+      const [fx, fy] = camera.focus;
+      if (camera.scale < CLOSE || Math.hypot(x - fx, y - fy) > 360) {
+        this.target = null;
+        this.emit();
+        return;
+      }
+    }
+    if (!town?.stage || town.job || camera.flying) return;
+    const stage = town.stage;
+    const p = target.follow ? (this.register.get(target.follow) ?? stage.people.get(target.follow)?.p) : target.meet ? stage.interesting() : undefined;
+    this.target = null;
+    if (p) this.take(town, p);
+    else this.emit();
+  }
+
+  // ---------------------------------------------------------------- the frame
+
+  /** One frame. Returns the picture to lay over the map, or null while the view is too high. */
+  frame(now: number): Picture | null {
+    const dt = this.last ? Math.max(0.001, Math.min(0.12, (now - this.last) / 1000)) : 0.016;
+    this.last = now;
+    this.frames++;
+    const camera = this.host.camera;
+    const px = camera.curl > 0 ? 0 : camera.px;
+    const z = (this.z = px / ART_PER_DEGREE);
+    const past = this.host.past();
+    const close = !past && (this.target !== null || (this.close ? px > AWAY : px >= CLOSE));
+    if (close !== this.close && !(this.target && !this.close && px < CLOSE)) {
+      this.close = close;
+      if (close) {
+        this.date = this.arrived = this.host.history.status.year;
+        this.read = this.host.history.events.length;
+      } else this.notices = [];
+      this.host.closeChanged(close);
+      this.emit();
+    }
+    // Far enough up there is nothing to see of anyone, so nobody is followed.
+    if (px < APPEAR && this.following && !this.target) this.unfollow();
+    if (this.target && past) this.target = null;
+    if (px < PREPARE && !this.target) {
+      this.visible = [];
+      return null;
+    }
+
+    const order: Town[] = [];
+    const wanted = this.inView();
+    if (this.target && !wanted.some((t) => t.cell === this.target!.cell)) {
+      wanted.push({ cell: this.target.cell, spot: this.spotOf(this.target.cell), away: 0 });
+    }
+    if (this.target) wanted.sort((a, b) => Number(b.cell === this.target!.cell) - Number(a.cell === this.target!.cell));
+    let asking = 0;
+    for (const town of this.towns.values()) if (town.waiting) asking++;
+    this.visible = [];
+    for (const { cell, spot } of wanted.slice(0, KEPT)) {
+      const town = this.town(cell, spot);
+      town.used = this.frames;
+      order.push(town);
+      this.visible.push(town);
+      // The past is only a picture of numbers: towns keep their last look until the present returns.
+      const stale = town.seen !== this.changes || town.spot !== spot;
+      const patient = this.following?.cell === cell || order.length === 1 ? 450 : 1500;
+      if (!past && stale && !town.waiting && !town.job && asking < 3 && now - town.asked > patient) {
+        asking++;
+        this.ask(town, spot, now);
+      }
+    }
+    if (this.towns.size > KEPT) {
+      for (const town of [...this.towns.values()].sort((a, b) => a.used - b.used)) {
+        if (this.towns.size <= KEPT || town.used === this.frames) break;
+        this.towns.delete(town.cell);
+      }
+    }
+    this.work(order, now);
+    this.arrive();
+    this.pass(dt);
+    this.news(now);
+    if (now - this.spoke > 200 && (this.close || this.following)) {
+      this.spoke = now;
+      this.emit();
+    }
+
+    if (px < APPEAR) return null;
+    const picture = this.draw(now, dt, z);
+    if (this.following && this.tracking) {
+      // A drag or a pan lets go of them.
+      if (!camera.tracked) {
+        this.tracking = false;
+        this.emit();
+      } else if (!this.speed.years) {
+        const town = this.towns.get(this.following.cell);
+        const spot = town && this.whereabouts(town);
+        if (spot) camera.track(spot.lon, spot.lat, dt);
+      }
+    }
+    return picture;
+  }
+
+  private draw(now: number, dt: number, z: number): Picture | null {
+    const camera = this.host.camera;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const image = (this.image ??= canvas(1, 1));
+    const width = Math.round(camera.width * dpr), height = Math.round(camera.height * dpr);
+    if (image.width !== width || image.height !== height) {
+      image.width = width;
+      image.height = height;
+    }
+    const c = image.getContext('2d');
+    if (!c) return null;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, width, height);
+    const world = this.host.shown();
+    const calm = this.speed.years > 0 && this.close;
+    const month = Math.floor((((this.date % 1) + 1) % 1) * 12) + 1;
+    const country = (this.country ??= new Countryside(this.host.earth));
+    const covered = country.draw(c, camera, world, month, now, dpr, 4);
+    country.drawRoutes(c, camera, world.routes, dpr);
+
+    // North first, so that what stands further south stands in front.
+    const towns = this.visible.filter((t) => t.art && t.stage).sort((a, b) => b.spot.lat - a.spot.lat);
+    const place = (town: Town) => {
+      const [x, y] = this.at(town.spot);
+      c.setTransform(dpr * z, 0, 0, dpr * z, Math.round(x * dpr), Math.round(y * dpr));
+      c.globalAlpha = Math.min(1, Math.max(0, (now - town.born) / 260));
+      c.imageSmoothingEnabled = z * dpr < 1;
+      return { x0: -x / z, y0: -y / z, x1: (camera.width - x) / z, y1: (camera.height - y) / z, z };
+    };
+    for (const town of towns) {
+      place(town);
+      town.art!.drawGround(c);
+    }
+    country.drawOutskirts(c, camera, towns.map((t) => this.sprawl(t, world.year)), now, dpr, 4);
+    const moving = this.close ? this.speed.minutes > 0 || this.speed.years > 0 : true;
+    const following = this.following;
+    for (const town of towns) {
+      const seen = place(town);
+      const stage = town.stage!;
+      // From high up a person is less than a dot.
+      const walkers: Walker[] = z >= 0.3 ? stage.walkers : [];
+      stage.minute = this.minute;
+      stage.date = this.date;
+      if (moving || following?.cell === town.cell) for (const w of walkers) position(w, this.minute, stage.ground);
+      const selected = following && following.cell === town.cell ? stage.people.get(following.p.id) : undefined;
+      town.art!.draw(c, seen, walkers, this.minute, selected, dt, calm);
+    }
+    c.globalAlpha = 1;
+
+    // Night and weather fall over the whole country at once.
+    const weather = this.focus?.stage.weather;
+    const lamps = this.host.layer() === 'night';
+    const daylight = weather ? Math.min(this.minute - weather.dawn, weather.dusk - this.minute) : 100;
+    const night = lamps ? 0.58 : calm || !this.close ? 0 : Math.max(0, Math.min(0.67, (45 - daylight) / 160));
+    if (night > 0) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = `rgba(27, 39, 66, ${night})`;
+      c.fillRect(0, 0, width, height);
+      c.globalCompositeOperation = 'source-over';
+      country.drawLamps(c);
+      for (const town of towns) {
+        place(town);
+        town.art!.drawLights(c);
+      }
+      c.globalAlpha = 1;
+    }
+    if (!calm && this.close && weather && (weather.sky === 'Rain' || weather.sky === 'Snow')) {
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.fillStyle = '#81959b24';
+      c.fillRect(0, 0, camera.width, camera.height);
+      const rain = weather.sky === 'Rain';
+      c.fillStyle = rain ? '#d8dfdf80' : '#f2edde';
+      const seconds = now / 1000;
+      for (let i = 0; i < 160; i++) {
+        const h = mix(i, 77);
+        const x = (((h % 1531) + seconds * 10) % 1531) / 1531 * camera.width;
+        const y = ((((h >>> 11) % 991) + seconds * (rain ? 250 : 32)) % 991) / 991 * camera.height;
+        c.fillRect(x, y, rain ? 1.2 : 2.4, rain ? 11 : 2.4);
+      }
+    }
+    if (following) {
+      const town = towns.find((t) => t.cell === following.cell);
+      if (town) {
+        place(town);
+        c.globalAlpha = 1;
+        const w = town.stage!.people.get(following.p.id);
+        if (deadAt(following.p, this.date)) town.art!.drawGrave(c, following.p);
+        else if (w) town.art!.drawChosen(c, w, this.minute);
+      }
+    }
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 1;
+
+    const layer = this.host.layer();
+    // Over a layer of colour the houses let it show through.
+    const strength = layer === 'natural' || layer === 'night' ? 1 : 0.74;
+    const alpha = smooth(APPEAR, SOLID, camera.px) * strength;
+    return { image, alpha, opaque: covered && alpha >= 1 };
+  }
+
+  /** What the frame last drew, for measuring and for tests. */
+  get stats() {
+    let people = 0, drawn = 0;
+    for (const town of this.visible) {
+      people += town.stage?.walkers.length ?? 0;
+      drawn += town.art?.drawn ?? 0;
+    }
+    return { towns: this.visible.filter((t) => t.art).length, wanted: this.visible.length, people, drawn };
+  }
+
+  dispose(): void {
+    this.alive = false;
+    this.listeners.clear();
+    this.towns.clear();
+    this.visible = [];
+    this.following = null;
+    this.target = null;
+  }
+}

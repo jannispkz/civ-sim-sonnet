@@ -7,6 +7,7 @@ import { ageAt, deadAt, type Life, livesAt } from './lives.ts';
 import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
 import { careerChange, occupation } from './work.ts';
+import './street.css';
 
 export function Person(
   { stage, p, lapse, choose, close, now, lay }: {

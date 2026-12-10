@@ -118,12 +118,12 @@ export function PeopleSheet({ session }: { session: Session }) {
         </button>
       </div>
       {people.length === 0 ? (
-        <p class="note">You follow nobody yet. Pick anyone on Earth, choose "Follow someone here" on a place, or zoom all the way into a peopled place to walk its streets.</p>
+        <p class="note">You follow nobody yet. Pick anyone on Earth, choose "Follow someone here" on a place, or zoom all the way into a peopled place and click someone.</p>
       ) : (
         <ul class="followed">
           {people.map((person) => (
             <li key={person.id}>
-              <button class="person" onClick={() => session.enterStreet(person.cell, person.id)} title="Go to them">
+              <button class="person" onClick={() => session.seek(person.id)} title="Go to them">
                 <strong>{person.name}</strong>
                 <span>{person.note}</span>
                 <span class="minor">

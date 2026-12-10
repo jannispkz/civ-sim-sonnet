@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { createCanvas } from '@napi-rs/canvas';
-import { Camera, MAX_SCALE } from '../src/atlas/camera.ts';
+import { ATLAS_SCALE, Camera, MAX_SCALE } from '../src/atlas/camera.ts';
+import { plots } from '../src/atlas/ground.ts';
 import { Labels } from '../src/atlas/labels.ts';
 import { RAMPS, densityToUnit, incomeToUnit, rampColor, tint, unitToIncome } from '../src/atlas/layers.ts';
-import { buildRoutes, placeCities, routeSignature, segmentRuns, sortSegments } from '../src/atlas/scene.ts';
+import { geographyOf } from '../src/shared/geography.ts';
+import { buildRoutes, placeCities, routeSignature, segmentRuns, sortSegments, townReach } from '../src/atlas/scene.ts';
 import { readEarth } from '../src/earth/node.ts';
 import { Flag } from '../src/shared/earth.ts';
 import { cellAt } from '../src/shared/grid.ts';
 import { Rng } from '../src/shared/rng.ts';
-import type { CityInfo, Route } from '../src/shared/world.ts';
+import type { CityInfo, Route, WorldSnapshot } from '../src/shared/world.ts';
 
 const earth = await readEarth();
 const onLand = (lon: number, lat: number): boolean => (earth.flags[cellAt(lon, lat)] & Flag.Land) !== 0;
@@ -61,7 +63,48 @@ describe('the camera', () => {
     c.zoomAt(640, 360, 1e9);
     settle(c);
     expect(c.scale).toBeCloseTo(MAX_SCALE, 3);
-    expect(c.atClosest).toBe(true);
+  });
+
+  test('flies from the whole world to a doorstep without losing the way', () => {
+    const c = camera();
+    c.view = { lon: -100, lat: 40, scale: c.minScale };
+    c.flyTo(27.53, 44.32, MAX_SCALE * 0.7);
+    let last = c.scale;
+    let away = Infinity;
+    for (let i = 0; i < 400 && c.moving; i++) {
+      c.update(1 / 60);
+      // The goal never runs off the screen again once the view has come close.
+      if (c.scale > 2000) {
+        const [x, y] = c.toScreen(27.53, 44.32);
+        away = Math.hypot(x - 640, y - 360);
+        expect(away).toBeLessThan(1600);
+      }
+      expect(c.scale).toBeGreaterThan(last * 0.8);
+      last = c.scale;
+    }
+    expect(away).toBeLessThan(1);
+    expect(c.scale).toBeCloseTo(MAX_SCALE * 0.7, 0);
+  });
+
+  test('comes up to a ceiling while one is set, and follows a moving place', () => {
+    const c = camera();
+    c.view = { lon: 12, lat: 45, scale: 30000 };
+    c.limit(ATLAS_SCALE);
+    settle(c, 5);
+    expect(c.scale).toBeCloseTo(ATLAS_SCALE, 0);
+    c.zoomAt(640, 360, 50);
+    settle(c);
+    expect(c.scale).toBeCloseTo(ATLAS_SCALE, 0);
+    c.limit(MAX_SCALE);
+    c.view = { lon: 12, lat: 45, scale: 30000 };
+    for (let i = 0; i < 120; i++) c.track(12.001, 45.001, 1 / 60);
+    const [x, y] = c.toScreen(12.001, 45.001);
+    expect(Math.hypot(x - 640, y - 360)).toBeLessThan(1);
+    // A drag lets go of it.
+    c.grab(100, 100);
+    c.drag(160, 100, 0.02);
+    expect(c.tracked).toBeNull();
+    c.release();
   });
 
   test('flies to a place and brings it to the middle of the free space', () => {
@@ -75,6 +118,22 @@ describe('the camera', () => {
     expect(lon).toBeCloseTo(100, 3);
     expect(lat).toBeCloseTo(30, 3);
     expect(c.scale).toBeCloseTo(50, 3);
+  });
+});
+
+describe('the ground close up', () => {
+  const farmed = { year: 1200, cells: { farmed: new Uint8Array(earth.biome.length).fill(180), forest: new Uint8Array(earth.biome.length), urban: new Uint8Array(earth.biome.length) } } as unknown as WorldSnapshot;
+
+  test('has fields that are fixed to the Earth, whichever window asks for them', () => {
+    const small = plots(earth, farmed, 2, 47, 2.1, 47.1);
+    const large = plots(earth, farmed, 1.9, 46.9, 2.2, 47.2);
+    expect(small.length).toBeGreaterThan(0);
+    for (const plot of small) expect(large.find((p) => p.id[0] === plot.id[0] && p.id[1] === plot.id[1])).toEqual(plot);
+  });
+
+  test('is built up further round more people, and further again once towns spread out', () => {
+    expect(townReach(1_000_000, 1200)).toBeGreaterThan(townReach(10_000, 1200));
+    expect(townReach(1_000_000, 2000)).toBeGreaterThan(townReach(1_000_000, 1200));
   });
 });
 
@@ -161,7 +220,7 @@ describe('routes and settlements', () => {
       walled: false,
       ruined: false,
     }));
-    const placed = placeCities(cities, 1500, onLand);
+    const placed = placeCities(cities, 1500, geographyOf(earth));
     expect(placed.length).toBe(400);
     const least = (from: number, to: number): number => Math.min(...placed.slice(from, to).map((p) => p.minPx));
     const largest = placed.find((p) => p.city.id === 1)!;

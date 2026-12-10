@@ -6,69 +6,54 @@ import { EXTENT, type Point, type Street } from './layout.ts';
 import type { Ground, Weather } from './place.ts';
 import { blend } from './style.ts';
 
-export const MAP_W = 3000, MAP_H = 1560;
 export function canvas(w: number, h: number) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   return c;
 }
-const rgb = (r: number, g: number, b: number) => 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
+export const rgb = (r: number, g: number, b: number) => 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
+
+/** The colour of open ground by the street's own lights, for a town drawn without the map round it. */
+export function groundColour(biome: number, season: string, snow: boolean) {
+  if (snow) return [208, 214, 204];
+  if (biome === Biome.Desert) return [214, 186, 128];
+  if (biome === Biome.Steppe) return [181, 167, 106];
+  if (biome === Biome.Savanna) return [186, 164, 92];
+  if (biome === Biome.Mediterranean) return [167, 168, 106];
+  if (biome === Biome.Tundra) return [146, 150, 124];
+  if (biome === Biome.Alpine) return [140, 148, 124];
+  if (biome === Biome.Taiga) return season === 'Autumn' ? [134, 130, 90] : [114, 140, 106];
+  if (biome === Biome.Jungle) return [98, 140, 84];
+  return season === 'Autumn' ? [163, 154, 94] : season === 'Winter' ? [143, 150, 108] : [136, 164, 98];
+}
+/** Snow lies, and water freezes, by the climate of the place and not by the weather of one day. */
+export const snowy = (coldest: number, season: string) => season === 'Winter' && coldest < -4;
+export const frozenOver = (coldest: number, season: string) => season === 'Winter' && coldest < -10;
+export const WATER = ['#7fb9b4', '#5b9aa6', '#47859b'];
+export const ICE = ['#c3d4da', '#cfdfe4', '#bccfd8'];
+
 export function palette(g: Ground, w: Weather) {
-  if (w.temperature < -2 && w.season === 'Winter') return [208, 214, 204];
-  if (g.biome === Biome.Desert) return [214, 186, 128];
-  if (g.biome === Biome.Steppe) return [181, 167, 106];
-  if (g.biome === Biome.Savanna) return [186, 164, 92];
-  if (g.biome === Biome.Mediterranean) return [167, 168, 106];
-  if (g.biome === Biome.Tundra) return [146, 150, 124];
-  if (g.biome === Biome.Alpine) return [140, 148, 124];
-  if (g.biome === Biome.Taiga) return w.season === 'Autumn' ? [134, 130, 90] : [114, 140, 106];
-  if (g.biome === Biome.Jungle) return [98, 140, 84];
-  return w.season === 'Autumn' ? [163, 154, 94] : w.season === 'Winter' ? [143, 150, 108] : [136, 164, 98];
+  return groundColour(g.biome, w.season, snowy(g.earth.tempCold[g.place.cell], w.season));
 }
 
-/** Land and water as they were before anyone built: it only changes with the season. */
-export function paintLand(g: Ground, weather: Weather) {
-  const layer = canvas(MAP_W, MAP_H), c = layer.getContext('2d')!;
-  const [r, gr, b] = palette(g, weather);
-  c.fillStyle = rgb(r, gr, b);
-  c.fillRect(0, 0, MAP_W, MAP_H);
-  c.translate(MAP_W / 2, MAP_H / 2);
-  const layout = g.layout;
-  for (let u = -80; u < 81; u++) {
-    for (let v = -80; v < 81; v++) {
-      const a = g.project(u, v);
-      if (Math.abs(a.x) > MAP_W / 2 + 32 || Math.abs(a.y) > MAP_H / 2 + 60) continue;
-      const key = mix(g.key, u, v);
-      const h = Math.sin(u * .15 + Math.cos(v * .12)) * 2.4 + Math.sin(v * .34 + u * .16) * 1.8;
-      const slope = (layout.height(u + 1, v + 1) - layout.height(u, v)) * .9;
-      const noise = h + (roll(key, 1) - .5) * 1.6 - Math.max(-16, Math.min(16, slope));
-      const right = g.project(u + 1, v), bottom = g.project(u + 1, v + 1), left = g.project(u, v + 1);
-      poly(c, rgb(r + noise * 2, gr + noise * 1.7, b + noise * 1.4), a.x, a.y - 0.8, right.x + 1, right.y, bottom.x, bottom.y + 1, left.x - 1, left.y);
-      if (key % 4 !== 0 && layout.depth(u + .5, v + .5) < 0) {
-        const d = g.project(u + roll(key, 2), v + roll(key, 3));
-        c.fillStyle = g.biome === Biome.Desert ? '#b9955c55' : '#3f5a2c3c';
-        c.fillRect(d.x, d.y, 1 + key % 3, 1);
-        c.fillRect(d.x + 1, d.y - 1, 1, 1);
-        c.fillStyle = '#efe4a85c';
-        c.fillRect(d.x + 3, d.y, 2, 1);
-      }
-    }
-  }
-  paintWater(c, g, weather);
-  return layer;
+export interface Patch {
+  image: HTMLCanvasElement;
+  /** Where its top left corner lies from the town's middle, in art pixels. */
+  x: number;
+  y: number;
 }
 
 function flat(c: Brush, points: Point[], color: string) {
   poly(c, color, ...points.flatMap((p) => [(p.u - p.v) * 16, (p.u + p.v) * 8]));
 }
 
-function paintWater(c: Brush, g: Ground, weather: Weather) {
+function paintWater(c: Brush, g: Ground, weather: Weather, reach: number) {
   const layout = g.layout;
   if (!layout.water) return;
-  const frozen = weather.temperature < -6 && weather.season === 'Winter';
+  const frozen = frozenOver(g.earth.tempCold[g.place.cell], weather.season);
   const sand = frozen ? '#dfe3dc' : layout.stream && !layout.coasts.length ? '#b3a77a' : '#d9c795';
-  const shades = frozen ? ['#c3d4da', '#cfdfe4', '#bccfd8'] : g.style.climate === 'rainforest' && !layout.coasts.length ? ['#7f9672', '#6d8a68', '#5f7d62'] : ['#7fb9b4', '#5b9aa6', '#47859b'];
+  const shades = frozen ? ICE : WATER;
   const sea = (grow: number, color: string) => {
     for (const coast of layout.coasts) {
       const points: Point[] = [];
@@ -102,8 +87,8 @@ function paintWater(c: Brush, g: Ground, weather: Weather) {
   sea(1.6, shades[1]);
   river(half * .68, shades[1]);
   sea(5, shades[2]);
-  for (let i = 0; i < 5200; i++) {
-    const u = roll(g.key, i, 13) * 110 - 55, v = roll(g.key, i, 14) * 110 - 55;
+  for (let i = 0; i < reach * reach; i++) {
+    const u = (roll(g.key, i, 13) * 2 - 1) * reach, v = (roll(g.key, i, 14) * 2 - 1) * reach;
     const deep = layout.depth(u, v);
     if (deep < .1) continue;
     c.fillStyle = deep < .5 ? '#e8f2ecaa' : i % 5 === 0 ? '#d9ead27a' : '#b4d8cf66';
@@ -145,13 +130,61 @@ function within(streets: Street[], reach: number) {
   return runs;
 }
 
-/** Everything people have laid on the ground, over a copy of the bare land. */
-export function paintGround(g: Ground, weather: Weather, land: HTMLCanvasElement) {
-  const layer = canvas(MAP_W, MAP_H), c = layer.getContext('2d')!;
-  c.drawImage(land, 0, 0);
-  c.translate(MAP_W / 2, MAP_H / 2);
+/**
+ * The ground of one town: its land and water and everything people have laid on it, fading into the
+ * country round it so that no edge shows.
+ */
+export function* paintPatch(g: Ground, weather: Weather, base: number[] = palette(g, weather)): Generator<void, Patch> {
+  // A circle of the town's grid is drawn as an ellipse, twice as wide as it is high.
+  const reach = Math.max(14, g.apron, g.radius + 6);
+  const wide = Math.ceil(reach * 22.7) + 8, high = Math.ceil(reach * 11.4) + 8, above = high + (g.layout.step ? 140 : 40);
+  const layer = canvas(wide * 2, above + high + 40), c = layer.getContext('2d')!;
+  c.translate(wide, above);
+  paintLand(c, g, weather, reach, base);
+  yield;
+  paintLaid(c, g, weather, base);
+  c.globalCompositeOperation = 'destination-in';
+  c.scale(1, 0.5);
+  const edge = reach * 22.6;
+  const fade = c.createRadialGradient(0, 0, edge * 0.7, 0, 0, edge);
+  fade.addColorStop(0, '#000');
+  fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  c.fillStyle = fade;
+  c.fillRect(-wide, -above * 2, wide * 2, (above + high + 40) * 2);
+  return { image: layer, x: -wide, y: -above };
+}
+
+/** Land and water as they were before anyone built. */
+function paintLand(c: CanvasRenderingContext2D, g: Ground, weather: Weather, reach: number, [r, gr, b]: number[]) {
+  const layout = g.layout;
+  c.fillStyle = rgb(r, gr, b);
+  c.fillRect(-reach * 23, -reach * 23, reach * 46, reach * 46);
+  const far = Math.ceil(reach * 1.1);
+  for (let u = -far; u <= far; u++) {
+    for (let v = -far; v <= far; v++) {
+      if (u * u + v * v > far * far) continue;
+      const a = g.project(u, v);
+      const key = mix(g.key, u, v);
+      const h = Math.sin(u * .15 + Math.cos(v * .12)) * 2.4 + Math.sin(v * .34 + u * .16) * 1.8;
+      const slope = (layout.height(u + 1, v + 1) - layout.height(u, v)) * .9;
+      const noise = h + (roll(key, 1) - .5) * 1.6 - Math.max(-16, Math.min(16, slope));
+      const right = g.project(u + 1, v), bottom = g.project(u + 1, v + 1), left = g.project(u, v + 1);
+      poly(c, rgb(r + noise * 2, gr + noise * 1.7, b + noise * 1.4), a.x, a.y - 0.8, right.x + 1, right.y, bottom.x, bottom.y + 1, left.x - 1, left.y);
+      if (key % 4 !== 0 && layout.depth(u + .5, v + .5) < 0) {
+        const d = g.project(u + roll(key, 2), v + roll(key, 3));
+        c.fillStyle = g.biome === Biome.Desert ? '#b9955c55' : '#3f5a2c3c';
+        c.fillRect(d.x, d.y, 1 + key % 3, 1);
+        c.fillRect(d.x + 1, d.y - 1, 1, 1);
+        c.fillStyle = '#efe4a85c';
+        c.fillRect(d.x + 3, d.y, 2, 1);
+      }
+    }
+  }
+  paintWater(c, g, weather, reach);
+}
+
+function paintLaid(c: CanvasRenderingContext2D, g: Ground, weather: Weather, [r, gr, b]: number[]) {
   const layout = g.layout, style = g.style;
-  const [r, gr, b] = palette(g, weather);
   const ground = '#' + [r, gr, b].map((n) => Math.round(n).toString(16).padStart(2, '0')).join('');
   const town = g.radius > 0 && !g.camp;
   if (town) {
@@ -258,7 +291,6 @@ export function paintGround(g: Ground, weather: Weather, land: HTMLCanvasElement
     paintProp(c, g, p, weather);
     c.restore();
   }
-  return layer;
 }
 
 /** The stone faces that hold one terrace above the next. */

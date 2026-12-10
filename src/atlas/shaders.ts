@@ -74,6 +74,16 @@ void main() {
   outColor = vec4(texture(uImage, vUv).rgb, 1.0);
 }`;
 
+/** A picture drawn on a 2D canvas, laid over the map. Its first row is the top of the screen. */
+export const COVER_FRAGMENT = `${HEAD}
+uniform sampler2D uImage;
+uniform float uAlpha;
+in vec2 vUv;
+out vec4 outColor;
+void main() {
+  outColor = texture(uImage, vec2(vUv.x, 1.0 - vUv.y)) * uAlpha;
+}`;
+
 export const GROUND_FRAGMENT = `${HEAD}
 precision highp usampler2D;
 uniform vec2 uCenter;

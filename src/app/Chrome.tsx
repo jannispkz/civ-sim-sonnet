@@ -7,6 +7,7 @@ import { count } from './format.ts';
 import { useStore } from './hooks.ts';
 import { FastIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
 import type { CardKind, Session } from './session.ts';
+import { clock } from './wiring.ts';
 
 const PACES: { pace: Pace; title: string; doing: string; icon: () => preact.JSX.Element }[] = [
   { pace: 'paused', title: 'Pause', doing: 'Paused', icon: PauseIcon },
@@ -18,7 +19,9 @@ const PACES: { pace: Pace; title: string; doing: string; icon: () => preact.JSX.
 export function Masthead({ session }: { session: Session }) {
   useStore(session.clock);
   useStore(session.world);
-  const year = session.year;
+  useStore(session.near);
+  const near = session.near;
+  const year = near.close ? near.date : session.year;
   const [number, ...era] = formatYear(year).split(' ');
   const stats = session.shown.stats;
   const past = session.replay !== null;
@@ -59,6 +62,8 @@ export function Masthead({ session }: { session: Session }) {
           </button>
           <span class="pace-name">Looking back</span>
         </div>
+      ) : near.close ? (
+        <NearClock session={session} />
       ) : (
         <div class="pace" role="group" aria-label="Pace">
           <div class="segmented">
@@ -72,6 +77,29 @@ export function Masthead({ session }: { session: Session }) {
         </div>
       )}
       {past && <BranchOffer session={session} />}
+    </div>
+  );
+}
+
+/** Among the people the date runs by their clock, or by the years the controls make go by. */
+function NearClock({ session }: { session: Session }) {
+  const near = session.near;
+  const speed = near.speed;
+  const focus = near.focus;
+  const weather = focus?.stage.weather;
+  const weekday = weather && focus.stage.place.techniques.includes('writing') ? `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weather.weekday]} ` : '';
+  const day = weather ? `${weekday}${weather.month} ${weather.date}` : '';
+  const gone = Math.floor(near.date - near.arrived);
+  return (
+    <div class="pace near-clock">
+      {speed.years >= 1 ? (
+        <span class="pace-name">{gone >= 1 ? `${gone.toLocaleString('en-US')} ${gone === 1 ? 'year' : 'years'} have gone by` : 'Time is racing'}</span>
+      ) : (
+        <>
+          {!speed.years && <b>{clock(near.minute)}</b>}
+          <span class="pace-name">{speed.years ? `${day}, ${speed.years < 0.01 ? 'days' : 'months'} going by` : day}</span>
+        </>
+      )}
     </div>
   );
 }
@@ -332,15 +360,6 @@ export function Legend({ session }: { session: Session }) {
 export function Herald({ session }: { session: Session }) {
   useStore(session.ui);
   const event = session.herald;
-  const dive = session.dive;
-  if (dive) {
-    return (
-      <div class="herald panel dive">
-        <span class="dive-ring" style={{ '--progress': dive.progress }} />
-        Keep zooming in to walk the streets{dive.name ? ` of ${dive.name}` : ''}
-      </div>
-    );
-  }
   if (!event) return null;
   return (
     <button class={`herald panel${event.fork ? ' fork' : ''}${event.act ? ` you g-${event.group ?? 'wrath'}` : ''}`} onClick={() => session.visit(event)} title="Go there">
