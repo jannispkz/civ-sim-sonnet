@@ -42,3 +42,13 @@ export const MenuIcon = () => (
     <rect x="2" y="11.1" width="12" height="1.4" rx="0.7" />
   </Icon>
 );
+export const SoundIcon = ({ off }: { off: boolean }) => (
+  <Icon>
+    <path d="M2 5.8h2.6L8.4 2.6v10.8L4.6 10.2H2z" />
+    {off ? (
+      <path d="m10 6 1-1 1.5 1.5L14 5l1 1-1.5 1.5L15 9l-1 1-1.5-1.5L11 10l-1-1 1.5-1.5z" />
+    ) : (
+      <path d="M10.2 5.4a3.6 3.6 0 0 1 0 5.2l-.8-.9a2.4 2.4 0 0 0 0-3.4zm1.8-1.9a6.3 6.3 0 0 1 0 9l-.8-.9a5 5 0 0 0 0-7.2z" />
+    )}
+  </Icon>
+);

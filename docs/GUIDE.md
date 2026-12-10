@@ -83,6 +83,25 @@ timeline into the past brings the view back up to the map, which is all that is 
 Looking never changes history: where you point the camera cannot decide who lives or dies.
 Acting does, and says so (see the next section).
 
+### What you hear
+
+Sound starts with your first click or key. `M` or the speaker button turns it off, the slider beside
+the button sets how loud, and both are remembered. A hidden tab is silent.
+
+- A town is heard from where its things are on the screen: left on the left, louder towards the
+  middle and the closer you are. It has only what it has. Animals are those its people keep, carts
+  need the wheel, engines need engines, a burnt town smoulders and a ruin is hollow and quiet.
+- Between towns there is wind, birds by day, insects and owls at night, water where there is water,
+  and rain, thunder and snow with the weather.
+- Following someone, you hear their footsteps (earth, stone, paving, snow, planks) and what they are
+  doing. Everything else is muffled as if under water, and comes back when you drag away.
+- Higher up the town fades out until only a soft wind is left. Paused, nobody walks or works. While
+  the years race, nobody is followed by ear.
+- Each god power has a sound of its own.
+
+All of it is synthesized in `src/sound` with the Web Audio API. It reads the view and changes
+nothing in the world.
+
 ## God powers
 
 The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,

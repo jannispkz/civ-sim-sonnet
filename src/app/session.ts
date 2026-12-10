@@ -8,10 +8,11 @@ import type { Layer, Rgb } from '../atlas/layers.ts';
 import type { Earth } from '../shared/earth.ts';
 import { geographyOf } from '../shared/geography.ts';
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
-import { reachKm } from '../shared/acts.ts';
+import { FATES, reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ActPreview, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import type { ActPreview, ActRecord, ActResult, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, FateKind, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import { Sound } from '../sound/sound.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
@@ -21,6 +22,9 @@ import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from
 import { APPEAR, NearView, alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
+/** A greater rock sounds larger and lower. */
+const METEOR_WEIGHT = { city: 0.88, country: 1, extinction: 1.22 };
+
 export class Store {
   private readonly listeners = new Set<() => void>();
   subscribe = (listener: () => void): (() => void) => {
@@ -858,6 +862,7 @@ export class Session {
       this.ui.emit();
       return;
     }
+    this.shell.sound.cue(plan.kind, plan.kind === 'meteor' ? METEOR_WEIGHT[plan.size] : 1);
     this.aim = null;
     this.plan = null;
     this.planRange = null;
@@ -865,6 +870,13 @@ export class Session {
     this.planOptions = null;
     this.previewing++;
     this.ui.emit();
+  }
+
+  /** Blesses or curses a person, which has a small sound of its own. */
+  async lay(p: Parameters<NearView['lay']>[0], fate: FateKind): Promise<ActResult> {
+    const result = await this.near.lay(p, fate);
+    if (result.ok) this.shell.sound.cue(FATES[fate].side);
+    return result;
   }
 
   /** What the user has done to this world, oldest first. */
@@ -1087,6 +1099,8 @@ export class Session {
 /** The page: the planet, the saved worlds, the map, and the world being watched if there is one. */
 export class Shell {
   readonly store = new Store();
+  /** What is heard, if anything can be. It never touches the world. */
+  readonly sound = new Sound();
   /** The one view of the Earth, which the map draws and the close view stands on. */
   readonly camera = new Camera();
   map: AtlasMap | null = null;

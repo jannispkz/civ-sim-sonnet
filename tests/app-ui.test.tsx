@@ -124,6 +124,21 @@ describe('the atlas interface', () => {
     expect(session().status.pace).toBe('paused');
   });
 
+  test('turns the sound off and on, by the speaker and by M, and remembers it', async () => {
+    await click('Turn sound off');
+    expect(shell.sound.muted).toBe(true);
+    expect(localStorage.getItem('hearth2.sound')).toContain('"muted":true');
+    expect(button('Turn sound on').getAttribute('aria-pressed')).toBe('false');
+    await key('m');
+    expect(shell.sound.muted).toBe(false);
+    expect(button('Turn sound off').getAttribute('aria-pressed')).toBe('true');
+    const slider = find('.sound-volume input') as HTMLInputElement;
+    slider.value = '30';
+    slider.dispatchEvent(new window.Event('input', { bubbles: true }));
+    expect(shell.sound.volume).toBe(0.3);
+    expect(localStorage.getItem('hearth2.sound')).toContain('"volume":0.3');
+  });
+
   test('shows the date, the layers and their legends as history runs', async () => {
     // In steps, as watching would: the statistics and the keyframes fill along the way.
     for (let year = session().status.year; year < -3000; year = session().status.year) {

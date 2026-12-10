@@ -1,12 +1,14 @@
 /** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
 import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, tint, type Layer } from '../atlas/layers.ts';
 import { TODAY, ageOf, formatYear } from '../shared/time.ts';
+import type { Sound } from '../sound/sound.ts';
 import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { BranchOffer } from './Branching.tsx';
 import { count } from './format.ts';
 import { useStore } from './hooks.ts';
 import { FastIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
 import type { CardKind, Session } from './session.ts';
+import { SoundControl } from './SoundControl.tsx';
 import { clock } from './wiring.ts';
 
 const PACES: { pace: Pace; title: string; doing: string; icon: () => preact.JSX.Element }[] = [
@@ -104,7 +106,7 @@ function NearClock({ session }: { session: Session }) {
   );
 }
 
-export function Toolbar({ session }: { session: Session }) {
+export function Toolbar({ session, sound }: { session: Session; sound: Sound }) {
   useStore(session.ui);
   const followed = session.register.followed().length;
   return (
@@ -121,6 +123,7 @@ export function Toolbar({ session }: { session: Session }) {
       <button class={session.powersOpen ? 'on' : ''} onClick={() => session.togglePowers()} title="Powers (G)">
         Powers
       </button>
+      <SoundControl sound={sound} />
       <button class={`square${session.sheet === 'help' ? ' on' : ''}`} onClick={() => session.openSheet('help')} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
         ?
       </button>
