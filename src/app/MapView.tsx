@@ -1,6 +1,7 @@
 /** The map canvas, and how the pointer, the wheel and the frame clock drive it. */
 import { useRef } from 'preact/hooks';
 import { AtlasMap, webgl2 } from '../atlas/map.ts';
+import { battleWords, standoffWords } from '../atlas/war.ts';
 import { useMountEffect } from './hooks.ts';
 import type { Shell } from './session.ts';
 
@@ -67,9 +68,11 @@ export function MapView({ shell }: { shell: Shell }) {
     if (!held) {
       // A battle mark asks to be clicked. While a power is being aimed the click is the power's.
       const element = holder.current!;
-      const battle = shell.session && !shell.session.aim && shell.map?.battleAt(x, y);
+      const session = shell.session && !shell.session.aim ? shell.session : null;
+      const battle = session && shell.map?.battleAt(x, y);
+      const war = session && !battle ? shell.map?.standoffAt(x, y) : null;
       element.style.cursor = battle ? 'pointer' : '';
-      element.title = battle ? 'Watch the fighting' : '';
+      element.title = battle ? `${battleWords(session!.shown, battle)}. Click to watch.` : war ? `${standoffWords(session!.shown, war.war, war.wet)}.` : '';
       return;
     }
     if (Math.hypot(x - held.x, y - held.y) > CLICK_SLOP) held.moved = true;

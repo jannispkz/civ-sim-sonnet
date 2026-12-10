@@ -1,0 +1,239 @@
+import { describe, expect, test } from 'bun:test';
+import { Router, type Place, type Way } from '../src/atlas/route.ts';
+import { MarkLook, Quad, Ribbon, SPRITES, WAR_STRIDE, WAY_SAMPLES, battleMarks, battleWords, columnLength, fleetAt, hostScale, refugeCell, sampleWay, standoffs, straightWay, warQuads, type Ground } from '../src/atlas/war.ts';
+import { readEarth } from '../src/earth/node.ts';
+import { Flag } from '../src/shared/earth.ts';
+import { CELLS, cellAt, cellLat, cellLon, distanceKm } from '../src/shared/grid.ts';
+import type { Battle, CityInfo, PolityInfo, WarRecord } from '../src/shared/world.ts';
+
+const earth = await readEarth();
+const dry = (lon: number, lat: number): boolean => (earth.flags[cellAt(lon, lat)] & Flag.Land) !== 0;
+const place = (lon: number, lat: number): Place => ({ cell: cellAt(lon, lat), lon, lat });
+
+function find(router: Router, stops: Place[], afoot = false): Way {
+  expect(router.way(stops, '', afoot)).toBeUndefined();
+  while (router.busy) router.work(5);
+  return router.way(stops, '', afoot)!;
+}
+
+const points = (way: Way) => Array.from({ length: way.length / 3 }, (_, i) => ({ lon: way[i * 3], lat: way[i * 3 + 1], wet: way[i * 3 + 2] }));
+const wetShare = (way: Way): number => points(way).filter((p) => p.wet).length / (way.length / 3);
+
+describe('the way an army takes', () => {
+  const router = new Router(earth, dry);
+
+  test('goes round water where there is a way round, and by sea where there is none', () => {
+    // From Genoa to Split the straight line is half Adriatic; the road is round its head.
+    const round = find(router, [place(8.9, 44.45), place(16.45, 43.55)]);
+    expect(wetShare(straightWay([place(8.9, 44.45), place(16.45, 43.55)], dry))).toBeGreaterThan(0);
+    expect(wetShare(round)).toBeLessThan(0.1);
+    expect(Math.max(...points(round).map((p) => p.lat))).toBeGreaterThan(44.6);
+    // From Tunisia to Sicily there is only the sea, once they have marched to a cape.
+    const across = find(router, [place(10.2, 36.8), place(13.4, 38.1)]);
+    expect(wetShare(across)).toBeGreaterThan(0.3);
+    // It starts and ends where it was told to.
+    expect(points(across)[0]).toMatchObject({ lon: 10.2, lat: 36.8 });
+    expect(points(across).at(-1)!.lon).toBeCloseTo(13.4, 6);
+    expect(points(across).at(-1)!.lat).toBeCloseTo(38.1, 6);
+  });
+
+  test('passes through where the armies met', () => {
+    const met = place(12, 37.5);
+    const way = find(router, [place(10.2, 36.8), met, place(13.4, 38.1)]);
+    expect(Math.min(...points(way).map((p) => Math.hypot(p.lon - met.lon, p.lat - met.lat)))).toBeLessThan(0.2);
+  });
+
+  test('does not jump at the date line', () => {
+    const way = find(router, [place(178.9, 66), place(-178.9, 66)]);
+    const lons = points(way).map((p) => p.lon);
+    for (let i = 1; i < lons.length; i++) expect(Math.abs(lons[i] - lons[i - 1])).toBeLessThan(1);
+  });
+
+  test('is found a little at a time, however far it is', () => {
+    const far = [place(-5.9, 35.8), place(-74, 40.7)];
+    router.way(far);
+    let turns = 0;
+    let clock = 0;
+    while (router.busy) {
+      // A clock that runs out after one slice of the search.
+      router.work(1, () => (clock += 1));
+      turns++;
+    }
+    expect(turns).toBeGreaterThan(5);
+    expect(wetShare(router.way(far)!)).toBeGreaterThan(0.6);
+  });
+});
+
+const polity = (id: number, atWarWith: number[] = [], overlord = 0): PolityInfo => ({ id, name: ['', 'Chixi', 'Xitsoth', 'Third'][id] ?? `State ${id}`, hue: id * 90, government: 'kingdom', capital: 0, ruler: 'Ada', founded: 0, population: 1000, areaKm2: 1000, overlord, atWarWith });
+const here = cellAt(10, 42);
+const there = cellAt(11.2, 42);
+const between = cellAt(10.8, 42);
+const battle = (more: Partial<Battle> = {}): Battle => ({ year: 1, from: here, cell: there, winner: 1, loser: 2, dead: 0.03, ...more });
+const ground: Ground = { spot: (cell) => ({ lon: cellLon(cell), lat: cellLat(cell) }), onLand: () => true };
+const flight = () => ({ way: straightWay([{ lon: 12, lat: 42 }, { lon: 11.2, lat: 42 }], () => true), people: 40_000 });
+const marksOf = (battles: Battle[], on: Ground = ground) => battleMarks(battles.map((b) => ({ battle: b, born: 0, until: Infinity })), on);
+const built = (battles: Battle[], on: Ground = ground) => {
+  const marks = marksOf(battles, on);
+  const quads = warQuads(marks, [], { polities: [polity(1), polity(2)] }, 'iron');
+  const rows = Array.from({ length: quads.count }, (_, i) => quads.data.subarray(i * WAR_STRIDE, (i + 1) * WAR_STRIDE));
+  return { marks, quads, rows };
+};
+
+describe('how large an army is drawn', () => {
+  test('goes by the log of its men, so that a war band and a host differ', () => {
+    expect(hostScale(200)).toBeLessThan(hostScale(20_000));
+    expect(hostScale(20_000)).toBeLessThan(hostScale(2_000_000));
+    expect(columnLength(200)).toBe(2);
+    expect(columnLength(2_000_000)).toBe(8);
+    expect(hostScale(undefined)).toBe(1);
+    const column = (men: number) => built([battle({ men })]).rows.filter((q) => q[4] === Quad.March);
+    expect(column(300).length).toBeLessThan(column(300_000).length);
+    expect(column(300)[0][6]).toBeLessThan(column(300_000)[0][6]);
+    expect(marksOf([battle({ men: 300 })])[0].scale).toBeLessThan(marksOf([battle({ men: 300_000 })])[0].scale);
+  });
+});
+
+describe('an attack that failed', () => {
+  test('turns back from the town, under a mark of its own', () => {
+    const { rows, marks } = built([battle({ repelled: true, dead: 0 })], { ...ground, flight });
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toMatchObject({ held: true, where: 'town', flight: null });
+    expect(rows.some((q) => q[4] === Quad.March)).toBe(false);
+    expect(rows.some((q) => q[4] === Quad.Return)).toBe(true);
+    expect(rows.filter((q) => q[4] === Quad.Arrow).every((q) => q[5] === Ribbon.Beaten)).toBe(true);
+    expect(rows.at(-1)![5]).toBe(MarkLook.Held);
+  });
+
+  test('never reached the town if it was beaten on the way', () => {
+    const [mark, ...more] = marksOf([battle({ repelled: true, met: between })]);
+    expect(more).toHaveLength(0);
+    expect(mark).toMatchObject({ held: true, where: 'field', cell: between, lon: cellLon(between), lat: cellLat(between) });
+    expect(mark.way!.at(-3)).toBeCloseTo(cellLon(between), 5);
+  });
+});
+
+describe('a fight on the way', () => {
+  test('has a mark where it was fought, on land or on water, beside the town it won', () => {
+    const marks = marksOf([battle({ met: between })]);
+    expect(marks.map((m) => [m.where, m.cell])).toEqual([
+      ['town', there],
+      ['field', between],
+    ]);
+    // One army, on one way, through the one to the other.
+    expect(marks[1].way).toBeNull();
+    expect(marks[0].through).toEqual({ lon: cellLon(between), lat: cellLat(between) });
+    expect(marks[1].minPx).toBeGreaterThan(0);
+    expect(marksOf([battle({ met: between })], { ...ground, water: () => true })[1].where).toBe('sea');
+    const { rows } = built([battle({ met: between })], { ...ground, water: () => true });
+    expect(rows.slice(-2).map((q) => q[5])).toEqual([MarkLook.Town, MarkLook.Sea]);
+  });
+
+  test('of two fights at one spot, the later has the mark', () => {
+    const marks = marksOf([battle({ repelled: true, dead: 0 }), battle({ year: 2 })]);
+    expect(marks.map((m) => m.covered)).toEqual([true, false]);
+    expect(built([battle({ repelled: true, dead: 0 }), battle({ year: 2 })]).rows.filter((q) => q[4] === Quad.Mark)).toHaveLength(1);
+  });
+});
+
+describe('those who flee', () => {
+  test('leave a town taken, and only the latest taking of it', () => {
+    const marks = marksOf([battle(), battle({ year: 2, from: between })], { ...ground, flight });
+    expect(marks.map((m) => m.flight !== null)).toEqual([false, true]);
+    const { rows } = built([battle()], { ...ground, flight });
+    expect(rows.some((q) => q[4] === Quad.Return && SPRITES[q[5]] === 'walker')).toBe(true);
+    expect(rows.some((q) => q[4] === Quad.Arrow && q[5] === Ribbon.Flight)).toBe(true);
+  });
+
+  test('go on from where the army came, over land, towards their own', () => {
+    const home = cellAt(2.35, 48.85);
+    const owner = new Uint16Array(CELLS);
+    const east = battle({ from: cellAt(0.5, 48.85), cell: home });
+    const to = refugeCell(east, earth, owner)!;
+    expect(cellLon(to)).toBeGreaterThan(cellLon(home));
+    expect(earth.flags[to] & Flag.Land).toBeTruthy();
+    // Their own state to the south draws them there.
+    for (let lat = 44; lat < 48; lat += 0.25) for (let lon = -2; lon < 6; lon += 0.25) owner[cellAt(lon, lat)] = 2;
+    expect(cellLat(refugeCell(east, earth, owner)!)).toBeLessThan(48);
+    expect(distanceKm(home, to)).toBeLessThan(300);
+  });
+});
+
+describe('a war with no front', () => {
+  // Tunisia is one state and Sicily the other.
+  const owner = new Uint16Array(CELLS);
+  const land: number[] = [];
+  for (let c = 0; c < CELLS; c++) {
+    const lon = cellLon(c);
+    const lat = cellLat(c);
+    if (!(earth.flags[c] & Flag.Land) || lon < 8 || lon > 15.2 || lat < 34 || lat > 38.3) continue;
+    land.push(c);
+    owner[c] = lat > 36.4 && lon > 12 ? 2 : lon < 11.2 ? 1 : 0;
+  }
+  const war: WarRecord = { id: 1, sides: [2, 1], names: ['Xitsoth', 'Chixi'], hues: [0, 0], began: 0, cell: 0, taken: [0, 0], held: [0, 0], dead: [0, 0] };
+  const world = { polities: [polity(1, [2]), polity(2, [1])], warLog: [war] };
+
+  test('is shown from the nearest coast of the one to the nearest of the other', () => {
+    const { apart, touching } = standoffs(world, owner, land, earth.flags, new Set([65536 + 2]), []);
+    expect(touching).toHaveLength(0);
+    expect(apart).toHaveLength(1);
+    // The one that began it comes to the other.
+    expect(apart[0]).toMatchObject({ a: 2, b: 1 });
+    expect(cellLon(apart[0].from)).toBeGreaterThan(11.9);
+    expect(cellLon(apart[0].to)).toBeLessThan(11.3);
+    const router = new Router(earth, dry);
+    const at = (cell: number) => ({ cell, lon: cellLon(cell), lat: cellLat(cell) });
+    const way = find(router, [at(apart[0].from), at(apart[0].to)]);
+    const off = fleetAt(way);
+    expect(off.wet).toBe(true);
+    const { rows } = { rows: warQuads([], [], world, 'iron', [{ ...apart[0], way }]) };
+    const quads = Array.from({ length: rows.count }, (_, i) => rows.data.subarray(i * WAR_STRIDE, (i + 1) * WAR_STRIDE));
+    expect(quads.filter((q) => q[4] === Quad.Stand && SPRITES[q[5]] === 'ship')).toHaveLength(3);
+    expect(quads.filter((q) => q[4] === Quad.Arrow).every((q) => q[5] === Ribbon.War)).toBe(true);
+  });
+
+  test('is left to the troops on the border where there is one', () => {
+    const border = [{ a: 1, b: 2, lon: 0, lat: 0, dx: 1, dy: 0, minPx: 0 }];
+    expect(standoffs(world, owner, land, earth.flags, new Set([65536 + 2]), border).apart).toHaveLength(0);
+  });
+});
+
+describe('what the pointer is told', () => {
+  const city = { id: 1, name: 'Yotso', cell: there, population: 5000 } as CityInfo;
+  const world = { polities: [polity(1), polity(2)], cities: [city] };
+  const words = (b: Battle, water = false) => marksOf([b], { ...ground, water: () => water }).map((m) => battleWords(world, m));
+
+  test('says who is fighting where', () => {
+    expect(words(battle())).toEqual(['Chixi attacks Yotso']);
+    expect(words(battle({ repelled: true }))).toEqual(['Xitsoth drove off Chixi at Yotso']);
+    expect(words(battle({ repelled: true, met: between }))).toEqual(['Xitsoth drove off Chixi in the open near Yotso']);
+    expect(words(battle({ met: between }), true)).toEqual(['Chixi attacks Yotso', 'Chixi beat the fleet of Xitsoth at sea off Yotso']);
+  });
+
+  test('names a state that is gone from the record of its war', () => {
+    const log: WarRecord = { id: 7, sides: [1, 9], names: ['Chixi', 'Old Realm'], hues: [0, 0], began: 0, cell: there, taken: [0, 0], held: [0, 0], dead: [0, 0] };
+    const [mark] = marksOf([battle({ loser: 9, war: 7, repelled: true })]);
+    expect(battleWords({ ...world, warLog: [log] }, mark)).toBe('Old Realm drove off Chixi at Yotso');
+    expect(battleWords(world, mark)).toBe('a lost state drove off Chixi at Yotso');
+  });
+});
+
+describe('the ways as the shader reads them', () => {
+  test('are cut into even steps that end at nought, with what must be seen of them', () => {
+    const out: number[] = [];
+    const end = sampleWay([179.5, 0, 0, 180.5, 0, 1], out, { lon: 179.75, lat: 0 });
+    expect(out).toHaveLength(WAY_SAMPLES * 4);
+    expect(end.lon).toBeCloseTo(-179.5, 5);
+    expect(end.length).toBeCloseTo(1, 5);
+    expect(out[0]).toBeCloseTo(-1, 5);
+    expect(out[(WAY_SAMPLES - 1) * 4]).toBeCloseTo(0, 5);
+    expect(out[3]).toBeGreaterThan(0.5);
+  });
+
+  test('one to each army, flight and war, and every number is a number', () => {
+    const { quads } = built([battle({ met: between, men: 5000 }), battle({ cell: between, repelled: true })], { ...ground, flight });
+    expect(quads.rows).toBe(3);
+    expect(quads.ways).toHaveLength(quads.rows * WAY_SAMPLES * 4);
+    for (const value of quads.data) expect(Number.isFinite(value)).toBe(true);
+    for (const value of quads.ways) expect(Number.isFinite(value)).toBe(true);
+  });
+});

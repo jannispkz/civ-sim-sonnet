@@ -924,6 +924,30 @@ button.key {
   border: 2px solid #f2ecdc;
   border-radius: 50%;
 }
+.key i.mark-held {
+  background: #30425a;
+  box-shadow: inset 0 0 0 2px #f2ecdc;
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.key i.mark-field {
+  background: #594d1a;
+  border: 2px solid #f2ecdc;
+  border-radius: 1px;
+  width: 8px;
+  height: 8px;
+  margin-inline: 1px;
+  transform: rotate(45deg);
+}
+.key i.mark-sea {
+  background: #12457d;
+  border: 2px solid #f2ecdc;
+  border-radius: 50%;
+}
+.key i.mark-flight {
+  width: 16px;
+  height: 4px;
+  background: radial-gradient(circle 2px, #c9b28a 90%, transparent) 0 0 / 5.5px 4px;
+}
 .key i.mark-ash {
   background: #8a8580;
   border-radius: 2px;

@@ -33,13 +33,18 @@ import {
   WAR_FRAGMENT,
   WAR_VERTEX,
 } from './shaders.ts';
-import { WAR_STRIDE, WarMemory, armsLike, battleMarks, frontStations, markAt, quietWars, warAlpha, warQuads, warSize, type BattleMark } from './war.ts';
+import { Router, type Way } from './route.ts';
+import { WAR_STRIDE, WAY_SAMPLES, WarMemory, armsLike, battleMarks, frontStations, markAt, quietWars, refugeCell, standoffAt, standoffs, warAlpha, warQuads, warSize, type BattleMark, type FrontStation, type Ground, type ShownBattle, type Standoff } from './war.ts';
 import { drawWarAtlas } from './warArt.ts';
 
 const MASK_WIDTH = 4096;
 const MASK_HEIGHT = 2048;
 const ATLAS = 2048;
 export const MAX_MARKERS = 30000;
+/** Milliseconds of a frame given to finding the ways armies take. */
+const ROUTE_MILLISECONDS = 3;
+/** While more are being found, the art takes up the new ones this often. */
+const REBUILD_SECONDS = 0.15;
 
 export interface Pick {
   lon: number;
@@ -133,6 +138,15 @@ export class AtlasMap {
   private readonly warMemory = new WarMemory();
   private battles: BattleMark[] = [];
   private warUnder = 0;
+  private readonly router: Router;
+  private warShown: ShownBattle[] = [];
+  private warFronts: FrontStation[] = [];
+  private wars: Standoff[] = [];
+  /** Ways have been found that the art does not follow yet. */
+  private found = false;
+  private builtAt = 0;
+  /** The ways the war art follows, one to a row. */
+  private readonly warWays: WebGLTexture;
   private routeMark = -1;
   private selection: { lon: number; lat: number } | null = null;
   private aim: { spots: readonly { lon: number; lat: number }[]; color: Rgb } = { spots: [], color: [255, 255, 255] };
@@ -228,6 +242,10 @@ export class AtlasMap {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.warWays = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.warWays);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     this.warBuffer = new QuadBuffer(gl, WAR_STRIDE);
     this.warVao = this.warBuffer.layout([
       [0, 4],
@@ -241,6 +259,7 @@ export class AtlasMap {
     const ids = { internal: gl.R16UI, format: gl.RED_INTEGER, type: gl.UNSIGNED_SHORT, filter: gl.NEAREST };
     const mask = drawMask(earth);
     this.landMask = mask.land;
+    this.router = new Router(earth, this.onLand);
     this.tex = {
       mask: new Texture(gl, { width: MASK_WIDTH, height: MASK_HEIGHT, internal: gl.RG8, format: gl.RG, type: gl.UNSIGNED_BYTE, repeatX: true, mipmaps: true }, mask.pixels),
       base: new Texture(gl, { ...cells, ...rgba }, this.statics.base),
@@ -417,23 +436,69 @@ export class AtlasMap {
     return this.mute & 16 ? null : markAt(this.camera, this.battles, x, y, this.last);
   }
 
+  /** The war with no front whose fleet or host is under a point of the screen, if any. */
+  standoffAt(x: number, y: number): { war: Standoff; wet: boolean } | null {
+    return this.mute & 16 ? null : standoffAt(this.camera, this.wars, x, y);
+  }
+
   /** The battles the map has marks for, whether or not this zoom shows them all. */
   get battleMarks(): readonly BattleMark[] {
     return this.battles;
   }
 
+  /** The wars shown across water or empty land, having no border to stand on. */
+  get standoffs(): readonly Standoff[] {
+    return this.wars;
+  }
+
+  /** Whether ways asked for are still being found. */
+  get routing(): boolean {
+    return this.router.busy;
+  }
+
   /** Armies, battles and troops on the borders of the world just taken in. */
   private placeWar(world: WorldSnapshot): void {
-    const shown = this.warMemory.update(world, this.last);
+    this.warShown = this.warMemory.update(world, this.last);
+    const quiet = quietWars(world);
+    const fronts = frontStations(world.cells.polity, this.statics.land, quiet);
+    const far = standoffs(world, world.cells.polity, this.statics.land, this.earth.flags, quiet, fronts);
+    this.warFronts = [...fronts, ...far.touching];
+    this.wars = far.apart;
+    if (this.warShown.length > 0 || this.wars.length > 0) this.router.setRoads(world.routes);
+    this.buildWar(world);
+  }
+
+  /** The war art, with whatever ways are known so far. Done again as more are found. */
+  private buildWar(world: WorldSnapshot): void {
+    this.found = false;
+    this.builtAt = this.last;
     const geography = geographyOf(this.earth);
     const cities = new Map<number, PlacedCity>();
     // Where two settlements share a cell, the larger one stands for it.
     for (const p of this.placed) if ((cities.get(p.city.cell)?.city.population ?? -1) < p.city.population) cities.set(p.city.cell, p);
-    this.battles = battleMarks(shown, { spot: (cell) => cities.get(cell) ?? geography.townSpot(cell, cell + 1_000_000), onLand: this.onLand });
-    const fronts = frontStations(world.cells.polity, this.statics.land, quietWars(world));
-    const quads = warQuads(this.battles, fronts, world, armsLike(lookYear(world)));
+    const spot = (cell: number): { lon: number; lat: number } => cities.get(cell) ?? geography.townSpot(cell, cell + 1_000_000);
+    const at = (cell: number) => ({ cell, lon: spot(cell).lon, lat: spot(cell).lat });
+    const ground: Ground = {
+      spot,
+      onLand: this.onLand,
+      water: (cell) => (this.earth.flags[cell] & Flag.Land) === 0,
+      way: (stops, arms) => this.router.way(stops, arms),
+      flight: (battle) => {
+        const town = cities.get(battle.cell);
+        if (!town) return null;
+        const refuge = refugeCell(battle, this.earth, world.cells.polity);
+        const way: Way | undefined = refuge === null ? undefined : this.router.way([at(refuge), at(battle.cell)], '', true);
+        return way ? { way, people: town.city.population } : null;
+      },
+    };
+    this.battles = battleMarks(this.warShown, ground);
+    for (const war of this.wars) war.way = this.router.way([at(war.from), at(war.to)], 'war');
+    const quads = warQuads(this.battles, this.warFronts, world, armsLike(lookYear(world)), this.wars);
     this.warBuffer.set(quads.data, quads.count);
     this.warUnder = quads.under;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.warWays);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, WAY_SAMPLES, Math.max(1, quads.rows), 0, gl.RGBA, gl.FLOAT, quads.rows > 0 ? quads.ways : null);
   }
 
   /** Draws a run of the war art. */
@@ -442,9 +507,11 @@ export class AtlasMap {
     const target = this.target!;
     const s = this.war.use();
     this.common(s, target.width, target.height, this.dpr);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.warWays);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.warAtlas);
-    s.i('uSprites', 0).f('uTime', this.last).f('uPx', this.camera.px).f('uDpr', this.dpr).f('uSize', warSize(this.camera.px)).f('uAlpha', alpha);
+    s.i('uSprites', 0).i('uWays', 1).f('uTime', this.last).f('uPx', this.camera.px).f('uDpr', this.dpr).f('uSize', warSize(this.camera.px)).f('uAlpha', alpha);
     gl.bindVertexArray(this.warVao);
     this.warBuffer.draw(first, count);
   }
@@ -637,6 +704,12 @@ export class AtlasMap {
     const resized = this.resize();
     const moved = this.camera.update(dt) || resized;
     this.absorb();
+    if (this.router.busy) this.found ||= this.router.work(ROUTE_MILLISECONDS);
+    // The art takes up new ways a few at a time, not one by one.
+    if (this.found && this.world && (!this.router.busy || seconds - this.builtAt > REBUILD_SECONDS)) {
+      this.buildWar(this.world);
+      this.redraw = true;
+    }
     if (moved) {
       this.groundDirty = true;
       const { camera, sky } = this;
