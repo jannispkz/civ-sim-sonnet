@@ -3,12 +3,14 @@
  * each other along a border, and the quads the war shader draws. Everything here reads the world
  * and changes nothing, and needs no browser, so it can be tested under Bun.
  */
-import { WIDTH, cellIndex, cellLat, cellLon, cellX, cellY } from '../shared/grid.ts';
+import { Flag, type Earth } from '../shared/earth.ts';
+import { WIDTH, cellAt, cellIndex, cellLat, cellLon, cellX, cellY, distanceKm } from '../shared/grid.ts';
 import { mix, roll } from '../shared/rng.ts';
-import { battlesNow, type Arms } from '../shared/war.ts';
+import { battlesNow, bearing, type Arms } from '../shared/war.ts';
 import type { Battle, WorldSnapshot } from '../shared/world.ts';
 import { wrapLon, type Camera } from './camera.ts';
 import { hsl, type Rgb } from './layers.ts';
+import type { Way } from './route.ts';
 
 const RAD = Math.PI / 180;
 
@@ -21,6 +23,10 @@ export const WAR_FADE_TO = 3600;
 export const MARK_LIFT = 33;
 /** Radius of the battle mark in screen pixels at size 1. */
 export const MARK_RADIUS = 12;
+/** Pieces an arrow or a track is drawn in, so that it can bend with its way. */
+export const RIBBON_PIECES = 32;
+/** Points each way is told to the shader in. */
+export const WAY_SAMPLES = 64;
 
 const smooth = (a: number, b: number, v: number): number => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
@@ -88,24 +94,79 @@ export class WarMemory {
   }
 }
 
+// ---------------------------------------------------------------- how large an army is
+
+/** Where an army stands between a war band (0) and the host of an empire (1), by the log of its men. */
+export function hostWeight(men: number): number {
+  return Math.min(1, Math.max(0, (Math.log10(Math.max(1, men)) - 2.5) / 3.3));
+}
+
+/** How large its figures and its mark are drawn; a record that kept no count is drawn middling. */
+export const hostScale = (men: number | undefined): number => (men === undefined ? 1 : 0.76 + 0.52 * hostWeight(men));
+
+/** How many figures march in its column. */
+export const columnLength = (men: number): number => 2 + Math.round(6 * hostWeight(men));
+
 // ---------------------------------------------------------------- battles on the map
 
+/** Where a mark stands: at a town, in open country short of one, or on open water. */
+export type Where = 'town' | 'field' | 'sea';
+
 export interface BattleMark extends ShownBattle {
-  /** Where it is fought, and where the army set out from. */
+  where: Where;
+  /** The attackers were driven off here. */
+  held: boolean;
+  /** The cell it stands in, and where in it. */
+  cell: number;
   lon: number;
   lat: number;
+  /** Where the army set out from. */
   fromLon: number;
   fromLat: number;
-  /** The army comes over water. */
+  /** The army comes mostly over water. */
   sea: boolean;
   /** The zoom from which it shows, so that a crowded front does not pile up from afar. */
   minPx: number;
+  /** The size of its army, as `hostScale` has it. */
+  scale: number;
+  /** A later fight at the very same spot has the mark there; this one keeps only its army. */
+  covered: boolean;
+  /** The way the army takes to here. Null for the mark of a fight passed through on the way on. */
+  way: Way | null;
+  /** Where it fought on the way, if it did and went on: its way is shown at least back to there. */
+  through: { lon: number; lat: number } | null;
+  /** The way of those who flee a town just taken, ending in the town, and the people it had. */
+  flight: { way: Way; people: number } | null;
 }
 
 export interface Ground {
   /** Where the town of a cell stands (or would). */
   spot(cell: number): { lon: number; lat: number };
   onLand(lon: number, lat: number): boolean;
+  /** Whether a cell is open water; by its middle if not said. */
+  water?(cell: number): boolean;
+  /** The way over the ground through these cells, once it has been found. */
+  way?(stops: { cell: number; lon: number; lat: number }[], arms: Arms | undefined): Way | undefined;
+  /** The way people leave a town taken by this battle, if there are any and it has been found. */
+  flight?(battle: Battle): { way: Way; people: number } | null;
+}
+
+/** A way as the crow flies through these points, saying where it is over water. */
+export function straightWay(points: readonly { lon: number; lat: number }[], onLand: Ground['onLand']): Way {
+  const way: Way = [];
+  let lon = points[0].lon;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const east = wrapLon(points[i].lon - a.lon);
+    const rise = points[i].lat - a.lat;
+    for (let k = i === 1 ? 0 : 1; k <= 8; k++) {
+      const x = lon + (east * k) / 8;
+      const y = a.lat + (rise * k) / 8;
+      way.push(x, y, onLand(wrapLon(x), y) ? 0 : 1);
+    }
+    lon += east;
+  }
+  return way;
 }
 
 /** Zoom levels at which a tile of this many degrees may show one more battle. */
@@ -117,32 +178,94 @@ const TIERS: readonly [number, number][] = [
   [0.6, 85],
 ];
 const LAST_TIER = 170;
+/** Screen pixels between a fight on the way and the town's mark before both show. */
+const APART = 36;
+
+const degreesApart = (a: { lon: number; lat: number }, b: { lon: number; lat: number }): number => Math.hypot(wrapLon(a.lon - b.lon) * Math.cos(a.lat * RAD), a.lat - b.lat);
 
 export function battleMarks(shown: readonly ShownBattle[], ground: Ground): BattleMark[] {
+  const water = (cell: number): boolean => ground.water?.(cell) ?? !ground.onLand(cellLon(cell), cellLat(cell));
+  const middle = (cell: number) => ({ cell, lon: cellLon(cell), lat: cellLat(cell) });
+  /** Fights passed through on the way, with the mark their army goes on to. */
+  const passed: [BattleMark, BattleMark][] = [];
   const marks = shown.map((entry): BattleMark => {
     const { battle } = entry;
-    const to = ground.spot(battle.cell);
+    const held = battle.repelled === true;
+    const met = battle.met === battle.cell || battle.met === battle.from ? undefined : battle.met;
+    const town = { cell: battle.cell, ...ground.spot(battle.cell) };
+    // An army beaten on the way never reached the town.
+    const end = held && met !== undefined ? middle(met) : town;
     // A province taken from itself, or from a neighbour with the same town, still needs a way in.
-    const from = battle.from === battle.cell ? { lon: to.lon - 0.5, lat: to.lat } : ground.spot(battle.from);
-    const across = wrapLon(from.lon - to.lon);
-    let water = 0;
-    for (const t of [0.3, 0.5, 0.7]) if (!ground.onLand(wrapLon(to.lon + across * t), to.lat + (from.lat - to.lat) * t)) water++;
-    return { ...entry, lon: to.lon, lat: to.lat, fromLon: wrapLon(to.lon + across), fromLat: from.lat, sea: water >= 2, minPx: LAST_TIER };
+    const local = battle.from === battle.cell;
+    const from = local ? { cell: battle.from, lon: town.lon - 0.5, lat: town.lat } : { cell: battle.from, ...ground.spot(battle.from) };
+    const stops = !held && met !== undefined ? [from, middle(met), end] : [from, end];
+    const way = (local ? undefined : ground.way?.(stops, battle.arms)) ?? straightWay(stops, ground.onLand);
+    let wet = 0;
+    for (let i = 2; i < way.length; i += 3) wet += way[i];
+    const where: Where = held && met !== undefined ? (water(met) ? 'sea' : 'field') : 'town';
+    const shared = { ...entry, held, fromLon: wrapLon(from.lon), fromLat: from.lat, sea: wet > way.length / 3 / 3, minPx: LAST_TIER, scale: hostScale(battle.men), flight: null, covered: false, through: null };
+    const mark: BattleMark = { ...shared, where, cell: end.cell, lon: end.lon, lat: end.lat, way };
+    if (!held && met !== undefined) {
+      mark.through = { lon: cellLon(met), lat: cellLat(met) };
+      passed.push([{ ...shared, where: water(met) ? 'sea' : 'field', cell: met, lon: cellLon(met), lat: cellLat(met), way: null }, mark]);
+    }
+    return mark;
   });
   // Newest first, then bloodiest: from far off a stretch of front is stood for by one of its fights.
   const order = marks.slice().sort((a, b) => b.battle.year - a.battle.year || b.battle.dead - a.battle.dead || a.battle.cell - b.battle.cell);
   const taken: { lon: number; lat: number }[][] = TIERS.map(() => []);
+  const spots = new Set<string>();
+  const told = new Set<number>();
   for (const mark of order) {
+    const spot = `${mark.lon}:${mark.lat}`;
+    mark.covered = spots.has(spot);
+    spots.add(spot);
+    // People stream out of a town only if the latest fight for it was lost.
+    if (mark.where === 'town' && !told.has(mark.cell)) {
+      told.add(mark.cell);
+      if (!mark.held) mark.flight = ground.flight?.(mark.battle) ?? null;
+    }
     for (let t = 0; t < TIERS.length; t++) {
       const [size, px] = TIERS[t];
-      const crowded = taken[t].some((o) => Math.hypot(wrapLon(o.lon - mark.lon) * Math.cos(mark.lat * RAD), o.lat - mark.lat) < size);
+      const crowded = taken[t].some((o) => degreesApart(mark, o) < size);
       if (crowded) continue;
       mark.minPx = px;
       for (let finer = t; finer < TIERS.length; finer++) taken[finer].push(mark);
       break;
     }
   }
-  return marks;
+  for (const [mark, onward] of passed) {
+    mark.covered = spots.has(`${mark.lon}:${mark.lat}`);
+    spots.add(`${mark.lon}:${mark.lat}`);
+    mark.minPx = Math.max(onward.minPx, APART / Math.max(0.01, degreesApart(mark, onward)));
+  }
+  return [...marks, ...passed.map(([mark]) => mark)];
+}
+
+// ---------------------------------------------------------------- those who flee
+
+/** Where people leaving a taken town make for: on from where the army came, to land of their own if there is any. */
+export function refugeCell(battle: Battle, earth: Pick<Earth, 'flags' | 'landmass' | 'rugged'>, owner: Uint16Array): number | null {
+  const home = battle.cell;
+  const away = battle.from === home ? 0 : bearing(battle.from, home);
+  const narrow = Math.max(0.2, Math.cos(cellLat(home) * RAD));
+  let best: number | null = null;
+  let most = -Infinity;
+  for (const far of [6, 4, 2]) {
+    for (const turn of [0, 35, -35, 70, -70, 110, -110]) {
+      const way = away + turn * RAD;
+      const cell = cellAt(wrapLon(cellLon(home) + (Math.sin(way) * far * 0.25) / narrow), cellLat(home) + Math.cos(way) * far * 0.25);
+      if (cell === home || !(earth.flags[cell] & Flag.Land) || earth.landmass[cell] !== earth.landmass[home]) continue;
+      const rule = owner[cell];
+      const safety = rule === battle.loser ? 3 : rule === battle.winner ? -3 : rule === 0 ? 1 : 0.5;
+      const worth = safety - Math.abs(turn) / 70 + far / 6 - earth.rugged[cell] / 400;
+      if (worth > most) {
+        most = worth;
+        best = cell;
+      }
+    }
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------- troops along a border
@@ -271,6 +394,150 @@ export function frontStations(owner: Uint16Array, land: ArrayLike<number>, quiet
   return stations;
 }
 
+// ---------------------------------------------------------------- wars with no front
+
+/** Two states at war that share no border: where each is nearest the other. */
+export interface Standoff {
+  /** The one that began it, and the one it was begun against. */
+  a: number;
+  b: number;
+  from: number;
+  to: number;
+  /** The way from `from` to `to`, by sea where it must be. */
+  way?: Way;
+}
+
+/** The most wars shown this way, and the most cells of a country looked at for its nearest coast. */
+const STANDOFFS = 40;
+const LOOKED_AT = 240;
+/** Lands nearer than this touch (through a colony or a vassal), and troops stand there instead. */
+const TOUCHING = 0.6;
+
+/** The wars in `quiet` that no border stations stand for. */
+export function standoffs(world: Pick<WorldSnapshot, 'polities' | 'warLog'>, owner: Uint16Array, land: ArrayLike<number>, flags: ArrayLike<number>, quiet: ReadonlySet<number>, fronts: readonly FrontStation[]): { apart: Standoff[]; touching: FrontStation[] } {
+  const apart: Standoff[] = [];
+  const touching: FrontStation[] = [];
+  const bordered = new Set(fronts.map((f) => pairKey(f.a, f.b)));
+  const pairs = [...quiet].filter((key) => !bordered.has(key)).sort((a, b) => a - b);
+  if (pairs.length === 0) return { apart, touching };
+  const family = new Map(world.polities.map((p) => [p.id, p.overlord || p.id]));
+  const lands = new Map<number, { all: number[]; coast: number[] }>();
+  for (const key of pairs) for (const id of [Math.floor(key / 65536), key % 65536]) lands.set(family.get(id) ?? id, { all: [], coast: [] });
+  for (let i = 0; i < land.length; i++) {
+    const c = land[i];
+    const of = lands.get(family.get(owner[c]) ?? owner[c]);
+    if (!of) continue;
+    of.all.push(c);
+    if (flags[c] & Flag.Coast) of.coast.push(c);
+  }
+  const shore = (id: number): number[] => {
+    const of = lands.get(family.get(id) ?? id);
+    const cells = of?.coast.length ? of.coast : (of?.all ?? []);
+    const step = Math.max(1, Math.ceil(cells.length / LOOKED_AT));
+    return cells.filter((_, i) => i % step === 0);
+  };
+  for (const key of pairs) {
+    if (apart.length >= STANDOFFS) break;
+    let a = Math.floor(key / 65536);
+    let b = key % 65536;
+    const war = world.warLog?.find((w) => w.ended === undefined && pairKey(w.sides[0], w.sides[1]) === key);
+    if (war) [a, b] = war.sides;
+    let near = Infinity;
+    let from = -1;
+    let to = -1;
+    const theirs = shore(b);
+    for (const p of shore(a)) {
+      const narrow = Math.cos(cellLat(p) * RAD);
+      for (const q of theirs) {
+        const d = Math.hypot(wrapLon(cellLon(q) - cellLon(p)) * narrow, cellLat(q) - cellLat(p));
+        if (d < near) [near, from, to] = [d, p, q];
+      }
+    }
+    if (from < 0) continue;
+    if (near >= TOUCHING) {
+      apart.push({ a, b, from, to });
+      continue;
+    }
+    const [low, high, p, q] = a < b ? [a, b, from, to] : [b, a, to, from];
+    const dx = wrapLon(cellLon(q) - cellLon(p));
+    const dy = cellLat(q) - cellLat(p);
+    const length = Math.hypot(dx, dy) || 1;
+    touching.push({ a: low, b: high, lon: wrapLon(cellLon(p) + dx / 2), lat: cellLat(p) + dy / 2, dx: dx / length, dy: dy / length, minPx: 0 });
+  }
+  return { apart, touching };
+}
+
+/** Where a standing off fleet (or host) waits: off the enemy's coast, facing it. */
+export function fleetAt(way: Way): { lon: number; lat: number; dx: number; dy: number; wet: boolean } {
+  const last = way.length / 3 - 1;
+  let at = last;
+  for (let i = last; i >= 0; i--) {
+    if (way[i * 3 + 2]) {
+      at = i;
+      break;
+    }
+  }
+  const wet = way[at * 3 + 2] === 1;
+  // A little further out than the last water before the shore.
+  if (wet && at > 0 && way[(at - 1) * 3 + 2]) at--;
+  const behind = Math.max(0, at - 2);
+  const dx = way[last * 3] - way[behind * 3];
+  const dy = way[last * 3 + 1] - way[behind * 3 + 1];
+  const length = Math.hypot(dx, dy) || 1;
+  return { lon: wrapLon(way[at * 3]), lat: way[at * 3 + 1], dx: dx / length, dy: dy / length, wet };
+}
+
+// ---------------------------------------------------------------- what it is called
+
+type Told = Pick<WorldSnapshot, 'polities' | 'cities' | 'warLog'>;
+
+function stateName(world: Told, id: number, war?: number): string {
+  const known = world.polities.find((p) => p.id === id);
+  if (known) return known.name;
+  // A state that did not outlive its war is still in the war's record.
+  const log = world.warLog?.find((w) => w.id === war && w.sides.includes(id)) ?? world.warLog?.find((w) => w.sides.includes(id));
+  return log ? log.names[log.sides.indexOf(id)] : 'a lost state';
+}
+
+/** The town of a cell, or the nearest one within reach. */
+function townNear(world: Told, cell: number, reachKm: number): { name: string; here: boolean } | null {
+  let best: WorldSnapshot['cities'][number] | null = null;
+  let near = reachKm;
+  for (const city of world.cities) {
+    const km = city.cell === cell ? 0 : distanceKm(city.cell, cell);
+    if (km < near || (km === near && city.population > (best?.population ?? 0))) {
+      best = city;
+      near = km;
+    }
+  }
+  return best ? { name: best.name, here: best.cell === cell } : null;
+}
+
+/** Who is fighting where, for the pointer resting on a mark. */
+export function battleWords(world: Told, mark: Pick<BattleMark, 'battle' | 'where' | 'held' | 'cell'>): string {
+  const { battle, where, held } = mark;
+  const attacker = stateName(world, battle.winner, battle.war);
+  const defender = stateName(world, battle.loser, battle.war);
+  const town = townNear(world, mark.cell, where === 'town' ? 150 : 300) ?? townNear(world, battle.cell, 300);
+  if (where === 'sea') {
+    const off = town ? ` off ${town.name}` : '';
+    return held ? `${defender} drove off the fleet of ${attacker}${off}` : `${attacker} beat the fleet of ${defender} at sea${off}`;
+  }
+  if (where === 'field') {
+    const near = town ? ` near ${town.name}` : '';
+    return held ? `${defender} drove off ${attacker} in the open${near}` : `${attacker} beat ${defender} in the open${near}`;
+  }
+  const at = town?.here ? town.name : null;
+  if (held) return `${defender} drove off ${attacker}${at ? ` at ${at}` : town ? ` near ${town.name}` : ''}`;
+  return `${attacker} attacks ${at ?? `${defender}${town ? ` near ${town.name}` : ''}`}`;
+}
+
+export function standoffWords(world: Told, standoff: Pick<Standoff, 'a' | 'b'>, wet: boolean): string {
+  const a = stateName(world, standoff.a);
+  const b = stateName(world, standoff.b);
+  return wet ? `${a} is at war with ${b}: its fleet stands off their coast` : `${a} is at war with ${b}`;
+}
+
 // ---------------------------------------------------------------- what is drawn
 
 /** What fighting looks like in a year of real history (or the year a wild world most resembles). */
@@ -279,7 +546,7 @@ export function armsLike(year: number): Arms {
 }
 
 /** The little pictures of the war atlas, in the order they are drawn into it (see warArt.ts). */
-export const SPRITES = ['spearman', 'standard', 'rider', 'musketeer', 'cannon', 'rifleman', 'fieldgun', 'tank', 'plane', 'drone', 'hovertank', 'ship', 'swords', 'flag'] as const;
+export const SPRITES = ['spearman', 'standard', 'rider', 'musketeer', 'cannon', 'rifleman', 'fieldgun', 'tank', 'plane', 'drone', 'hovertank', 'ship', 'swords', 'flag', 'shield', 'walker', 'cart'] as const;
 export type Sprite = (typeof SPRITES)[number];
 
 interface Host {
@@ -302,10 +569,16 @@ const HOSTS: Record<Arms, Host> = {
 
 export const hostFor = (arms: Arms): Host => HOSTS[arms];
 
-/** Kinds of quad, as the shader numbers them. */
-export const Quad = { Arrow: 0, March: 1, Stand: 2, Mark: 3, Smoke: 4, Flash: 5, Fly: 6, Front: 7 } as const;
+/** Kinds of quad, as the shader numbers them. `Arrow` and `Return` and `March` follow a way. */
+export const Quad = { Arrow: 0, March: 1, Stand: 2, Mark: 3, Smoke: 4, Flash: 5, Fly: 6, Front: 7, Return: 8 } as const;
+/** The lines drawn along ways: an advance, one beaten back, a war with no front yet, and a flight. */
+export const Ribbon = { Advance: 0, Beaten: 1, War: 2, Flight: 3 } as const;
+/** The marks of battle. */
+export const MarkLook = { Town: 0, Held: 1, Field: 2, Sea: 3, FieldHeld: 4, SeaHeld: 5 } as const;
 /** Floats per quad: place (4), kind, sprite, size, seed, colour (3), least zoom, offset (2), born, until. */
 export const WAR_STRIDE = 16;
+
+export const markLook = (where: Where, held: boolean): number => (where === 'town' ? (held ? MarkLook.Held : MarkLook.Town) : where === 'field' ? (held ? MarkLook.FieldHeld : MarkLook.Field) : held ? MarkLook.SeaHeld : MarkLook.Sea);
 
 /** A state's colour, strong enough to be told apart on a small figure. */
 export function armyColor(hue: number | undefined, deep = false): Rgb {
@@ -325,17 +598,70 @@ export interface WarQuads {
   /** Quads that lie under the names, then the battle marks, which lie over them. */
   under: number;
   count: number;
+  /**
+   * The ways the quads follow, `WAY_SAMPLES` points of four numbers to a row: degrees east of the
+   * way's end, latitude, 1 over water, and (the same all along) the degrees from the end that must
+   * be shown however long the way is.
+   */
+  ways: Float32Array;
+  rows: number;
 }
 
-export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontStation[], world: Pick<WorldSnapshot, 'polities'>, arms: Arms): WarQuads {
+/**
+ * A way cut into even steps, ready for the shader, with its end and its length in degrees. The way
+ * back to `through` is not to be cut short on screen.
+ */
+export function sampleWay(way: Way, into: number[], through: { lon: number; lat: number } | null = null): { lon: number; lat: number; length: number } {
+  const n = way.length / 3;
+  const along = [0];
+  for (let i = 1; i < n; i++) along.push(along[i - 1] + Math.hypot((way[i * 3] - way[i * 3 - 3]) * Math.cos(way[i * 3 + 1] * RAD), way[i * 3 + 1] - way[i * 3 - 2]));
+  const length = along[n - 1];
+  const endLon = way[n * 3 - 3];
+  let reach = 0;
+  if (through) {
+    let near = Infinity;
+    for (let i = 0; i < n; i++) {
+      const d = Math.hypot(wrapLon(way[i * 3] - through.lon), way[i * 3 + 1] - through.lat);
+      if (d < near) [near, reach] = [d, length - along[i]];
+    }
+  }
+  let i = 1;
+  for (let k = 0; k < WAY_SAMPLES; k++) {
+    const d = (length * k) / (WAY_SAMPLES - 1);
+    while (i < n - 1 && along[i] < d) i++;
+    const a = Math.max(0, i - 1);
+    const span = along[i] - along[a];
+    const t = span > 0 ? Math.min(1, Math.max(0, (d - along[a]) / span)) : 0;
+    into.push(way[a * 3] + (way[i * 3] - way[a * 3]) * t - endLon, way[a * 3 + 1] + (way[i * 3 + 1] - way[a * 3 + 1]) * t, way[(t < 0.5 ? a : i) * 3 + 2], reach);
+  }
+  return { lon: wrapLon(endLon), lat: way[n * 3 - 2], length: Math.max(0.01, length) };
+}
+
+/** Drab linen: the colour of people who are nobody's army. */
+const CIVIL: Rgb = [201, 178, 138];
+const WAR_RED: Rgb = [214, 60, 44];
+
+export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontStation[], world: Pick<WorldSnapshot, 'polities'>, arms: Arms, wars: readonly Standoff[] = []): WarQuads {
   const hues = new Map(world.polities.map((p) => [p.id, p.hue]));
   // Layers from the ground up.
   const ground: number[] = [];
   const troops: number[] = [];
   const air: number[] = [];
   const over: number[] = [];
-  const quad = (into: number[], place: number[], kind: number, sprite: Sprite | null, size: number, seed: number, color: Rgb, minPx: number, along: number, across: number, born: number, until: number): void => {
-    into.push(place[0], place[1], place[2], place[3], kind, sprite ? SPRITES.indexOf(sprite) : 0, size, seed, color[0] / 255, color[1] / 255, color[2] / 255, minPx, along, across, born, Math.min(until, 1e9));
+  const ways: number[] = [];
+  let rows = 0;
+  const quad = (into: number[], place: number[], kind: number, sprite: Sprite | number | null, size: number, seed: number, color: Rgb, minPx: number, along: number, across: number, born: number, until: number): void => {
+    const picture = typeof sprite === 'number' ? sprite : sprite ? SPRITES.indexOf(sprite) : 0;
+    into.push(place[0], place[1], place[2], place[3], kind, picture, size, seed, color[0] / 255, color[1] / 255, color[2] / 255, minPx, along, across, born, Math.min(until, 1e9));
+  };
+  /** A way to draw along: the place its quads are given. */
+  const follow = (way: Way, through: BattleMark['through'] = null): number[] => {
+    const end = sampleWay(way, ways, through);
+    return [end.lon, end.lat, rows++, end.length];
+  };
+  const ribbon = (place: number[], look: number, width: number, seed: number, color: Rgb, minPx: number, born: number, until: number): void => {
+    for (let i = 0; i < RIBBON_PIECES; i++) quad(ground, place, Quad.Arrow, look, width, seed, color, minPx, i, 0, born, until);
+    if (look === Ribbon.Advance || look === Ribbon.Beaten) quad(ground, place, Quad.Arrow, look, width, seed, color, minPx, -1, 0, born, until);
   };
 
   for (const f of fronts) {
@@ -344,7 +670,7 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     const place = [f.lon, f.lat, -f.dx * 0.3, -f.dy * 0.3];
     const seed = roll(mix(f.a, f.b, Math.round(f.lon * 8), Math.round(f.lat * 8)), 1);
     const born = -1e4;
-    quad(ground, place, Quad.Front, null, 24, seed, [214, 60, 44], f.minPx, 0, 0, born, 1e9);
+    quad(ground, place, Quad.Front, null, 24, seed, WAR_RED, f.minPx, 0, 0, born, 1e9);
     for (const [color, side] of [
       [armyColor(hues.get(f.a)), -1],
       [foeColor(hues.get(f.a), hues.get(f.b)), 1],
@@ -354,40 +680,94 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     }
   }
 
+  for (const war of wars) {
+    if (!war.way) continue;
+    const host = HOSTS[arms];
+    const seed = roll(mix(war.a, war.b), 3);
+    const born = -1e4;
+    ribbon(follow(war.way), Ribbon.War, 7, seed, WAR_RED, 0, born, 1e9);
+    const a = armyColor(hues.get(war.a));
+    const b = foeColor(hues.get(war.a), hues.get(war.b));
+    const off = fleetAt(war.way);
+    const facing = [-off.dx * 0.3, -off.dy * 0.3];
+    const end = [wrapLon(war.way[war.way.length - 3]), war.way[war.way.length - 2], facing[0], facing[1]];
+    if (off.wet) {
+      // The fleet of the one who began it stands off the enemy's coast.
+      const place = [off.lon, off.lat, facing[0], facing[1]];
+      quad(troops, place, Quad.Stand, 'ship', 28, seed, a, 0, -6, 0, born, 1e9);
+      quad(troops, place, Quad.Stand, 'ship', 24, (seed + 0.3) % 1, a, 0, -13, 17, born, 1e9);
+      quad(troops, place, Quad.Stand, 'ship', 24, (seed + 0.6) % 1, a, 0, -13, -17, born, 1e9);
+    } else {
+      // No water between: each side musters on its own border.
+      const along = [-(war.way[3] - war.way[0]), -(war.way[4] - war.way[1])];
+      const scale = 0.3 / (Math.hypot(along[0], along[1]) || 1);
+      const start = [wrapLon(war.way[0]), war.way[1], along[0] * scale, along[1] * scale];
+      quad(troops, start, Quad.Stand, host.lead, 27, seed, a, 0, -6, -8, born, 1e9);
+      quad(troops, start, Quad.Stand, host.troops[0], 24, (seed + 0.3) % 1, a, 0, -8, 10, born, 1e9);
+    }
+    // The enemy keeps watch on their own side.
+    quad(troops, end, Quad.Stand, host.lead, 25, (seed + 0.45) % 1, b, 0, 5, -6, born, 1e9);
+    quad(troops, end, Quad.Stand, host.troops[0], 23, (seed + 0.8) % 1, b, 0, 7, 12, born, 1e9);
+  }
+
   for (const m of marks) {
     // A battle is drawn as the town below would show it; a front goes by the age.
     const host = HOSTS[m.battle.arms ?? arms];
-    const place = [m.lon, m.lat, wrapLon(m.fromLon - m.lon), m.fromLat - m.lat];
     const winner = armyColor(hues.get(m.battle.winner));
     const loser = foeColor(hues.get(m.battle.winner), hues.get(m.battle.loser));
     const seed = roll(mix(m.battle.cell, m.battle.from, Math.round(m.battle.year * 10)), 2);
-    const { born, until, minPx } = m;
-    quad(ground, place, Quad.Arrow, null, 7, seed, winner, minPx, 0, 0, born, until);
-    const column: Sprite[] = m.sea ? ['ship', 'ship', 'ship'] : [host.lead, ...host.troops];
-    column.forEach((sprite, i) => {
-      // One behind the other, a little to each side of the way.
-      const across = (i % 2 === 0 ? 1 : -1) * 4;
-      quad(troops, place, Quad.March, sprite, sprite === 'ship' ? 27 : i === 0 ? 30 : 26, (seed + 1 - i / column.length) % 1, winner, minPx, 0, across, born, until);
-    });
-    // The clash in the town itself: attackers on one side, defenders on the other.
-    quad(troops, place, Quad.Stand, host.troops[host.troops.length - 1], 24, (seed + 0.1) % 1, winner, minPx, -15, 2, born, until);
-    quad(troops, place, Quad.Stand, host.troops[host.troops.length - 1], 24, (seed + 0.4) % 1, loser, minPx, 23, 4, born, until);
-    quad(troops, place, Quad.Stand, host.troops[0], 26, (seed + 0.7) % 1, loser, minPx, 12, -5, born, until);
+    const { born, until, minPx, scale } = m;
+    // Which way the army came in, for what stands and flies there.
+    const back = m.way ? arrival(m.way) : [wrapLon(m.fromLon - m.lon) * 0.3, (m.fromLat - m.lat) * 0.3];
+    const place = [m.lon, m.lat, back[0], back[1]];
+    if (m.way) {
+      const route = follow(m.way, m.through);
+      ribbon(route, m.held ? Ribbon.Beaten : Ribbon.Advance, 7 * scale, seed, winner, minPx, born, until);
+      const men = m.battle.men;
+      const column: Sprite[] = men === undefined ? [host.lead, ...host.troops] : Array.from({ length: columnLength(men) }, (_, i) => (i === 0 ? host.lead : host.troops[(i - 1) % host.troops.length]));
+      column.forEach((sprite, i) => {
+        // One behind the other, a little to each side of the way; a great host marches wider.
+        const across = (i % 2 === 0 ? 1 : -1) * (column.length > 5 ? 6.5 : 4) * scale;
+        quad(troops, route, m.held ? Quad.Return : Quad.March, sprite, (i === 0 ? 30 : 26) * scale, seed, winner, minPx, i, across, born, until);
+      });
+    }
+    if (m.flight) {
+      const route = follow(m.flight.way);
+      ribbon(route, Ribbon.Flight, 6, seed, CIVIL, minPx, born, until);
+      const walkers = 2 + Math.round(4 * Math.min(1, Math.max(0, (Math.log10(Math.max(1, m.flight.people)) - 3) / 3)));
+      for (let i = 0; i < walkers; i++) quad(troops, route, Quad.Return, i === 2 ? 'cart' : 'walker', i === 2 ? 23 : 21, seed, CIVIL, minPx, i, (i % 2 === 0 ? 1 : -1) * 3, born, until);
+    }
+    const afloat = m.where === 'sea';
+    const rank: Sprite = afloat ? 'ship' : host.troops[host.troops.length - 1];
+    const front: Sprite = afloat ? 'ship' : host.troops[0];
+    // The clash itself: attackers on one side, defenders on the other. Beaten off, only they are left.
+    if (!m.held) quad(troops, place, Quad.Stand, rank, 24 * scale, (seed + 0.1) % 1, winner, minPx, -15, 2, born, until);
+    quad(troops, place, Quad.Stand, rank, 24, (seed + 0.4) % 1, loser, minPx, 23, 4, born, until);
+    quad(troops, place, Quad.Stand, front, 26, (seed + 0.7) % 1, loser, minPx, 12, -5, born, until);
     // Smoke rises on both sides of the mark.
-    for (let i = 0; i < 6; i++) quad(air, place, Quad.Smoke, null, 20, (seed + i * 0.17) % 1, [70, 62, 58], minPx, i % 2 === 0 ? -16 : 17, 0, born, until);
-    for (let i = 0; i < (host.guns ? 3 : 1); i++) quad(air, place, Quad.Flash, null, host.guns ? 7 : 5, (seed + i * 0.37) % 1, host.guns ? [255, 214, 110] : [255, 250, 225], minPx, 0, 0, born, until);
-    if (host.sky && !m.sea) quad(air, place, Quad.Fly, host.sky, 28, (seed + 0.55) % 1, winner, minPx, 0, -9, born, until);
-    quad(over, place, Quad.Mark, 'swords', MARK_RADIUS * 2, seed, winner, minPx, 0, 0, born, until);
+    const smoke = m.held || m.where !== 'town' ? 2 : 6;
+    for (let i = 0; i < smoke; i++) quad(air, place, Quad.Smoke, null, 20, (seed + i * 0.17) % 1, [70, 62, 58], minPx, i % 2 === 0 ? -16 : 17, 0, born, until);
+    if (!m.held) for (let i = 0; i < (host.guns ? 3 : 1); i++) quad(air, place, Quad.Flash, null, host.guns ? 7 : 5, (seed + i * 0.37) % 1, host.guns ? [255, 214, 110] : [255, 250, 225], minPx, 0, 0, born, until);
+    if (host.sky && m.way && !m.sea && !m.held) quad(air, place, Quad.Fly, host.sky, 28, (seed + 0.55) % 1, winner, minPx, 0, -9, born, until);
+    // The mark's rim is the colour of whoever had the best of it there.
+    if (!m.covered) quad(over, place, Quad.Mark, markLook(m.where, m.held), MARK_RADIUS * 2 * scale, seed, m.held ? loser : winner, minPx, 0, 0, born, until);
   }
 
   const under = (ground.length + troops.length + air.length) / WAR_STRIDE;
   const data = new Float32Array(under * WAR_STRIDE + over.length);
   let o = 0;
   for (const layer of [ground, troops, air, over]) {
-    data.set(layer, o);
+    for (let i = 0; i < layer.length; i++) data[o + i] = layer[i];
     o += layer.length;
   }
-  return { data, under, count: under + over.length / WAR_STRIDE };
+  return { data, under, count: under + over.length / WAR_STRIDE, ways: Float32Array.from(ways), rows };
+}
+
+/** The way back from a way's end, a short stretch of it, in degrees. */
+function arrival(way: Way): [number, number] {
+  const last = way.length / 3 - 1;
+  const behind = Math.max(0, last - 3);
+  return [way[behind * 3] - way[last * 3], way[behind * 3 + 1] - way[last * 3 + 1]];
 }
 
 // ---------------------------------------------------------------- clicking
@@ -398,16 +778,29 @@ export function markAt(camera: Camera, marks: readonly BattleMark[], x: number, 
   if (warAlpha(px) < 0.5) return null;
   const size = warSize(px);
   let found: BattleMark | null = null;
-  let best = MARK_RADIUS * size + 4;
+  let best = Infinity;
   for (const mark of marks) {
-    if (px < mark.minPx * 0.93 || now >= mark.until - 0.5) continue;
+    if (mark.covered || px < mark.minPx * 0.93 || now >= mark.until - 0.5) continue;
     const at = camera.locate(mark.lon, mark.lat);
     if (at.facing <= 0.08) continue;
     const d = Math.hypot(at.x - x, at.y - MARK_LIFT * size - y);
-    if (d <= best) {
+    if (d <= MARK_RADIUS * size * mark.scale + 4 && d < best) {
       best = d;
       found = mark;
     }
   }
   return found;
+}
+
+/** The war with no front whose fleet or host is under a point of the screen, or null. */
+export function standoffAt(camera: Camera, wars: readonly Standoff[], x: number, y: number): { war: Standoff; wet: boolean } | null {
+  if (warAlpha(camera.px) < 0.5) return null;
+  const size = warSize(camera.px);
+  for (const war of wars) {
+    if (!war.way) continue;
+    const off = fleetAt(war.way);
+    const at = camera.locate(off.lon, off.lat);
+    if (at.facing > 0.08 && Math.hypot(at.x - x, at.y - y) <= 24 * size) return { war, wet: off.wet };
+  }
+  return null;
 }

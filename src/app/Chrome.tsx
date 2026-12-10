@@ -1,6 +1,7 @@
 /** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
 import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, tint, type Layer } from '../atlas/layers.ts';
 import { TODAY, ageOf, formatYear } from '../shared/time.ts';
+import { Flag } from '../shared/earth.ts';
 import { battlesNow } from '../shared/war.ts';
 import type { Sound } from '../sound/sound.ts';
 import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
@@ -253,6 +254,21 @@ function ranking(session: Session, kind: CardKind): { id: number; name: string; 
   return rows;
 }
 
+/** The keys to the war art there is something of on the map. */
+function warKeys(world: WorldSnapshot, flags: Uint8Array): [string, string][] {
+  const now = battlesNow(world.battles, world.year);
+  const afloat = new Set(now.flatMap((b) => (b.met === undefined ? [] : [(flags[b.met] & Flag.Land) === 0])));
+  const towns = new Set(world.cities.map((c) => c.cell));
+  const keys: [string, string, boolean][] = [
+    ['battle', 'Battle (click to watch)', now.length > 0],
+    ['held', 'Attack held off', now.some((b) => b.repelled)],
+    ['field', 'Fight in the open', afloat.has(false)],
+    ['sea', 'Fight at sea', afloat.has(true)],
+    ['flight', 'People fleeing', now.some((b) => !b.repelled && towns.has(b.cell))],
+  ];
+  return keys.filter(([, , there]) => there).map(([mark, name]) => [mark, name]);
+}
+
 export function Legend({ session }: { session: Session }) {
   useStore(session.ui);
   useStore(session.world);
@@ -344,12 +360,12 @@ export function Legend({ session }: { session: Session }) {
           <i class="hatch hatch-war" />
           War
         </span>
-        {battlesNow(session.shown.battles, session.shown.year).length > 0 && (
-          <span class="key" title="Click one on the map to go there">
-            <i class="mark mark-battle" />
-            Battle (click to watch)
+        {warKeys(session.shown, session.shell.earth.flags).map(([mark, name]) => (
+          <span key={mark} class="key" title={mark === 'flight' ? undefined : 'Click one on the map to go there'}>
+            <i class={`mark mark-${mark}`} />
+            {name}
           </span>
-        )}
+        ))}
         <span class="key">
           <i class="hatch hatch-plague" />
           Plague

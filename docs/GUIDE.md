@@ -137,15 +137,36 @@ nothing in the world.
 
 ### War on the map
 
-Every province an army takes is drawn as it happens: an arrow in the colour of the winning state from
-where the army set out, soldiers marching along it, defenders facing them, and a crossed swords mark
-with smoke where the fighting is. They look like the age (spears and riders, then muskets and cannon,
-then tanks and planes; ships when the way lies over water). Two states at war that share a border and
-have taken nothing lately have troops drawn up facing each other along it, so a war you start shows
-at once. Click a battle mark to fly down to that town; history waits while you are there. A battle is
-news for three years, and at speed its mark lingers a few seconds so that it can be seen. From far
-off one mark stands for a crowd of them. All of it fades away as the houses come into view, and none
-of it changes history (`src/atlas/war.ts`).
+Every attack is drawn as it happens: an arrow in the colour of the attacking state from where the
+army set out, its column marching along it, defenders facing them, and a mark with smoke where the
+fighting is. The way goes over the real ground: round water, away from high and hard country, along
+rivers and roads, and by sea where it must cross it, with the soldiers taking ship for that stretch.
+They look like the age (spears and riders, then muskets and cannon, then tanks and planes). A war
+band is two or three small figures under a small mark; the host of an empire is a long column of
+large ones.
+
+The marks tell the fights apart. Rest the pointer on one to read who is fighting where, and click it
+to fly down there; history waits while you are there.
+
+- **Crossed swords in a red circle**: the army took the town (or the province).
+- **A shield**: the attack was held off. The arrow is broken, ends in a bar, and the army goes home
+  along it.
+- **A diamond**: the two armies met in open country on the way. With swords the attackers won and
+  went on to the town; with a shield they were driven off and never reached it.
+- **A blue circle**: a fight at sea, with a ship if the attackers got through and a shield if not.
+
+After a town is taken, people stream out of it on foot and with carts, away from the army and towards
+land of their own where there is any, for as long as the battle is news.
+
+Two states at war that share a border and have taken nothing lately have troops drawn up facing each
+other along it, so a war you start shows at once. Where they share none, a broken red line joins
+their nearest coasts and the fleet of the one that began it stands off the other (over dry land, the
+two muster at either end of the line).
+
+A battle is news for three years, and at speed its mark lingers a few seconds so that it can be
+seen. From far off one mark stands for a crowd of them. All of it fades away as the houses come into
+view, and none of it changes history (`src/atlas/war.ts`; the ways are found in `route.ts`, a few
+milliseconds in each frame, and an arrow goes straight until its way is known).
 
 ### The wars in a list
 

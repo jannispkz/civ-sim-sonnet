@@ -78,7 +78,8 @@ describe('where a battle is drawn', () => {
   test('keeps the way short across the date line', () => {
     const [mark] = battleMarks([{ battle: battle(1, cellAt(179.9, 0), cellAt(-179.9, 0)), born: 0, until: Infinity }], ground);
     const quads = warQuads([mark], [], { polities: [polity(1), polity(2)] }, 'iron');
-    expect(Math.abs(quads.data[2])).toBeLessThan(1);
+    // The first point of the way, in degrees east of its end.
+    expect(Math.abs(quads.ways[0])).toBeLessThan(1);
   });
 });
 
