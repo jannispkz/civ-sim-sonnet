@@ -3,7 +3,7 @@ import type { CreateRegister, FollowedPerson, Register } from '../shared/street.
 import { hashString, mix } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
 import type { ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, HistoryClient, Notable, PlaceContext } from '../shared/world.ts';
-import { ageAt, deadAt, dwellings, Families, isFemale, type Life, lifeId, lifeKey, livesAt } from './lives.ts';
+import { ageAt, deadAt, dwellings, Families, isFemale, type Life, lifeId, lifeKey, livesAt, serving, whereAt } from './lives.ts';
 import { occupation } from './work.ts';
 
 interface Entry {
@@ -33,7 +33,8 @@ type Row = [
   fates?: FateMark[],
   /** What killed them before their time. */
   struck?: Life['struck'] | null,
-  served?: Life['served'],
+  served?: Life['served'] | null,
+  led?: Life['led'],
 ];
 /**
  * Version 1 had no fates. It is still read, as a register of lives nobody has touched; the
@@ -70,7 +71,7 @@ export class StreetRegister implements Register {
     this.year = data.year;
     const worldKey = hashString(seed);
     for (
-      const [origin, line, generation, member, name, born, death, birthCell, adultCell, marriage, culture, work, place, namedCell, notable, fates, struck, served] of data.people
+      const [origin, line, generation, member, name, born, death, birthCell, adultCell, marriage, culture, work, place, namedCell, notable, fates, struck, served, led] of data.people
     ) {
       const identity = { origin, line, generation, member };
       const key = notable ? mix(worldKey, notable.id) : lifeKey(worldKey, identity);
@@ -83,6 +84,7 @@ export class StreetRegister implements Register {
       if (fates?.length) p.fates = fates;
       if (struck) p.struck = struck;
       if (served) p.served = served;
+      if (led) p.led = led;
       const entry = { p, culture, work: data.names[work], place: data.names[place], namedCell };
       this.people.set(id, entry);
       this.index(entry);
@@ -106,12 +108,12 @@ export class StreetRegister implements Register {
   followed(): FollowedPerson[] {
     return [...this.marks].map((id) => {
       const { p, work, place, namedCell } = this.people.get(id)!;
-      const cell = livesAt(p, this.year);
+      const army = serving(p, this.year);
+      const cell = whereAt(p, this.year);
       const fled = p.moves?.some((m) => m.cell === cell && m.year <= this.year);
-      const where = cell === namedCell ? place : fled ? 'fled' : namedCell < 0 ? '' : 'moved away';
+      const where = cell === namedCell ? place : army ? 'with the army' : fled ? 'fled' : namedCell < 0 ? '' : 'moved away';
       // Being called up and coming home change what someone does without the user having seen them.
-      const serving = p.served && p.served.from <= this.year && this.year < p.served.until;
-      const trade = serving ? 'Soldier' : p.served && work === 'Soldier' ? '' : work;
+      const trade = army && !p.notable ? 'Soldier' : p.served && work === 'Soldier' ? '' : work;
       const note = deadAt(p, this.year)
         ? 'Died in ' + formatYear(p.death!)
         : [trade, ageAt(p, this.year), where].filter((v) => v !== '').join(', ');
@@ -197,11 +199,12 @@ export class StreetRegister implements Register {
         intern(place),
         namedCell,
       ];
-      const marked = p.struck || p.served;
+      const marked = p.struck || p.served || p.led;
       if (p.notable || p.fates || marked) row.push(p.notable ?? null);
       if (p.fates || marked) row.push(p.fates ?? []);
       if (marked) row.push(p.struck ?? null);
-      if (p.served) row.push(p.served);
+      if (p.served || p.led) row.push(p.served ?? null);
+      if (p.led) row.push(p.led);
       people.push(row);
     }
     return JSON.stringify(
@@ -234,6 +237,13 @@ export class StreetRegister implements Register {
         if (JSON.stringify(marks) !== JSON.stringify(p.fates ?? [])) {
           if (marks.length) p.fates = marks;
           else delete p.fates;
+          changed = true;
+        }
+        // The history forgets old battles; a ruler who was there stays having been there.
+        const led = [...(p.led ?? []).filter((s) => s.from < families.recorded), ...families.led(p.notable.id)];
+        if (JSON.stringify(led) !== JSON.stringify(p.led ?? [])) {
+          if (led.length) p.led = led;
+          else delete p.led;
           changed = true;
         }
         continue;
@@ -326,7 +336,7 @@ export class StreetRegister implements Register {
     this.emit();
   }
   locals(cell: number, year: number) {
-    return Array.from(this.districts.get(cell) ?? [], (e) => e.p).filter((p) => p.born <= year && !deadAt(p, year) && livesAt(p, year) === cell);
+    return Array.from(this.districts.get(cell) ?? [], (e) => e.p).filter((p) => p.born <= year && !deadAt(p, year) && livesAt(p, year) === cell && whereAt(p, year) === cell);
   }
   updateNotable(n: Notable) {
     const entry = this.people.get('notable.' + n.id);

@@ -3,7 +3,7 @@ import { formatYear } from '../shared/time.ts';
 import type { ActResult, FateKind } from '../shared/world.ts';
 import { paintFigure } from './art.ts';
 import { clock, illYear, needs } from './day.ts';
-import { ageAt, deadAt, type Life, livesAt } from './lives.ts';
+import { ageAt, deadAt, type Life, livesAt, serving, whereAt } from './lives.ts';
 import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
 import { DIED } from './strikes.ts';
@@ -25,7 +25,7 @@ export function Person(
 ) {
   const [tab, setTab] = useState('Now');
   const place = stage.place, year = stage.date, dead = deadAt(p, year), age = ageAt(p, year);
-  const away = !dead && livesAt(p, year) !== place.cell;
+  const away = !dead && whereAt(p, year) !== place.cell, army = serving(p, year);
   const family = useMemo(() =>
     stage.families.kin(p, stage.register.culture(p, place.culture), year).map((k) => ({
       ...k,
@@ -66,8 +66,12 @@ export function Person(
     const words = flightWords(m.why, '', '');
     events.push({ date: m.year, text: words[0].toUpperCase() + words.slice(1) + '.' });
   }
+  for (const s of p.led ?? []) {
+    if (s.from > year) continue;
+    events.push({ date: s.from, text: s.attacking ? 'Led an army to war.' : s.repelled ? 'Held the capital when the enemy came.' : 'Saw the capital fall to the enemy.' });
+  }
   if (p.served && p.served.from <= year) {
-    events.push({ date: p.served.from, text: 'Called up to fight.' });
+    events.push({ date: p.served.from, text: p.served.attacking ? 'Called up, and marched off to war.' : 'Called up to fight.' });
     if (p.served.until <= year && !deadAt(p, p.served.until)) events.push({ date: p.served.until, text: 'Came home from the war.' });
   }
   for (const k of family) {
@@ -135,9 +139,9 @@ export function Person(
           : away
           ? (
             <>
-              <span class='hs-caption'>Gone from here</span>
-              <h3>{p.name.split(' ')[0]} lives elsewhere now</h3>
-              <p>{fled ? 'They ' + flightWords(fled.why) + ', and live in another district now.' : 'Their life goes on in another district.'}</p>
+              <span class='hs-caption'>{army ? 'Gone to war' : 'Gone from here'}</span>
+              <h3>{p.name.split(' ')[0]} {army ? 'is with the army' : 'lives elsewhere now'}</h3>
+              <p>{army ? 'They are away from home until the army lets them go.' : fled ? 'They ' + flightWords(fled.why) + ', and live in another district now.' : 'Their life goes on in another district.'}</p>
               <button class='hs-main-action' onClick={() => choose(p)}>Go there</button>
             </>
           )

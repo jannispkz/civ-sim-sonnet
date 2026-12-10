@@ -38,6 +38,7 @@ export type Moment = { key: string; year: number } & (
   | { kind: 'died'; age: number; how?: Life['struck'] }
   | { kind: 'called' }
   | { kind: 'home' }
+  | { kind: 'led'; of: number }
 );
 
 /** How long a line stands, in milliseconds: longer when it asks something of the user. */
@@ -62,6 +63,9 @@ export function momentsOf(p: Life, family: readonly Relative[], year: number): M
   if (p.served && p.served.from <= year) {
     moments.push({ kind: 'called', key: 'w', year: p.served.from });
     if (p.served.until <= year && !deadAt(p, p.served.until)) moments.push({ kind: 'home', key: 'h', year: p.served.until });
+  }
+  for (const s of p.led ?? []) {
+    if (s.attacking && s.from <= year && !deadAt(p, s.from)) moments.push({ kind: 'led', key: 'l:' + s.from + ':' + s.cell, year: s.from, of: s.cell });
   }
   // Where someone history remembers lives is the history's to say.
   if (p.notable) moments.push({ kind: 'moved', key: 'g:' + p.notable.cell, year });
@@ -106,6 +110,7 @@ export function tell(name: string, moments: readonly Moment[], town: (cell: numb
     } else if (m.kind === 'moved') parts.push('moved away');
     else if (m.kind === 'called') parts.push('was called up to fight');
     else if (m.kind === 'home') parts.push('came home from the war');
+    else if (m.kind === 'led') parts.push(town(m.of) ? 'led an army against ' + town(m.of) : 'led an army to war');
     else {
       const how = m.how ? ' ' + DIED[m.how] : '';
       parts.push(moments.length > 1 ? `died${how} aged ${m.age}` : `has died${how}, aged ${m.age}`);

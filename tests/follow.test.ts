@@ -9,7 +9,7 @@ import { Flag } from '../src/shared/earth.ts';
 import type { ActRecord, Battle, ChronicleEvent, PlaceContext } from '../src/shared/world.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { type Trouble, troublesOf } from '../src/street/flight.ts';
-import { deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
+import { deadAt, Families, type Life, livesAt, serving, whereAt } from '../src/street/lives.ts';
 import { alignRegister, branchRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
 import { heirsOf, momentsOf, type Notice, tell, Tidings } from '../src/street/tidings.ts';
@@ -412,6 +412,66 @@ describe('war takes people', () => {
     expect(book.followed()[0].note.startsWith('Soldier, ')).toBe(true);
     book.asOf(now.served!.until + 0.5);
     expect(book.followed()[0].note).not.toContain('Soldier');
+  });
+
+  const next = place.cell + 1;
+  const sent = (more: Partial<Battle> = {}) => {
+    const b: Battle = { year: YEAR, from: place.cell, cell: next, winner: 2, loser: 1, dead: 0, ...more };
+    const f = at([b]);
+    return { f, men: there.map((was) => f.make(was, culture)).filter((p) => p.served) };
+  };
+
+  test('men of the attacking side march off with the army, and come back from it', () => {
+    const { f, men } = sent();
+    expect(men.length).toBeGreaterThan(0);
+    for (const p of men) {
+      expect(p.served).toMatchObject({ cell: next, march: place.cell, attacking: true });
+      if (deadAt(p, YEAR + 0.5) || p.moves) continue;
+      expect(whereAt(p, YEAR + 0.5)).toBe(next);
+      if (!deadAt(p, p.served!.until)) expect(whereAt(p, p.served!.until)).toBe(livesAt(p, p.served!.until));
+    }
+    const gone = men.find((p) => !deadAt(p, YEAR + 0.5) && !p.moves)!;
+    const home = (year: number) => f.residents({ ...place, year, settlement: null, notables: [] }, 2000).map((p) => p.id);
+    expect(home(YEAR - 0.5)).toContain(gone.id);
+    expect(home(YEAR + 0.5)).not.toContain(gone.id);
+    // Those who stand against an army that comes to them are at home.
+    for (const p of called) expect(p.now.served!.attacking).toBeUndefined();
+  });
+
+  test('more of a beaten army falls, and it is found where it was beaten', () => {
+    const fallen = (men: Life[]) => men.filter((p) => p.struck === 'battle').map((p) => p.id);
+    const won = sent(), beaten = sent({ repelled: true, met: place.cell + 2 });
+    expect(fallen(beaten.men).length).toBeGreaterThan(fallen(won.men).length);
+    for (const id of fallen(won.men)) expect(fallen(beaten.men)).toContain(id);
+    const one = beaten.men.find((p) => !deadAt(p, YEAR + 0.5) && !p.moves)!;
+    expect(whereAt(one, YEAR + 0.5)).toBe(place.cell + 2);
+  });
+
+  test('a ruler goes to the war, and the list says so', () => {
+    const n = { id: 77, name: 'Ada Ur', female: true, role: 'ruler' as const, born: YEAR - 30, died: -1, cell: place.cell, polity: 2, deed: '' };
+    const marched: Battle = { year: YEAR, from: place.cell, cell: next, winner: 2, loser: 1, dead: 0, leader: n.id };
+    const f = at([marched]);
+    const ruler = f.notable(n, culture);
+    expect(serving(ruler, YEAR + 0.5)).toMatchObject({ cell: next, attacking: true });
+    expect(whereAt(ruler, YEAR + 0.5)).toBe(next);
+    expect(whereAt(ruler, YEAR + 1)).toBe(place.cell);
+    const court = (year: number) => f.residents({ ...place, year, settlement: null, notables: [n] }, 50).map((p) => p.id);
+    expect(court(YEAR - 0.5)).toContain(ruler.id);
+    expect(court(YEAR + 0.5)).not.toContain(ruler.id);
+    expect(tell('Ada', momentsOf(ruler, [], YEAR).filter((m) => m.kind === 'led'), () => 'Ubari')).toBe('Ada led an army against Ubari.');
+
+    const book = new StreetRegister(place.seed);
+    book.remember(at([]).notable(n, culture), at([]), place);
+    alignRegister(book, earth, [], [], [marched]);
+    expect(book.get(ruler.id)!.led).toEqual(ruler.led);
+    expect(new StreetRegister(place.seed, book.serialize()).get(ruler.id)!.led).toEqual(ruler.led);
+    book.asOf(YEAR + 0.5);
+    expect(book.followed()[0].note).toContain('with the army');
+    // Long after, it still happened; in a world from before, it never did.
+    alignRegister(book, earth, [], [], [{ ...marched, year: YEAR + 200, leader: undefined }]);
+    expect(book.get(ruler.id)!.led).toEqual(ruler.led);
+    alignRegister(book, earth, [], [], [{ ...marched, year: NOW - 100, leader: undefined }]);
+    expect(book.get(ruler.id)!.led).toBeUndefined();
   });
 
   test('some flee when the armies come, though the chronicle says nothing', () => {

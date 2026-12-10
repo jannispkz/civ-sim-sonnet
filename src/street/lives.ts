@@ -6,7 +6,7 @@ import { CHILDBEARING_LAST, EARLY_DEATH_SOONEST, EARLY_DEATH_WITHIN, EXTRA_CHILD
 import { ASSAULT_KM } from '../shared/war.ts';
 import type { Act, ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
 import { Exodus, type Move, RINGS, troublesOf } from './flight.ts';
-import { CALL_AGES, CALL_KM, CALLED, CAUGHT, FELL, Muster, type Service } from './muster.ts';
+import { CALL_AGES, CALL_KM, CALLED, CAUGHT, FELL, Muster, type Service, FELL_WON, serviceFor } from './muster.ts';
 import { type Cause, type Strike, strikesOf } from './strikes.ts';
 
 export interface Identity {
@@ -36,6 +36,8 @@ export interface Life extends Identity {
   struck?: Cause;
   /** Their time under arms, if they were ever called up. */
   served?: Service;
+  /** A ruler's times in the field. */
+  led?: Service[];
 }
 
 /** What the user's fates do to the children of one household, worked out from both parents' lives. */
@@ -85,6 +87,19 @@ export function livesAt(p: Pick<Life, 'notable' | 'death' | 'member' | 'marriage
   let cell = wed ? p.adultCell : p.birthCell;
   for (const m of p.moves ?? []) if (m.year <= until && (!wed || m.year >= p.marriage)) cell = m.cell;
   return cell;
+}
+/** The army someone is with at a date, if they are under arms or, a ruler, in the field. */
+export function serving(p: Pick<Life, 'served' | 'led' | 'death'>, year: number): Service | null {
+  if (p.death !== null && p.death <= year) return null;
+  const on = (s: Service) => year >= s.from && year < s.until;
+  return p.served && on(p.served) ? p.served : (p.led?.findLast(on) ?? null);
+}
+/** Where an army is to be found: before the place it fights for, or in the field where it was beaten back. */
+export const postOf = (s: Service): number => (s.repelled && s.met !== undefined ? s.met : s.cell);
+/** Where someone is: with their army while they serve, and at home otherwise. */
+export function whereAt(p: Parameters<typeof livesAt>[0] & Pick<Life, 'served' | 'led'>, year: number): number {
+  const army = serving(p, year);
+  return army ? postOf(army) : livesAt(p, year);
 }
 /** Where a life has been spent: born, married and fled to. */
 export const dwellings = (p: Life) => [p.birthCell, p.adultCell, ...(p.moves ?? []).map((m) => m.cell)];
@@ -239,6 +254,10 @@ export class Families {
   get recorded(): number {
     return this.muster.battles[0]?.year ?? -Infinity;
   }
+  /** The times a ruler was there in person (see `muster.ts`). */
+  led(notable: number): Service[] {
+    return this.muster.led(notable);
+  }
   /** Whether anything on record can cut a life short. */
   get violent(): boolean {
     return this.strikes.length > 0 || this.muster.battles.length > 0;
@@ -375,8 +394,10 @@ export class Families {
       if (!male || served || age < CALL_AGES[0] || age >= CALL_AGES[1]) continue;
       if (km > CALL_KM && distanceKm(cell, b.from) > CALL_KM) continue;
       if (roll(life.key, stamp, b.cell, 82) >= CALLED) continue;
-      served = { from: b.year, until: b.year + 1 + 2 * roll(life.key, stamp, b.cell, 83), cell: b.cell };
-      if (roll(life.key, stamp, b.cell, 84) >= FELL) continue;
+      // Whoever lived nearer to where the army set out than to what it came for marched with it.
+      const attacking = km > 0 && distanceKm(cell, b.from) < km;
+      served = serviceFor(b, b.year + 1 + 2 * roll(life.key, stamp, b.cell, 83), attacking);
+      if (roll(life.key, stamp, b.cell, 84) >= (attacking === !!b.repelled ? FELL : FELL_WON)) continue;
       const fell = b.year + 0.2 + roll(life.key, stamp, b.cell, 85) * (served.until - b.year - 0.2);
       if (fell < life.death) return { ...life, death: fell, held: life.held.filter((m) => m.year < fell), struck: 'battle', served };
     }
@@ -463,6 +484,8 @@ export class Families {
     delete life.moves;
     delete life.struck;
     delete life.served;
+    const led = this.muster.led(n.id);
+    if (led.length) life.led = led;
     // Their death is the engine's, and what it says goes; the marks are for their story.
     const marks = this.notableMarks(n.id, n.born, n.died === -1 ? Infinity : n.died);
     if (marks.length) life.fates = marks;
@@ -521,7 +544,11 @@ export class Families {
       ...AROUND.map(([x, y]) => cellIndex(cellX(place.cell) + x, cellY(place.cell) + y))
         .filter((c) => c >= 0 && (this.earth.flags[c] & Flag.Land) !== 0),
     ];
-    for (const n of place.notables) if (n.born <= place.year && (n.died === -1 || n.died > place.year)) people.push(this.notable(n, place.culture));
+    for (const n of place.notables) {
+      if (n.born > place.year || (n.died !== -1 && n.died <= place.year)) continue;
+      const them = this.notable(n, place.culture);
+      if (whereAt(them, place.year) === place.cell) people.push(them);
+    }
     const mortality = (80 - place.health.lifeExpectancy) / 17;
     const pressure = Math.max(0, Math.min(3, mortality * .6 + place.health.childMortality * 5 + (place.health.birthsPerWoman - 2) * .2));
     const lineAt = (origin: number, lane: number) => ((lane >>> 8) * 4 + Math.min(3, Math.floor(pressure + roll(this.seed, origin, lane, 7)))) * 256 + lane % 256;
@@ -540,7 +567,7 @@ export class Families {
         if (roll(this.seed, origin, line, generation) < 1 - 1 / (1 + growth * generationsBack)) continue;
         for (let member = 0; member < this.members(id) && people.length < count; member++) {
           const p = this.make({ ...id, member }, place.culture);
-          if (!listed.has(p.id) && p.born <= place.year && !deadAt(p, place.year) && livesAt(p, place.year) === place.cell && this.present(p) && this.fathered(p, place.culture)) people.push(p);
+          if (!listed.has(p.id) && p.born <= place.year && !deadAt(p, place.year) && livesAt(p, place.year) === place.cell && whereAt(p, place.year) === place.cell && this.present(p) && this.fathered(p, place.culture)) people.push(p);
         }
       }
     }
