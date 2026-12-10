@@ -37,6 +37,7 @@ export function MapView({ shell }: { shell: Shell }) {
         shell.session?.near.frame(now);
       }
       const session = shell.session;
+      session?.tick();
       shell.sound.frame(now, session && { earth: shell.earth, camera, near: session.near, shown: session.shown });
       frame = requestAnimationFrame(loop);
     });
@@ -62,8 +63,15 @@ export function MapView({ shell }: { shell: Shell }) {
 
   const onPointerMove = (event: PointerEvent) => {
     const held = press.current;
-    if (!held) return;
     const [x, y] = at(event);
+    if (!held) {
+      // A battle mark asks to be clicked. While a power is being aimed the click is the power's.
+      const element = holder.current!;
+      const battle = shell.session && !shell.session.aim && shell.map?.battleAt(x, y);
+      element.style.cursor = battle ? 'pointer' : '';
+      element.title = battle ? 'Watch the fighting' : '';
+      return;
+    }
     if (Math.hypot(x - held.x, y - held.y) > CLICK_SLOP) held.moved = true;
     const now = performance.now();
     shell.camera.drag(x, y, (now - held.at) / 1000);
@@ -95,6 +103,8 @@ export function MapView({ shell }: { shell: Shell }) {
     // A click beside the person followed does not lose them.
     if (near.following) return;
     if (!map) return;
+    const battle = map.battleAt(x, y);
+    if (battle) return session.watchBattle(battle);
     const pick = map.pick(x, y);
     const city = town === null ? pick.city?.city : session.cityAt(town);
     if (city) session.selectCity(city, false);

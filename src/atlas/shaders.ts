@@ -7,6 +7,8 @@
  */
 import { FLAT } from './globe.ts';
 import { ORBIT_HEIGHT } from './scene.ts';
+import { MARK_LIFT, Quad, SPRITES } from './war.ts';
+import { SPRITE_COLUMNS } from './warArt.ts';
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -860,4 +862,228 @@ in float vAlpha;
 out vec4 outColor;
 void main() {
   outColor = texture(uText, vUv) * vAlpha;
+}`;
+
+/**
+ * War: arrows of advance, armies marching and standing, the battle mark with its smoke and flashes.
+ * One buffer is built for each snapshot; all the movement is worked out here from the clock.
+ */
+export const WAR_VERTEX = `${HEAD}
+${PROJECT}
+/** lon, lat, then the way back to where the army comes from, in degrees. */
+layout(location = 0) in vec4 aPlace;
+/** Kind of quad, picture, size in pixels, seed. */
+layout(location = 1) in vec4 aKind;
+/** The army's colour, and the zoom at which it appears. */
+layout(location = 2) in vec4 aColor;
+/** Pixels along and across the way, then when it appeared and when it goes. */
+layout(location = 3) in vec4 aOff;
+uniform float uTime;
+uniform float uPx;
+uniform float uDpr;
+/** How large war is drawn at this zoom. */
+uniform float uSize;
+uniform float uAlpha;
+out vec2 vLocal;
+out vec2 vUv;
+out vec3 vColor;
+out vec4 vArgs;
+out float vAlpha;
+flat out int vKind;
+
+float rnd(float n) { return fract(sin(n * 91.7 + 13.1) * 43758.5453); }
+
+void main() {
+  int kind = int(aKind.x);
+  float u = uDpr * uSize;
+  float seed = aKind.w;
+  float x = east(aPlace.x);
+  vec3 here = place(x, aPlace.y, 0.0);
+  vec3 back = place(x + aPlace.z, aPlace.y + aPlace.w, 0.0);
+  vec2 way = here.xy - back.xy;
+  float far = length(way);
+  vec2 dir = far > 0.001 ? way / far : vec2(1.0, 0.0);
+  vec2 side = vec2(-dir.y, dir.x);
+  // The way is drawn at least long enough to be seen, and no longer than the eye can follow.
+  float reach = clamp(far, 54.0 * u, 200.0 * u);
+  vec2 tail = here.xy - dir * reach;
+
+  float age = uTime - aOff.z;
+  float alive = 1.0 - smoothstep(aOff.w - 1.0, aOff.w, uTime);
+  float least = aColor.w;
+  float alpha = uAlpha * alive * horizon(here.z) * smoothstep(0.0, 0.3, age) * (least <= 0.0 ? 1.0 : smoothstep(least * 0.86, least, uPx));
+  // A new battle springs up.
+  float pop = 1.0 + 0.6 * (1.0 - smoothstep(0.0, 0.7, age));
+
+  vec2 corner = CORNERS[gl_VertexID & 3] * 2.0 - 1.0;
+  float half_ = 0.5 * aKind.z * u;
+  vec2 mid = here.xy;
+  vec2 local = corner * half_;
+  vec2 p;
+  float face = 1.0;
+  vArgs = vec4(half_, seed, u, 0.0);
+
+  if (kind == ${Quad.Arrow}) {
+    // Close enough to show the clash, the arrow stops short of it.
+    vec2 tip = here.xy - dir * mix(9.0, 24.0, smoothstep(6.0, 11.0, uPx)) * u;
+    float hl = 0.5 * length(tip - tail);
+    float hw = half_ * 2.0;
+    local = corner * vec2(hl + 2.0 * u, hw + 2.0 * u);
+    p = 0.5 * (tip + tail) + dir * local.x + side * local.y;
+    vArgs = vec4(hl, hw, u, 0.0);
+  } else if (kind == ${Quad.March} || kind == ${Quad.Fly}) {
+    bool flies = kind == ${Quad.Fly};
+    // A steady pace on screen, whatever the length of the way.
+    float t = fract(uTime * (flies ? 46.0 : 15.0) * u / reach + seed);
+    vec2 end = here.xy + dir * (flies ? 34.0 : -22.0) * u;
+    mid = mix(tail, end, t) + side * aOff.y * u;
+    alpha *= smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.86, 1.0, t));
+    // Far out an army is only its arrow.
+    alpha *= smoothstep(6.0, 11.0, uPx);
+    mid.y += flies ? 17.0 * u : half_ * 0.45 + abs(sin(uTime * 8.0 + seed * 40.0)) * 1.2 * u;
+    face = dir.x < -0.05 ? -1.0 : 1.0;
+    p = mid + local;
+  } else if (kind == ${Quad.Stand}) {
+    float toward = aOff.x < 0.0 ? 1.0 : -1.0;
+    // Along a border they face across it. In a battle they face each other side by side, under the
+    // mark, whichever way the army came.
+    bool fighting = aOff.z > -1000.0;
+    vec2 axis = fighting ? vec2(dir.x < 0.0 ? -1.0 : 1.0, 0.0) : dir;
+    mid += axis * aOff.x * u + vec2(-axis.y, axis.x) * aOff.y * u * (fighting ? axis.x : 1.0);
+    // They sway at each other.
+    mid += axis * toward * max(0.0, sin(uTime * (fighting ? 6.0 : 3.2) + seed * 30.0)) * 2.4 * u;
+    // The clash stands below the town's name.
+    mid.y += fighting ? -half_ * 0.95 : half_ * 0.35;
+    face = axis.x * toward < -0.05 ? -1.0 : 1.0;
+    // Far out a battle is only its mark; a border is still seen to have soldiers on it.
+    if (fighting) alpha *= smoothstep(6.0, 11.0, uPx);
+    p = mid + local;
+  } else if (kind == ${Quad.Mark}) {
+    mid.y += ${MARK_LIFT}.0 * u;
+    local = corner * half_ * 1.9 * pop;
+    vArgs = vec4(half_ * pop, seed, u, 0.0);
+    p = mid + local;
+  } else if (kind == ${Quad.Smoke}) {
+    float t = fract(uTime * 0.32 + seed);
+    mid += vec2(aOff.x + t * 10.0 + sin(seed * 20.0) * 3.0, 4.0 + t * 38.0) * u;
+    half_ *= 0.55 + t * 0.85;
+    local = corner * half_;
+    alpha *= smoothstep(0.0, 0.18, t) * (1.0 - t) * smoothstep(5.0, 9.0, uPx);
+    vArgs = vec4(half_, seed, u, t);
+    p = mid + local;
+  } else if (kind == ${Quad.Flash}) {
+    float beat = uTime * 1.7 + seed * 7.0;
+    float n = floor(beat) + seed * 17.0;
+    mid += vec2(rnd(n) - 0.5, rnd(n + 3.0) - 0.5) * vec2(40.0, 18.0) * u;
+    alpha *= step(fract(beat), 0.2) * smoothstep(5.0, 9.0, uPx);
+    p = mid + local;
+  } else {
+    // The line two armies face each other across.
+    local = corner * vec2(0.18, 0.62) * half_ * 2.0;
+    p = mid + dir * local.x + side * local.y;
+  }
+
+  float i = aKind.y;
+  vec2 cell = vec2(mod(i, ${SPRITE_COLUMNS}.0), floor(i / ${SPRITE_COLUMNS}.0));
+  vec2 uv = vec2(face * corner.x, -corner.y) * 0.5 + 0.5;
+  vUv = (cell + uv) / vec2(${SPRITE_COLUMNS}.0, ${Math.ceil(SPRITES.length / SPRITE_COLUMNS)}.0);
+  vLocal = local;
+  vColor = aColor.rgb;
+  vAlpha = alpha;
+  vKind = kind;
+  gl_Position = alpha <= 0.003 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(p / (0.5 * uView), 0.0, 1.0);
+}`;
+
+export const WAR_FRAGMENT = `${HEAD}
+uniform sampler2D uSprites;
+uniform float uTime;
+in vec2 vLocal;
+in vec2 vUv;
+in vec3 vColor;
+in vec4 vArgs;
+in float vAlpha;
+flat in int vKind;
+out vec4 outColor;
+
+const vec3 INK = vec3(0.10, 0.07, 0.05);
+const vec3 PALE = vec3(0.98, 0.95, 0.87);
+
+float fill(float d) { return clamp(0.5 - d, 0.0, 1.0); }
+
+/** A picture's three inks coloured in, premultiplied. */
+vec4 picture(vec2 uv, vec3 team) {
+  vec4 t = texture(uSprites, uv);
+  return vec4(team * t.r + PALE * t.g + INK * max(0.0, t.a - t.r - t.g), t.a);
+}
+
+void main() {
+  float u = vArgs.z;
+  float r = length(vLocal);
+  if (vKind == ${Quad.March} || vKind == ${Quad.Stand} || vKind == ${Quad.Fly}) {
+    outColor = picture(vUv, vColor) * vAlpha;
+    return;
+  }
+  if (vKind == ${Quad.Arrow}) {
+    float hl = vArgs.x, hw = vArgs.y;
+    float head = min(11.0 * u, hl * 1.2);
+    float x = vLocal.x, y = abs(vLocal.y);
+    // The shaft widens towards the head.
+    float wide = mix(0.8, 2.6, clamp((x + hl) / (2.0 * hl), 0.0, 1.0)) * u;
+    float shaft = max(y - wide, max(-hl - x, x - (hl - head)));
+    float point = max((y - hw * (hl - x) / head) * 0.8, max(hl - head - x, x - hl));
+    float d = min(shaft, point);
+    float inside = fill(d);
+    float edge = fill(d - 1.5 * u);
+    float flow = smoothstep(0.55, 0.75, fract((x - uTime * 17.0 * u) / (13.0 * u)));
+    vec3 c = mix(INK, mix(vColor, PALE, flow * 0.45), inside);
+    outColor = vec4(c, 1.0) * (edge * vAlpha * smoothstep(-hl, -hl * 0.45, x) * 0.95);
+    return;
+  }
+  if (vKind == ${Quad.Mark}) {
+    float radius = vArgs.x;
+    // A little tail points down at the town.
+    float tailY = -vLocal.y - radius * 0.7;
+    float tail = max(abs(vLocal.x) - (radius * 0.8 - tailY) * 0.55, max(-tailY, tailY - radius * 0.85));
+    float body = min(r - radius, tail);
+    float beat = fract(uTime * 0.8 + vArgs.y);
+    float ringed = clamp(1.5 * u - abs(r - radius * (1.05 + 0.75 * beat)), 0.0, 1.0) * (1.0 - beat);
+    vec4 c = vec4(vec3(1.0, 0.36, 0.2), 1.0) * ringed;
+    float dark = fill(body - 1.8 * u);
+    c = c * (1.0 - dark) + vec4(INK, 1.0) * dark;
+    float team = fill(body);
+    c = mix(c, vec4(vColor, 1.0), team);
+    float red = fill(r - (radius - 2.4 * u));
+    c = mix(c, vec4(0.55, 0.09, 0.06, 1.0), red);
+    vec2 at = vLocal / (radius * 0.9) * 0.5;
+    if (abs(at.x) < 0.5 && abs(at.y) < 0.5) {
+      vec2 cell = vec2(mod(${SPRITES.indexOf('swords')}.0, ${SPRITE_COLUMNS}.0), floor(${SPRITES.indexOf('swords')}.0 / ${SPRITE_COLUMNS}.0));
+      vec4 s = textureLod(uSprites, (cell + vec2(at.x, -at.y) + 0.5) / vec2(${SPRITE_COLUMNS}.0, ${Math.ceil(SPRITES.length / SPRITE_COLUMNS)}.0), 1.0);
+      c = c * (1.0 - s.a) + vec4(PALE * s.g + INK * max(0.0, s.a - s.g), s.a);
+    }
+    outColor = c * vAlpha;
+    return;
+  }
+  if (vKind == ${Quad.Smoke}) {
+    float soft = 1.0 - smoothstep(0.55, 1.0, r / vArgs.x);
+    vec3 c = mix(vColor, vec3(0.78, 0.75, 0.70), vArgs.w);
+    c = mix(vec3(1.0, 0.55, 0.15), c, smoothstep(0.0, 0.22, vArgs.w));
+    outColor = vec4(c, 1.0) * (soft * min(1.0, vAlpha * 1.6) * 0.85);
+    return;
+  }
+  if (vKind == ${Quad.Flash}) {
+    // A four pointed spark.
+    vec2 q = abs(vLocal) / vArgs.x;
+    float d = pow(sqrt(q.x) + sqrt(q.y), 2.0);
+    float a = 1.0 - smoothstep(0.7, 1.05, d);
+    float glow = (1.0 - smoothstep(0.0, 0.8, r / vArgs.x)) * 0.5;
+    outColor = vec4(mix(vColor, vec3(1.0), 1.0 - smoothstep(0.0, 0.45, d)), 1.0) * (max(a, glow) * vAlpha);
+    return;
+  }
+  // A broken red line between two armies.
+  vec2 half_ = vec2(0.18, 0.62) * vArgs.x * 2.0;
+  float wave = vLocal.x - sin(vLocal.y / (2.2 * u) + uTime * 2.0 + vArgs.y * 6.0) * 1.3 * u;
+  float line_ = clamp(1.6 * u - abs(wave), 0.0, 1.0);
+  float edge = clamp(2.9 * u - abs(wave), 0.0, 1.0);
+  float ends = 1.0 - smoothstep(0.75, 1.0, abs(vLocal.y) / half_.y);
+  outColor = vec4(mix(INK, vColor, line_), 1.0) * (edge * ends * vAlpha);
 }`;

@@ -919,6 +919,11 @@ button.key {
   border: 2px solid #ed7324;
   border-radius: 50%;
 }
+.key i.mark-battle {
+  background: #8c170f;
+  border: 2px solid #f2ecdc;
+  border-radius: 50%;
+}
 .key i.mark-ash {
   background: #8a8580;
   border-radius: 2px;

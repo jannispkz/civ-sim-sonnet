@@ -123,6 +123,18 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
 All of it is synthesized in `src/sound` with the Web Audio API. It reads the view and changes
 nothing in the world.
 
+### War on the map
+
+Every province an army takes is drawn as it happens: an arrow in the colour of the winning state from
+where the army set out, soldiers marching along it, defenders facing them, and a crossed swords mark
+with smoke where the fighting is. They look like the age (spears and riders, then muskets and cannon,
+then tanks and planes; ships when the way lies over water). Two states at war that share a border and
+have taken nothing lately have troops drawn up facing each other along it, so a war you start shows
+at once. Click a battle mark to fly down to that town; history waits while you are there. A battle is
+news for three years, and at speed its mark lingers a few seconds so that it can be seen. From far
+off one mark stands for a crowd of them. All of it fades away as the houses come into view, and none
+of it changes history (`src/atlas/war.ts`).
+
 ## God powers
 
 The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,

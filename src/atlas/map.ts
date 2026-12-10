@@ -30,7 +30,11 @@ import {
   PATH_SAMPLES,
   SPRITE_FRAGMENT,
   SPRITE_VERTEX,
+  WAR_FRAGMENT,
+  WAR_VERTEX,
 } from './shaders.ts';
+import { WAR_STRIDE, WarMemory, armsLike, battleMarks, frontStations, markAt, quietWars, warAlpha, warQuads, warSize, type BattleMark } from './war.ts';
+import { drawWarAtlas } from './warArt.ts';
 
 const MASK_WIDTH = 4096;
 const MASK_HEIGHT = 2048;
@@ -108,7 +112,7 @@ export class AtlasMap {
   motion = 1;
   /** Fill the map with exactly `MAX_MARKERS` markers, for measuring. */
   crowd = false;
-  /** For measuring only: bits that leave out lines (1), settlements (2), markers (4) and labels (8). */
+  /** For measuring only: bits that leave out lines (1), settlements (2), markers (4), labels (8) and war (16). */
   mute = 0;
   /** Asked every frame, once the camera has moved, for what lies over the map close up. */
   closeUp: ((now: number) => Cover | null) | null = null;
@@ -125,6 +129,10 @@ export class AtlasMap {
   private pending: WorldSnapshot | null = null;
   private stage = 0;
   private placed: PlacedCity[] = [];
+  /** The war art of the world on show (see war.ts). */
+  private readonly warMemory = new WarMemory();
+  private battles: BattleMark[] = [];
+  private warUnder = 0;
   private routeMark = -1;
   private selection: { lon: number; lat: number } | null = null;
   private aim: { spots: readonly { lon: number; lat: number }[]; color: Rgb } = { spots: [], color: [255, 255, 255] };
@@ -152,6 +160,10 @@ export class AtlasMap {
   private readonly markers: Shader;
   private readonly sprites: Shader;
   private readonly text: Shader;
+  private readonly war: Shader;
+  private readonly warAtlas: WebGLTexture;
+  private readonly warBuffer: QuadBuffer;
+  private readonly warVao: WebGLVertexArrayObject;
   private readonly tex: {
     mask: Texture;
     base: Texture;
@@ -206,6 +218,23 @@ export class AtlasMap {
     this.markers = new Shader(gl, MARKER_VERTEX, MARKER_FRAGMENT);
     this.sprites = new Shader(gl, SPRITE_VERTEX, SPRITE_FRAGMENT);
     this.text = new Shader(gl, LABEL_VERTEX, LABEL_FRAGMENT);
+    this.war = new Shader(gl, WAR_VERTEX, WAR_FRAGMENT);
+    this.warAtlas = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.warAtlas);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawWarAtlas(document.createElement('canvas')));
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.warBuffer = new QuadBuffer(gl, WAR_STRIDE);
+    this.warVao = this.warBuffer.layout([
+      [0, 4],
+      [1, 4],
+      [2, 4],
+      [3, 4],
+    ]);
 
     const cells = { width: WIDTH, height: HEIGHT, repeatX: true };
     const rgba = { internal: gl.RGBA8, format: gl.RGBA, type: gl.UNSIGNED_BYTE };
@@ -383,6 +412,43 @@ export class AtlasMap {
     return p ? { lon: p.lon, lat: p.lat } : null;
   }
 
+  /** The battle mark under a point of the screen, if any. */
+  battleAt(x: number, y: number): BattleMark | null {
+    return this.mute & 16 ? null : markAt(this.camera, this.battles, x, y, this.last);
+  }
+
+  /** The battles the map has marks for, whether or not this zoom shows them all. */
+  get battleMarks(): readonly BattleMark[] {
+    return this.battles;
+  }
+
+  /** Armies, battles and troops on the borders of the world just taken in. */
+  private placeWar(world: WorldSnapshot): void {
+    const shown = this.warMemory.update(world, this.last);
+    const geography = geographyOf(this.earth);
+    const cities = new Map<number, PlacedCity>();
+    // Where two settlements share a cell, the larger one stands for it.
+    for (const p of this.placed) if ((cities.get(p.city.cell)?.city.population ?? -1) < p.city.population) cities.set(p.city.cell, p);
+    this.battles = battleMarks(shown, { spot: (cell) => cities.get(cell) ?? geography.townSpot(cell, cell + 1_000_000), onLand: this.onLand });
+    const fronts = frontStations(world.cells.polity, this.statics.land, quietWars(world));
+    const quads = warQuads(this.battles, fronts, world, armsLike(lookYear(world)));
+    this.warBuffer.set(quads.data, quads.count);
+    this.warUnder = quads.under;
+  }
+
+  /** Draws a run of the war art. */
+  private drawWar(first: number, count: number, alpha: number): void {
+    const gl = this.gl;
+    const target = this.target!;
+    const s = this.war.use();
+    this.common(s, target.width, target.height, this.dpr);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.warAtlas);
+    s.i('uSprites', 0).f('uTime', this.last).f('uPx', this.camera.px).f('uDpr', this.dpr).f('uSize', warSize(this.camera.px)).f('uAlpha', alpha);
+    gl.bindVertexArray(this.warVao);
+    this.warBuffer.draw(first, count);
+  }
+
   visibleLabels(): string[] {
     return this.labels.visible();
   }
@@ -435,6 +501,10 @@ export class AtlasMap {
         this.redraw = true;
         return true;
       }
+      case 3:
+        this.placeWar(next);
+        this.redraw = true;
+        return true;
       default: {
         const mark = routeSignature(next.routes) ^ (this.crowd ? 1 : 0);
         if (mark !== this.routeMark) {
@@ -586,6 +656,8 @@ export class AtlasMap {
     const labelsBusy = this.labels.update(c, now, dt, !night);
     const hasMarkers = this.stats.markers > 0 && this.motion > 0;
     const hasRipples = this.ripples.length > 0;
+    const warShows = this.warBuffer.count > 0 && !(this.mute & 16) ? warAlpha(px) : 0;
+    const hasWar = warShows > 0;
     const cover = this.closeUp?.(now) ?? null;
     // Once more after the cover goes, to clear it away.
     if (cover || this.covered) this.redraw = true;
@@ -602,7 +674,7 @@ export class AtlasMap {
       this.paintedLast = true;
       this.groundDirty = false;
       this.sharpenAt = this.quality < 1 ? seconds + 0.2 : Infinity;
-    } else if (!hasMarkers && !hasRipples && !labelsBusy && !this.redraw) {
+    } else if (!hasMarkers && !hasRipples && !labelsBusy && !hasWar && !this.redraw) {
       return;
     }
     this.redraw = false;
@@ -689,6 +761,9 @@ export class AtlasMap {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
+    // Over the close view while that is coming in, and gone before the houses stand clear.
+    if (warShows > 0) this.drawWar(0, this.warUnder, warShows);
+
     // Ripples, the ring round the chosen place, and the mark where a power is aimed.
     let n = 0;
     const o = this.overlayData;
@@ -718,6 +793,8 @@ export class AtlasMap {
       gl.bindVertexArray(this.labelVao);
       this.labelBuffer.draw();
     }
+    // The marks of battle lie over the names: they are there to be clicked.
+    if (warShows > 0) this.drawWar(this.warUnder, this.warBuffer.count - this.warUnder, warShows);
     gl.bindVertexArray(null);
   }
 
@@ -727,7 +804,7 @@ export class AtlasMap {
     this.routeMark = -1;
     if (this.world && !this.pending) {
       this.pending = this.world;
-      this.stage = 3;
+      this.stage = 4;
     }
   }
 

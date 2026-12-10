@@ -1,6 +1,7 @@
 /** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
 import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, tint, type Layer } from '../atlas/layers.ts';
 import { TODAY, ageOf, formatYear } from '../shared/time.ts';
+import { battlesNow } from '../shared/war.ts';
 import type { Sound } from '../sound/sound.ts';
 import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { BranchOffer } from './Branching.tsx';
@@ -340,6 +341,12 @@ export function Legend({ session }: { session: Session }) {
           <i class="hatch hatch-war" />
           War
         </span>
+        {battlesNow(session.shown.battles, session.shown.year).length > 0 && (
+          <span class="key" title="Click one on the map to go there">
+            <i class="mark mark-battle" />
+            Battle (click to watch)
+          </span>
+        )}
         <span class="key">
           <i class="hatch hatch-plague" />
           Plague

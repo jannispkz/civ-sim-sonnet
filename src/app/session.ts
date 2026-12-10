@@ -19,7 +19,7 @@ import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type Bar
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
-import { APPEAR, NearView, alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
+import { APPEAR, CLOSE, NearView, alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A greater rock sounds larger and lower. */
 const METEOR_WEIGHT = { city: 0.88, country: 1, extinction: 1.22 };
@@ -62,6 +62,9 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   act: GROUP_RGB.wrath,
 };
 const GOLD: Rgb = [255, 214, 107];
+
+/** Where a click on a battle comes down to: among the houses, with people to be told apart. */
+const WATCH_SCALE = CLOSE * 1.3;
 
 /** Seconds between autosaves while history runs. */
 const AUTOSAVE_SECONDS = 40;
@@ -139,6 +142,8 @@ export class Session {
   private held = false;
   /** What the panels last knew of the close view. */
   private nearMark = '';
+  /** On the way down to a battle: time is held for it. */
+  private watching = false;
   private paceBeforeReplay: Pace = 'paused';
   private savedYear = NaN;
   private saveRun: Promise<boolean> | null = null;
@@ -471,7 +476,7 @@ export class Session {
   private onNear(): void {
     const following = this.near.following;
     // A visit called off on the way leaves time as it was.
-    if (this.held && !this.near.busy && !this.near.close) this.release();
+    if (this.held && !this.watching && !this.near.busy && !this.near.close) this.release();
     const mark = `${following?.p.id ?? ''}:${this.near.busy}`;
     if (mark === this.nearMark) return;
     this.nearMark = mark;
@@ -1029,6 +1034,29 @@ export class Session {
     const cell = await this.history.somewhere(Date.now() + this.salt++);
     if (this.closed) return;
     this.near.go(cell, { meet: true });
+  }
+
+  // ---------------------------------------------------------------- war
+
+  /** Flies down to where a battle is being fought. History holds still on the way, so that it is still going on. */
+  watchBattle(at: { lon: number; lat: number }): void {
+    const camera = this.shell.camera;
+    this.clearSelection();
+    // The past is only a map: as close as it goes is close enough.
+    if (!this.replay) {
+      this.hold();
+      this.watching = true;
+      this.clock.emit();
+    }
+    camera.flyTo(at.lon, at.lat, WATCH_SCALE);
+  }
+
+  /** Called once a frame, after the view has moved. */
+  tick(): void {
+    if (!this.watching || this.shell.camera.flying) return;
+    this.watching = false;
+    // A wheel or a drag on the way down calls the visit off, and time goes on.
+    if (!this.near.close && !this.near.busy) this.release();
   }
 
   // ---------------------------------------------------------------- saving
