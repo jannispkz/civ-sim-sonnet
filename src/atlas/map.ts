@@ -6,6 +6,7 @@
  * markers and names are cheap and are drawn over it every frame.
  */
 import { Flag, type Earth } from '../shared/earth.ts';
+import { geographyOf } from '../shared/geography.ts';
 import { HEIGHT, WIDTH, cellAt } from '../shared/grid.ts';
 import type { RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { bakeNoise, bakeStatic, type StaticLayers } from './bake.ts';
@@ -403,7 +404,7 @@ export class AtlasMap {
         this.groundDirty = true;
         return true;
       case 2: {
-        this.placed = placeCities(next.cities, lookYear(next), this.onLand);
+        this.placed = placeCities(next.cities, lookYear(next), geographyOf(this.earth));
         if (this.spriteData.length < this.placed.length * 12) this.spriteData = new Float32Array(this.placed.length * 24);
         this.spriteBuffer.set(this.spriteData, citySprites(this.placed, this.spriteData));
         this.labels.setCities(this.placed);

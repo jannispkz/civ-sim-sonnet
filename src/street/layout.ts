@@ -5,6 +5,7 @@
  * the plan is built and what stands on it.
  */
 import { Biome, type Earth, Flag } from '../shared/earth.ts';
+import { type Geography, geographyOf, type Segment, type Spot, toTown } from '../shared/geography.ts';
 import { cellIndex, cellLat, cellLon, cellX, cellY } from '../shared/grid.ts';
 import { hashString, mix, Rng, roll } from '../shared/rng.ts';
 
@@ -43,6 +44,8 @@ export interface Coast {
   dist: number;
   phase: number;
   bay: number;
+  /** Set where the real shore is known: how far out it lies, at steps along it. */
+  line?: Float32Array;
 }
 export interface Stream {
   nu: number;
@@ -51,6 +54,8 @@ export interface Stream {
   width: number;
   phase: number;
   amp: number;
+  /** Set where the real river is known: how far off its middle runs, at steps along it. */
+  line?: Float32Array;
 }
 export interface WallPiece {
   a: Point;
@@ -126,6 +131,75 @@ class Hash {
 }
 
 type Depth = (u: number, v: number) => number;
+
+/** A measured shore or river runs this far either way, in steps of this length. */
+const SPAN = 48, STEP = 2;
+
+function along(line: Float32Array, s: number) {
+  const at = Math.max(0, Math.min(line.length - 1.001, (s + SPAN) / STEP));
+  const i = Math.floor(at);
+  return line[i] + (line[i + 1] - line[i]) * (at - i);
+}
+
+/** The nearest point of the pieces to the town's middle, in its own grid, of those `want` accepts. */
+function closest(pieces: [Point, Point, number][], want: (p: Point) => boolean = () => true) {
+  let best: { at: Point; distance: number; from: Point; to: Point; size: number } | null = null;
+  for (const [from, to, size] of pieces) {
+    const du = to.u - from.u, dv = to.v - from.v;
+    const t = Math.max(0, Math.min(1, -(from.u * du + from.v * dv) / (du * du + dv * dv || 1)));
+    const at = { u: from.u + du * t, v: from.v + dv * t };
+    const distance = Math.hypot(at.u, at.v);
+    if ((!best || distance < best.distance) && want(at)) best = { at, distance, from, to, size };
+  }
+  return best;
+}
+
+/** How far out along `n` the pieces are met, at each step to the side. Where they are not met: `none`. */
+function measure(pieces: [Point, Point, number][], n: Point, least: number, none: number) {
+  const line = new Float32Array(SPAN * 2 / STEP + 1);
+  for (let k = 0; k < line.length; k++) {
+    const s = -SPAN + k * STEP;
+    let best = Infinity;
+    for (const [a, b] of pieces) {
+      const sa = a.v * n.u - a.u * n.v, sb = b.v * n.u - b.u * n.v;
+      if ((sa - s) * (sb - s) > 0 || sa === sb) continue;
+      const da = a.u * n.u + a.v * n.v, db = b.u * n.u + b.v * n.v;
+      const d = da + (db - da) * (s - sa) / (sb - sa);
+      if (d > -4 && d < best) best = d;
+    }
+    line[k] = best === Infinity ? none : Math.max(least, Math.min(none, best));
+  }
+  return line;
+}
+
+/** The real water round a town that stands at a known spot. */
+function surveyed(geography: Geography, earth: Earth, cell: number, spot: Spot) {
+  const local = (list: Segment[]): [Point, Point, number][] =>
+    list.map((s) => [toTown(spot, s.ax, s.ay), toTown(spot, s.bx, s.by), s.size]);
+  const coasts: Coast[] = [];
+  let stream: Stream | null = null;
+  const shores = local(geography.shores(spot.lon, spot.lat, 0.07));
+  let first: Point | null = null;
+  for (let k = 0; k < 2; k++) {
+    // A peninsula or a strait has a second shore, on another side.
+    const hit = closest(shores, first ? (p) => (p.u * first!.u + p.v * first!.v) / (Math.hypot(p.u, p.v) || 1) < -0.2 : undefined);
+    if (!hit || hit.distance > 38 || hit.distance < 0.01) break;
+    const n = { u: hit.at.u / hit.distance, v: hit.at.v / hit.distance };
+    const line = measure(shores, n, 5, 90);
+    coasts.push({ nu: n.u, nv: n.v, dist: along(line, 0), phase: 0, bay: 0, line });
+    first = n;
+  }
+  const rivers = local(geography.riversNear(spot.lon, spot.lat, 0.07));
+  const hit = closest(rivers);
+  if (hit && hit.distance < 36) {
+    const width = 1.8 + Math.max(earth.river[cell], hit.size) * 1.15;
+    const du = hit.to.u - hit.from.u, dv = hit.to.v - hit.from.v, long = Math.hypot(du, dv) || 1;
+    const n = hit.distance > 0.5 ? { u: hit.at.u / hit.distance, v: hit.at.v / hit.distance } : { u: -dv / long, v: du / long };
+    const line = measure(rivers, n, width / 2 + 3.5, 90);
+    stream = { nu: n.u, nv: n.v, offset: along(line, 0), width, phase: 0, amp: 0, line };
+  }
+  return { coasts, stream, island: 0 };
+}
 
 /** Whether the straight way between two points stays out of the water. The start may touch it. */
 export function dryLine(depth: Depth, a: Point, b: Point) {
@@ -322,17 +396,18 @@ export class Layout {
   private crossed = new Set<string>();
   private risen = new Map<number, Paths>();
 
-  constructor(seed: string, readonly cell: number, readonly earth: Earth, founded: number, port: boolean) {
+  /** `spot` is where the town stands on the map; with it the water is the real water round there. */
+  constructor(seed: string, readonly cell: number, readonly earth: Earth, founded: number, port: boolean, spot?: Spot) {
     const world = hashString(seed);
     const key = this.key = mix(world, cell, 4177);
-    const { coasts, stream, island } = waters(earth, cell, key, port);
+    const { coasts, stream, island } = spot ? surveyed(geographyOf(earth), earth, cell, spot) : waters(earth, cell, key, port);
     this.coasts = coasts;
     this.stream = stream;
     this.island = island;
     this.rugged = earth.rugged[cell] / 255;
     this.kind = choosePlan(earth, cell, key, world, founded, coasts.length > 0, Boolean(stream));
     this.step = this.kind === 'terraces' ? 8 + this.rugged * 7 : 0;
-    if (this.kind === 'harbour' && coasts[0]) coasts[0].bay = 3.5 + roll(key, 31) * 2.5;
+    if (this.kind === 'harbour' && coasts[0] && !coasts[0].line) coasts[0].bay = 3.5 + roll(key, 31) * 2.5;
     let i: Point;
     if (this.kind === 'riverside' && stream) i = { u: -stream.nu, v: -stream.nv };
     else if (coasts[0]) i = { u: -coasts[0].nu, v: -coasts[0].nv };
@@ -370,6 +445,7 @@ export class Layout {
     return { u: s * this.a.u + d * this.i.u, v: s * this.a.v + d * this.i.v };
   }
   private shore(c: Coast, s: number) {
+    if (c.line) return along(c.line, s);
     return c.dist + Math.sin(s * 0.17 + c.phase) * 1.3 + Math.sin(s * 0.43 + c.phase * 2) * 0.5 - c.bay * Math.exp(-((s / 6.5) ** 2));
   }
   /** A point on a shore, `s` along it and `out` further into the sea. */
@@ -385,6 +461,7 @@ export class Layout {
   /** Where the middle of the river runs, at a distance `s` along it. */
   course(s: number) {
     const r = this.stream!;
+    if (r.line) return along(r.line, s);
     return r.offset + Math.sin(s * 0.15 + r.phase) * r.amp + Math.sin(s * 0.37) * 0.5;
   }
   riverDepth(u: number, v: number) {
@@ -855,14 +932,15 @@ export class Layout {
 const cache = new Map<string, Layout>();
 
 /** The same place always has the same plan, so it is drawn up once. */
-export function layoutFor(seed: string, cell: number, earth: Earth, founded: number, port: boolean): Layout {
-  const needsPort = port && !(earth.flags[cell] & Flag.Coast) && !earth.river[cell];
-  const id = [seed, cell, Math.floor(founded), needsPort].join(':');
+export function layoutFor(seed: string, cell: number, earth: Earth, founded: number, port: boolean, spot?: Spot): Layout {
+  // A town on the map has the map's water and no other.
+  const needsPort = !spot && port && !(earth.flags[cell] & Flag.Coast) && !earth.river[cell];
+  const id = [seed, cell, Math.floor(founded), needsPort, spot?.lon, spot?.lat].join(':');
   let layout = cache.get(id);
   if (!layout) {
-    layout = new Layout(seed, cell, earth, founded, needsPort);
+    layout = new Layout(seed, cell, earth, founded, needsPort, spot);
     cache.set(id, layout);
-    if (cache.size > 12) cache.delete(cache.keys().next().value!);
+    if (cache.size > 40) cache.delete(cache.keys().next().value!);
   }
   return layout;
 }

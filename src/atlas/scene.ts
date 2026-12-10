@@ -2,6 +2,7 @@
  * Turns a snapshot of the world into the lists the renderer draws. No browser is needed here, so
  * it can be tested under Bun.
  */
+import type { Geography } from '../shared/geography.ts';
 import { CELLS, WIDTH, cellAreaKm2, cellLat, cellLon } from '../shared/grid.ts';
 import { mix, roll } from '../shared/rng.ts';
 import type { CityInfo, PolityInfo, Route, RouteKind, WorldSnapshot } from '../shared/world.ts';
@@ -294,23 +295,11 @@ function townDensity(year: number): number {
  * Places every settlement on the map. Which ones show at which zoom is decided per map tile, so
  * that an empty continent shows its few camps while a crowded one shows only its great cities.
  */
-export function placeCities(cities: readonly CityInfo[], year: number, onLand: (lon: number, lat: number) => boolean): PlacedCity[] {
+export function placeCities(cities: readonly CityInfo[], year: number, geography: Geography): PlacedCity[] {
   const density = townDensity(year);
   const placed: PlacedCity[] = cities.map((city) => {
-    const lon0 = cellLon(city.cell);
-    const lat0 = cellLat(city.cell);
-    // Towns do not sit in the middle of their cell. A few tries find a spot on dry land.
-    let lon = lon0;
-    let lat = lat0;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const jx = (roll(city.id, 11, attempt) - 0.5) * 0.19;
-      const jy = (roll(city.id, 12, attempt) - 0.5) * 0.19;
-      if (onLand(lon0 + jx, lat0 + jy)) {
-        lon = lon0 + jx;
-        lat = lat0 + jy;
-        break;
-      }
-    }
+    // Towns do not sit in the middle of their cell, and the close view builds each one on this spot.
+    const { lon, lat } = geography.townSpot(city.cell, city.id);
     const kind = KIND_INDEX[city.kind];
     const people = Math.max(city.population, city.ruined ? 400 : 30);
     const footprintKm = Math.sqrt(people / density / Math.PI) * 1.7;

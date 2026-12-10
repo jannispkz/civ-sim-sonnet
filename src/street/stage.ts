@@ -1,4 +1,5 @@
 import type { Earth } from '../shared/earth.ts';
+import type { Spot } from '../shared/geography.ts';
 import { mix } from '../shared/rng.ts';
 import type { ActRecord, PlaceContext } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
@@ -23,9 +24,9 @@ export class Stage {
     readonly earth: Earth,
     readonly register: StreetRegister,
     follow?: string,
-    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[] } = {},
+    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[]; spot?: Spot } = {},
   ) {
-    this.ground = new Ground(place, earth, kept.past);
+    this.ground = new Ground(place, earth, kept.past, kept.spot);
     this.families = kept.families ?? new Families(place.seed, earth);
     if (kept.acts) this.families.use(kept.acts);
     this.weather = conditions(place, earth);

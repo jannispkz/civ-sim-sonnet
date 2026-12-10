@@ -3,6 +3,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { Camera, MAX_SCALE } from '../src/atlas/camera.ts';
 import { Labels } from '../src/atlas/labels.ts';
 import { RAMPS, densityToUnit, incomeToUnit, rampColor, tint, unitToIncome } from '../src/atlas/layers.ts';
+import { geographyOf } from '../src/shared/geography.ts';
 import { buildRoutes, placeCities, routeSignature, segmentRuns, sortSegments } from '../src/atlas/scene.ts';
 import { readEarth } from '../src/earth/node.ts';
 import { Flag } from '../src/shared/earth.ts';
@@ -161,7 +162,7 @@ describe('routes and settlements', () => {
       walled: false,
       ruined: false,
     }));
-    const placed = placeCities(cities, 1500, onLand);
+    const placed = placeCities(cities, 1500, geographyOf(earth));
     expect(placed.length).toBe(400);
     const least = (from: number, to: number): number => Math.min(...placed.slice(from, to).map((p) => p.minPx));
     const largest = placed.find((p) => p.city.id === 1)!;
