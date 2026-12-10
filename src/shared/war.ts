@@ -19,6 +19,9 @@ export const FRONT_KM = 180;
 export const battlesNow = (battles: readonly Battle[] | undefined, year: number): Battle[] =>
   (battles ?? []).filter((b) => b.year <= year && b.year > year - FRESH_YEARS);
 
+/** The skills that decide what an army looks like. */
+export const ARMS_TECHNIQUES = ['iron', 'gunpowder', 'factories', 'automobile', 'robotics'] as const satisfies readonly Technique[];
+
 /** What the fighting is done with, by what a people knows. */
 export type Arms = 'bronze' | 'iron' | 'powder' | 'rifle' | 'motor' | 'drone';
 export function armsOf(known: readonly Technique[]): Arms {

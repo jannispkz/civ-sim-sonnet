@@ -329,7 +329,6 @@ export interface WarQuads {
 
 export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontStation[], world: Pick<WorldSnapshot, 'polities'>, arms: Arms): WarQuads {
   const hues = new Map(world.polities.map((p) => [p.id, p.hue]));
-  const host = HOSTS[arms];
   // Layers from the ground up.
   const ground: number[] = [];
   const troops: number[] = [];
@@ -340,6 +339,7 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
   };
 
   for (const f of fronts) {
+    const host = HOSTS[arms];
     // The shader reads a direction as the way from the second point to the first.
     const place = [f.lon, f.lat, -f.dx * 0.3, -f.dy * 0.3];
     const seed = roll(mix(f.a, f.b, Math.round(f.lon * 8), Math.round(f.lat * 8)), 1);
@@ -355,6 +355,8 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
   }
 
   for (const m of marks) {
+    // A battle is drawn as the town below would show it; a front goes by the age.
+    const host = HOSTS[m.battle.arms ?? arms];
     const place = [m.lon, m.lat, wrapLon(m.fromLon - m.lon), m.fromLat - m.lat];
     const winner = armyColor(hues.get(m.battle.winner));
     const loser = foeColor(hues.get(m.battle.winner), hues.get(m.battle.loser));

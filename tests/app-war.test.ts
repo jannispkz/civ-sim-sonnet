@@ -144,6 +144,13 @@ describe('the war art', () => {
     for (const value of data) expect(Number.isFinite(value)).toBe(true);
   });
 
+  test('arms a battle as the history fought it, whatever the year suggests', () => {
+    const marks = battleMarks([{ battle: { ...battle(1, here, there), arms: 'powder' }, born: 3, until: Infinity }], ground);
+    const { data, count } = warQuads(marks, [], { polities: [polity(1), polity(2)] }, 'iron');
+    const marching = Array.from({ length: count }, (_, i) => i * WAR_STRIDE).filter((o) => data[o + 4] === Quad.March);
+    expect(marching.map((o) => SPRITES[data[o + 5]])).toEqual(['flag', 'musketeer', 'musketeer', 'cannon']);
+  });
+
   test('gives way to the houses close up', () => {
     expect(warAlpha(4)).toBe(1);
     expect(warAlpha(1000)).toBe(1);

@@ -4,6 +4,7 @@
  * The one thing that does is an `Act`, asked for on purpose and written into the world: the same
  * seed, mode and acts at the same steps always give the same history.
  */
+import type { Arms } from './war.ts';
 
 export const TECHNIQUES = [
   'farming',
@@ -456,6 +457,8 @@ export interface Battle {
   loser: number;
   /** The share of the province's people the history killed in taking it. */
   dead: number;
+  /** What the fighting there looked like. Absent in a record kept before this was. */
+  arms?: Arms;
 }
 
 export interface WorldSnapshot {

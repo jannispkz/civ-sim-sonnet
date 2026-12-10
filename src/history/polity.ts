@@ -6,7 +6,7 @@
  */
 import { Biome } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
-import { BATTLE_MEMORY } from '../shared/war.ts';
+import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf } from '../shared/war.ts';
 import type { Government } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
@@ -487,7 +487,7 @@ function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity,
   w.warUntil[q] = s.year + 3;
   w.unrest[q] = 1;
   const city = w.cityOf(q);
-  (s.battles ??= []).push({ year: s.year, from: w.cellOfProvince(p), cell: city ? w.cityCell(city) : w.cellOfProvince(q), winner: holder.id, loser: loser.id, dead: share });
+  (s.battles ??= []).push({ year: s.year, from: w.cellOfProvince(p), cell: city ? w.cityCell(city) : w.cellOfProvince(q), winner: holder.id, loser: loser.id, dead: share, arms: armsOf(ARMS_TECHNIQUES.filter((t) => w.uses(q, T[t]))) });
   if (city && w.roll(SALT_SACK, q) < 0.35) {
     const size = city.pop;
     sack(w, city, 0.35 + 0.35 * w.roll(SALT_SACK, q, 1));

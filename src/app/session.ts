@@ -64,7 +64,7 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
 const GOLD: Rgb = [255, 214, 107];
 
 /** Where a click on a battle comes down to: among the houses, with people to be told apart. */
-const WATCH_SCALE = CLOSE * 1.3;
+const WATCH_SCALE = CLOSE * 2;
 
 /** Seconds between autosaves while history runs. */
 const AUTOSAVE_SECONDS = 40;
