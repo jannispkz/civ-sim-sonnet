@@ -66,6 +66,10 @@ export function Person(
     const words = flightWords(m.why, '', '');
     events.push({ date: m.year, text: words[0].toUpperCase() + words.slice(1) + '.' });
   }
+  if (p.served && p.served.from <= year) {
+    events.push({ date: p.served.from, text: 'Called up to fight.' });
+    if (p.served.until <= year && !deadAt(p, p.served.until)) events.push({ date: p.served.until, text: 'Came home from the war.' });
+  }
   for (const k of family) {
     if (k.relation === 'Son' || k.relation === 'Daughter') events.push({ date: k.person.born, text: 'Welcomed ' + k.person.name + ' to the family.' });
     if (k.person.death !== null && k.person.death >= p.born && k.person.death <= Math.min(year, p.death ?? year)) {

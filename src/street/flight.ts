@@ -87,17 +87,25 @@ export function troublesOf(events: readonly ChronicleEvent[], acts: readonly Act
 export class Exodus {
   /** For each district asked about, which of the troubles reach it. */
   private readonly reaching = new Map<number, number[]>();
+  /** A long war leaves thousands of troubles, so those of one district alone are kept by it. */
+  private readonly local = new Map<number, number[]>();
+  private readonly wide: number[] = [];
 
-  constructor(private readonly earth: Earth, readonly troubles: readonly Trouble[]) {}
+  constructor(private readonly earth: Earth, readonly troubles: readonly Trouble[]) {
+    for (let i = 0; i < troubles.length; i++) {
+      const t = troubles[i];
+      if (t.km > 0) this.wide.push(i);
+      else if (this.local.has(t.cell)) this.local.get(t.cell)!.push(i);
+      else this.local.set(t.cell, [i]);
+    }
+  }
 
   private at(cell: number): number[] {
     let list = this.reaching.get(cell);
     if (!list) {
-      list = [];
-      for (let i = 0; i < this.troubles.length; i++) {
-        const t = this.troubles[i];
-        if (t.cell === cell || (t.km > 0 && distanceKm(t.cell, cell) <= t.km)) list.push(i);
-      }
+      const far = this.wide.filter((i) => this.troubles[i].cell === cell || distanceKm(this.troubles[i].cell, cell) <= this.troubles[i].km);
+      const here = this.local.get(cell) ?? [];
+      list = far.length ? [...here, ...far].sort((a, b) => a - b) : here;
       this.reaching.set(cell, list);
     }
     return list;

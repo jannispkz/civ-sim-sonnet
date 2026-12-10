@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { createEngine } from '../src/history/engine.ts';
 import { Flag } from '../src/shared/earth.ts';
-import type { ActRecord, ChronicleEvent, PlaceContext } from '../src/shared/world.ts';
+import type { ActRecord, Battle, ChronicleEvent, PlaceContext } from '../src/shared/world.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { type Trouble, troublesOf } from '../src/street/flight.ts';
 import { deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
@@ -326,5 +326,85 @@ describe('the user\'s wrath takes lives', () => {
     expect(loaded.get(one.was.id)).toEqual(p);
     alignRegister(loaded, earth, [], []);
     expect(loaded.get(one.was.id)).toEqual(original);
+  });
+});
+
+describe('war takes people', () => {
+  const YEAR = NOW + 5;
+  const battle = (year: number, dead = 0.05): Battle => ({ year, from: place.cell, cell: place.cell, winner: 2, loser: 1, dead });
+  const at = (battles: Battle[]) => {
+    const f = new Families(place.seed, earth);
+    f.recall([], [], battles);
+    return f;
+  };
+  const war = at([battle(YEAR)]);
+  const there = townsfolk.filter((p) => p.born < YEAR && !deadAt(p, YEAR + 1) && livesAt(p, YEAR) === place.cell);
+  const lives = there.map((was) => ({ was, now: war.make(was, culture) }));
+  const called = lives.filter(({ now }) => now.served);
+
+  test('young men are called up, and some do not come home', () => {
+    for (const { now } of called) {
+      expect(now.female).toBe(false);
+      expect(now.served!.from).toBe(YEAR);
+      expect(YEAR - now.born).toBeGreaterThanOrEqual(17);
+      expect(YEAR - now.born).toBeLessThan(40);
+      expect(now.served!.until).toBeGreaterThan(YEAR + 0.9);
+    }
+    const men = lives.filter(({ was }) => !was.female && YEAR - was.born >= 17 && YEAR - was.born < 40);
+    expect(called.length).toBeGreaterThan(men.length * 0.08);
+    expect(called.length).toBeLessThan(men.length * 0.4);
+    const fallen = called.filter(({ now }) => now.struck === 'battle');
+    expect(fallen.length).toBeGreaterThan(0);
+    expect(fallen.length).toBeLessThan(called.length);
+    for (const { now } of fallen) {
+      expect(now.death!).toBeGreaterThan(YEAR);
+      expect(now.death!).toBeLessThanOrEqual(now.served!.until);
+    }
+    // And a few of all kinds are caught where they live.
+    const caught = lives.filter(({ now }) => now.struck === 'war');
+    expect(caught.length).toBeGreaterThan(0);
+    expect(caught.length).toBeLessThan(there.length * 0.1);
+    for (const { now } of caught) expect(now.death).toBe(YEAR);
+    for (const { was, now } of lives) if (!now.struck) expect(now.death).toBe(was.death);
+  });
+
+  test('war far away calls nobody, and more battles never give back a life', () => {
+    const away = { ...battle(YEAR), cell: place.cell + 400, from: place.cell + 400 };
+    for (const p of there.slice(0, 100)) expect(at([away]).make(p, culture)).toEqual(p);
+    const longer = at([battle(YEAR), battle(YEAR + 4)]);
+    for (const { now } of lives) {
+      const later = longer.make(now, culture);
+      expect(later.death!).toBeLessThanOrEqual(now.death!);
+      if (now.served) expect(later.served).toEqual(now.served);
+    }
+  });
+
+  test('a followed man is heard of when called, when home and when he falls', () => {
+    const home = called.find(({ was, now }) => !now.struck && !now.moves && was.born < NOW - 1 && was.death! > now.served!.until + 1)!;
+    const lost = called.find(({ was, now }) => now.struck === 'battle' && !now.moves && was.born < NOW - 1 && livesAt(was, NOW) === place.cell)!;
+    const words = (p: Life, year: number) => tell('Ada', momentsOf(p, [], year).filter((m) => m.year >= YEAR), () => '');
+    expect(words(home.now, YEAR)).toBe('Ada was called up to fight.');
+    expect(words(home.now, home.now.served!.until)).toBe('Ada was called up to fight and came home from the war.');
+    expect(words(lost.now, lost.now.death!)).toBe(`Ada was called up to fight and died in battle aged ${Math.floor(lost.now.death! - lost.now.born)}.`);
+
+    const book = new StreetRegister(place.seed);
+    book.remember(lost.was, plain, place);
+    const original = structuredClone(book.get(lost.was.id)!);
+    alignRegister(book, earth, [], [], [battle(YEAR)]);
+    const p = book.get(lost.was.id)!;
+    expect(p).toMatchObject({ struck: 'battle', served: lost.now.served });
+    expect(new StreetRegister(place.seed, book.serialize()).get(p.id)).toEqual(p);
+    // Long after, when the record no longer reaches back to it, it still happened.
+    alignRegister(book, earth, [], [], [battle(YEAR + 200)]);
+    expect(book.get(p.id)).toMatchObject({ struck: 'battle', death: lost.now.death });
+    // In a world from before the war he lives.
+    const back = new StreetRegister(place.seed, book.serialize());
+    alignRegister(back, earth, [], [], [battle(NOW - 100)]);
+    expect(back.get(p.id)).toEqual(original);
+  });
+
+  test('some flee when the armies come, though the chronicle says nothing', () => {
+    const fled = lives.filter(({ now }) => now.moves?.some((m) => m.why === 'war' && m.year === YEAR));
+    expect(fled.length).toBeGreaterThan(there.length * 0.1);
   });
 });

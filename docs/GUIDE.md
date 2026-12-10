@@ -85,9 +85,14 @@ Acting does, and says so (see the next section).
 
 Those you follow, on screen or in the **People** list, are heard of from the map as well as close in:
 a marriage, a child, a flight or a death. Click the line to go to them. When one dies, the line and
-their panel offer to carry on with their children, the eldest first. A household flees when the
-chronicle records war, a sacking or destruction at its district, your own strikes included: some
-leave for safer land nearby and live on there. War the chronicle gives no place moves nobody.
+their panel offer to carry on with their children, the eldest first. A household flees when an army
+takes its district, or when the chronicle records war, a sacking or destruction there, your own
+strikes included: some leave for safer land nearby and live on there.
+
+War takes people one by one, too. When an army moves, men of 17 to 39 near the fighting or near
+where it set out from may be called up for a year to three, and some never come home. People near a
+town that is stormed may die in the fighting. Their story says so. A world saved before this has
+no armies on record, so its earlier wars take nobody.
 
 Your fire, meteors, supervolcanoes, earthquakes and floods kill ordinary people too, at about the
 odds the history applies to their district: almost everyone in a smitten town, far fewer in an

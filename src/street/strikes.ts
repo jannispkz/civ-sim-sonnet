@@ -10,6 +10,8 @@ import { distanceKm } from '../shared/grid.ts';
 import type { Act, ActRecord, ChronicleEvent } from '../shared/world.ts';
 
 export type Blast = 'smite' | 'meteor' | 'supervolcano' | 'earthquake' | 'deluge';
+/** What cut a life short: one of the user's powers, the fighting where they lived, or battle (see `muster.ts`). */
+export type Cause = Blast | 'war' | 'battle';
 
 export interface Strike {
   year: number;
@@ -23,12 +25,14 @@ export interface Strike {
 }
 
 /** After "died": "in the earthquake". */
-export const DIED: Record<Blast, string> = {
+export const DIED: Record<Cause, string> = {
   smite: 'in the fire from the sky',
   meteor: 'when the meteor struck',
   supervolcano: 'when the mountain erupted',
   earthquake: 'in the earthquake',
   deluge: 'in the flood',
+  war: 'in the fighting',
+  battle: 'in battle',
 };
 
 const fade = (d: number, core: number, edge: number, worst: number) => (d <= core ? worst : d >= edge ? 0 : worst * ((edge - d) / (edge - core)) ** 2);

@@ -97,6 +97,7 @@ const jobs = {
     'That measure was full when I set it down.',
     'basket',
   ),
+  levy: job('Soldier', 'hall', 'Drilling with the levy', 'They came for everyone my age.', 'I would rather be at home.', 'staff'),
   soldier: job('Soldier', 'hall', 'Standing watch', 'Someone must keep the gate staffed.', 'My relief should be here by sundown.', 'staff'),
   priest: job(
     'Faith keeper',
@@ -207,6 +208,7 @@ export function occupation(p: Life, place: PlaceContext): Work {
   const has = (t: PlaceContext['techniques'][number]) => place.techniques.includes(t);
   const age = ageAt(p, place.year);
   if (p.notable) return renown(p.notable.role, place);
+  if (p.served && place.year >= p.served.from && place.year < p.served.until) return jobs.levy;
   const school = has('writing') && roll(p.key, Math.floor(p.born), 201) < place.health.literacy;
   if (age < 5) return jobs.infant;
   if (age < (school ? 16 : 12)) return school ? jobs.pupil : jobs.child;

@@ -1,7 +1,7 @@
 import type { Earth } from '../shared/earth.ts';
 import type { Spot } from '../shared/geography.ts';
 import { mix } from '../shared/rng.ts';
-import type { ActRecord, ChronicleEvent, PlaceContext } from '../shared/world.ts';
+import type { ActRecord, Battle, ChronicleEvent, PlaceContext } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
 import { deadAt, Families, type Life, livesAt } from './lives.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
@@ -25,12 +25,12 @@ export class Stage {
     readonly register: StreetRegister,
     private readonly follow?: string,
     /** `unpeopled` leaves the residents for `populate`, which can be run a few at a time. */
-    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[]; events?: readonly ChronicleEvent[]; spot?: Spot; unpeopled?: boolean } = {},
+    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[]; events?: readonly ChronicleEvent[]; battles?: readonly Battle[]; spot?: Spot; unpeopled?: boolean } = {},
   ) {
     this.ground = new Ground(place, earth, kept.past, kept.spot);
     this.families = kept.families ?? new Families(place.seed, earth);
     if (kept.acts) this.families.use(kept.acts);
-    if (kept.events) this.families.recall(kept.events, kept.acts);
+    if (kept.events) this.families.recall(kept.events, kept.acts, kept.battles);
     this.weather = conditions(place, earth);
     register.observe(place);
     // The acts of the world decide what people's lives are, and the register is brought into line with them.

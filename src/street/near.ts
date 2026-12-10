@@ -653,7 +653,7 @@ export class NearView {
     const show = this.disasters.watching;
     if (!this.host.past() && !(show && show.t < 8)) {
       this.families.use(history.snapshot.acts);
-      this.families.recall(events, history.snapshot.acts);
+      this.families.recall(events, history.snapshot.acts, history.snapshot.battles);
       const year = this.close ? this.date : history.status.year;
       this.notices = this.tidings.hear(this.notices, this.register, this.families, year, now, this.following?.p);
     }
@@ -767,6 +767,7 @@ export class NearView {
       families: this.families,
       acts: history.snapshot.acts ?? [],
       events: history.events,
+      battles: history.snapshot.battles,
       spot,
       unpeopled: true,
     });

@@ -250,7 +250,7 @@ export class Session {
   /** Brings the followed people into line with this world: a fate changes a life, and war sends people from home. */
   private alignPeople(): void {
     this.alignedActs = this.live.acts?.length ?? 0;
-    alignRegister(this.register, this.shell.earth, this.live.acts, this.history.events);
+    alignRegister(this.register, this.shell.earth, this.live.acts, this.history.events, this.live.battles);
   }
 
   /** Ages and deaths in the list of followed people go by the world's date, and a notable's by the engine's word. */

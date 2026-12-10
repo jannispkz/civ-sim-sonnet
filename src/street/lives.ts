@@ -3,9 +3,11 @@ import { AROUND, cellIndex, cellX, cellY, distanceKm } from '../shared/grid.ts';
 import { familyName, personName } from '../shared/names.ts';
 import { hashString, mix, Rng, roll } from '../shared/rng.ts';
 import { CHILDBEARING_LAST, EARLY_DEATH_SOONEST, EARLY_DEATH_WITHIN, EXTRA_CHILDREN, FATES, LONG_LIFE_CAP, LONG_LIFE_JITTER, LONG_LIFE_YEARS } from '../shared/acts.ts';
-import type { Act, ActRecord, ChronicleEvent, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
+import { ASSAULT_KM } from '../shared/war.ts';
+import type { Act, ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
 import { Exodus, type Move, RINGS, troublesOf } from './flight.ts';
-import { type Blast, type Strike, strikesOf } from './strikes.ts';
+import { CALL_AGES, CALL_KM, CALLED, CAUGHT, FELL, Muster, type Service } from './muster.ts';
+import { type Cause, type Strike, strikesOf } from './strikes.ts';
 
 export interface Identity {
   origin: number;
@@ -30,8 +32,10 @@ export interface Life extends Identity {
   fates?: FateMark[];
   /** The times they fled war or destruction (see `flight.ts`), oldest first. Absent if never. */
   moves?: Move[];
-  /** Which of the user's powers killed them. Absent if none did. */
-  struck?: Blast;
+  /** What killed them before their time: the user, or war. Absent if neither did. */
+  struck?: Cause;
+  /** Their time under arms, if they were ever called up. */
+  served?: Service;
 }
 
 /** What the user's fates do to the children of one household, worked out from both parents' lives. */
@@ -57,7 +61,8 @@ interface Numbers {
   marriage: number;
   /** The fates that took hold, each with the year it stops (a later one of its side replaces it). */
   held: (Laid & { until: number })[];
-  struck?: Blast;
+  struck?: Cause;
+  served?: Service;
 }
 
 export type Relation = 'Mother' | 'Father' | 'Partner' | 'Daughter' | 'Son' | 'Sister' | 'Brother';
@@ -98,9 +103,13 @@ export class Families {
   private exodus: Exodus;
   private couples = new Map<string, Move[]>();
   private troubleMark = '';
-  private recalled: { events: readonly ChronicleEvent[]; count: number; acts: number } | null = null;
+  private recalled: { events: readonly ChronicleEvent[]; count: number; acts: number; fought: string } | null = null;
   /** The user's deadly acts, as the record has them. */
   strikes: readonly Strike[] = [];
+  /** The history's battles. */
+  private muster = new Muster();
+  /** Lives already reckoned under this record: a family is asked about again and again. */
+  private reckoned = new Map<string, Numbers>();
 
   constructor(seed: string, readonly earth: Earth) {
     this.seed = hashString(seed);
@@ -113,22 +122,29 @@ export class Families {
   }
 
   /**
-   * Takes the history's record (`history.events`, with `snapshot.acts` to read the user's own), from
-   * which flight and the deaths by the user's wrath follow. Gives back whether any lives may have changed.
+   * Takes the history's record (`history.events`, with `snapshot.acts` to read the user's own, and
+   * `snapshot.battles`), from which flight and the deaths by war and by the user's wrath follow.
+   * Gives back whether any lives may have changed.
    */
-  recall(events: readonly ChronicleEvent[], acts: readonly ActRecord[] | undefined): boolean {
+  recall(events: readonly ChronicleEvent[], acts: readonly ActRecord[] | undefined, battles: readonly Battle[] = []): boolean {
     const last = this.recalled;
-    if (last && last.events === events && last.count === events.length && last.acts === (acts?.length ?? 0)) return false;
-    this.recalled = { events, count: events.length, acts: acts?.length ?? 0 };
+    const first = battles[0], latest = battles[battles.length - 1];
+    const fought = latest ? '#' + battles.length + '.' + first.year + '.' + latest.year + '.' + latest.cell + '.' + latest.winner : '';
+    if (last && last.events === events && last.count === events.length && last.acts === (acts?.length ?? 0) && last.fought === fought) return false;
+    this.recalled = { events, count: events.length, acts: acts?.length ?? 0, fought };
     const troubles = troublesOf(events, acts);
     const strikes = strikesOf(this.earth, events, acts);
     const mark = troubles.map((t) => '|' + t.why + t.cell + '.' + t.km + '@' + t.year).join('') +
-      strikes.map((s) => '!' + s.kind + s.order + '.' + s.cell + '@' + s.year).join('');
+      strikes.map((s) => '!' + s.kind + s.order + '.' + s.cell + '@' + s.year).join('') + fought;
     if (mark === this.troubleMark) return false;
     this.troubleMark = mark;
     this.strikes = strikes;
+    this.muster = new Muster(battles);
+    this.reckoned.clear();
     for (const key of this.households.keys()) this.households.set(key, null);
-    this.exodus = new Exodus(this.earth, troubles);
+    // Some flee when the armies come, whether or not the chronicle had room to say so.
+    const armies = battles.map((b) => ({ year: b.year, cell: b.cell, km: 0, why: 'war' as const }));
+    this.exodus = new Exodus(this.earth, armies.length ? [...troubles, ...armies].sort((a, b) => a.year - b.year) : troubles);
     this.couples.clear();
     return true;
   }
@@ -204,6 +220,7 @@ export class Families {
     this.actsMark = signature;
     this.fated.clear();
     this.households.clear();
+    this.reckoned.clear();
     for (const { act, year, order } of list) {
       const id = fatedId(act);
       const laid = { fate: act.fate, year, order };
@@ -216,6 +233,15 @@ export class Families {
       }
     }
     return true;
+  }
+
+  /** The year the record of battles reaches back to, or -Infinity without one. */
+  get recorded(): number {
+    return this.muster.battles[0]?.year ?? -Infinity;
+  }
+  /** Whether anything on record can cut a life short. */
+  get violent(): boolean {
+    return this.strikes.length > 0 || this.muster.battles.length > 0;
   }
 
   /** Whether any fate touches this identity or the children of its household. */
@@ -277,9 +303,9 @@ export class Families {
     const h = this.fatedHousehold(p);
     return (!h || this.born(h, p, p.born)) && !this.orphaned(p);
   }
-  /** Whether the user's wrath took a parent before this child could be born. */
+  /** Whether war or the user's wrath took a parent before this child could be born. */
   private orphaned(i: Identity & { born: number }): boolean {
-    if (!this.strikes.length) return false;
+    if (!this.violent) return false;
     const dad = { origin: i.origin, line: i.line, generation: i.generation - 1, member: 0 };
     const mom = { ...dad, line: this.other(dad), member: 1 };
     return [dad, mom].some((parent) => {
@@ -295,6 +321,16 @@ export class Families {
 
   /** When someone is born and dies, under the user's fates. Needs no culture, so the households can ask it. */
   private numbers(i: Identity): Numbers {
+    const id = lifeId(i);
+    let known = this.reckoned.get(id);
+    if (!known) {
+      if (this.reckoned.size > 40_000) this.reckoned.clear();
+      this.reckoned.set(id, known = this.reckon(i));
+    }
+    return known;
+  }
+
+  private reckon(i: Identity): Numbers {
     const { origin, generation, line, member } = i;
     const key = lifeKey(this.seed, i);
     const start = generation * 28 + this.phase(origin, line);
@@ -315,7 +351,36 @@ export class Families {
     }
     const natural = born + age + roll(key, Math.floor(born) + age, 3);
     const life = { key, born, natural, marriage, ...this.fate(key, born, natural, this.fated.get(lifeId(i)) ?? []) };
-    return this.strikes.length ? this.wrath(i, life) : life;
+    return this.violent ? this.war(i, this.wrath(i, life)) : life;
+  }
+
+  /** What the history's battles do to a life: caught in the fighting, or called up to it. */
+  private war(i: Identity, life: Numbers): Numbers {
+    const near = this.muster.near(i.origin);
+    if (!near.length) return life;
+    const male = !isFemale(i.member, life.key);
+    const where = { member: i.member, marriage: life.marriage, death: life.death, ...this.whereabouts(i, life.born, life.death) };
+    let served: Service | undefined;
+    for (const b of near) {
+      if (b.year <= life.born || b.year >= life.death || (served && b.year < served.until)) continue;
+      // Where they were just before the armies came.
+      const cell = livesAt(where, b.year - 1e-6);
+      const km = cell === b.cell ? 0 : distanceKm(cell, b.cell);
+      const stamp = Math.round(b.year * 16);
+      // Of those the history killed, some fell as soldiers: see below.
+      if (km <= ASSAULT_KM && roll(life.key, stamp, b.cell, 81) < b.dead * CAUGHT) {
+        return { ...life, death: b.year, held: life.held.filter((m) => m.year < b.year), struck: 'war', served };
+      }
+      const age = b.year - life.born;
+      if (!male || served || age < CALL_AGES[0] || age >= CALL_AGES[1]) continue;
+      if (km > CALL_KM && distanceKm(cell, b.from) > CALL_KM) continue;
+      if (roll(life.key, stamp, b.cell, 82) >= CALLED) continue;
+      served = { from: b.year, until: b.year + 1 + 2 * roll(life.key, stamp, b.cell, 83), cell: b.cell };
+      if (roll(life.key, stamp, b.cell, 84) >= FELL) continue;
+      const fell = b.year + 0.2 + roll(life.key, stamp, b.cell, 85) * (served.until - b.year - 0.2);
+      if (fell < life.death) return { ...life, death: fell, held: life.held.filter((m) => m.year < fell), struck: 'battle', served };
+    }
+    return served ? { ...life, served } : life;
   }
 
   /** A life cut short by the first of the user's strikes to take it, wherever they were then. */
@@ -366,13 +431,14 @@ export class Families {
 
   make(i: Identity, culture: CultureInfo): Life {
     const { origin, generation, line, member } = i;
-    const { key, born, death, marriage, held, struck } = this.numbers(i);
+    const { key, born, death, marriage, held, struck, served } = this.numbers(i);
     const female = isFemale(member, key);
     const name = personName(new Rng(mix(key, 4)), culture, female) + ' ' +
       familyName(new Rng(mix(this.seed, origin, line, culture.id)), culture);
     const life: Life = { origin, line, generation, member, key, id: lifeId(i), name, female, born, death, marriage, ...this.whereabouts(i, born, death) };
     if (held.length) life.fates = held.map(({ fate, year }) => ({ fate, year }));
     if (struck) life.struck = struck;
+    if (served) life.served = served;
     return life;
   }
 
@@ -396,6 +462,7 @@ export class Families {
     // Where a notable lives is the engine's too.
     delete life.moves;
     delete life.struck;
+    delete life.served;
     // Their death is the engine's, and what it says goes; the marks are for their story.
     const marks = this.notableMarks(n.id, n.born, n.died === -1 ? Infinity : n.died);
     if (marks.length) life.fates = marks;
@@ -443,7 +510,7 @@ export class Families {
 
   /** Whether a person's father is part of this world: nobody descends from a child the user kept from being born. */
   private fathered(p: Life, culture: CultureInfo): boolean {
-    if (!this.households.size && !this.strikes.length) return true;
+    if (!this.households.size && !this.violent) return true;
     return this.present(this.make({ origin: p.origin, line: p.line, generation: p.generation - 1, member: 0 }, culture));
   }
 
@@ -501,8 +568,11 @@ export class Families {
         const newest = this.generation(origin, line, year);
         for (let generation = newest; generation >= newest - 3; generation--) {
           const id = { origin, line, generation, member: 0 };
+          const parents = this.couple(origin, line, generation - 1);
           for (let member = 0; member < this.members(id) && found.length < most; member++) {
             const one = { ...id, member };
+            // Nobody of a household that never fled got here that way, and that is quick to tell.
+            if (!parents.length && (member > 1 || !this.couple(origin, this.household(one), generation).length)) continue;
             const { born, death } = this.numbers(one);
             if (born > year || death <= year) continue;
             const where = this.whereabouts(one, born, death);
