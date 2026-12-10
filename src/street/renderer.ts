@@ -4,6 +4,7 @@ import type { Walker } from './day.ts';
 import { type Brush, line, oval, poly, rect } from './draw.ts';
 import type { Point } from './layout.ts';
 import { ageAt, type Life } from './lives.ts';
+import { Movers, plume } from './movingArt.ts';
 import type { Ground, Prop, Weather } from './place.ts';
 import { canvas, frozenOver, palette, type Patch, paintPatch, snowy } from './terrain.ts';
 
@@ -27,7 +28,8 @@ interface Motion {
   sprite: Slice;
 }
 const LOW = -95, HIGH = 95, SIZE = HIGH - LOW + 1;
-const bucket = (depth: number) => Math.max(0, Math.min(SIZE - 1, Math.floor(depth) - LOW));
+/** The row of a town a thing is drawn in, from the sum of its street coordinates. */
+export const bucket = (depth: number) => Math.max(0, Math.min(SIZE - 1, Math.floor(depth) - LOW));
 const flatKinds = new Set(['yard', 'field']);
 const still = new Set(['tree', 'rock', 'grave', 'yard', 'field', 'lamp', 'cart', 'laundry', 'garden', 'boat', 'ship', 'steamer', 'container']);
 const LASTING = 1.1;
@@ -55,7 +57,8 @@ function margin(p: Prop): [number, number] {
       return [55, 112];
   }
 }
-const idOf = (p: Prop) => p.kind + (p.broken ? '!' : '') + (p.drowned ? '~' : '') + Math.round(p.u * 20) + ',' + Math.round(p.v * 20);
+/** Tells whether a thing standing in a town is the same one as before. */
+export const idOf = (p: Prop) => p.kind + (p.broken ? '!' : '') + (p.drowned ? '~' : '') + Math.round(p.u * 20) + ',' + Math.round(p.v * 20);
 
 function bake(ground: Ground, weather: Weather, group: Prop[], swap?: { prop: Prop; walker: Walker; home: boolean }): Slice | null {
   if (!group.length) return null;
@@ -102,6 +105,23 @@ export function houses(ground: Ground, weather: Weather): Slice[] {
   return kept.houses;
 }
 
+/** One thing by itself, painted where it stands. */
+export const lone = (ground: Ground, weather: Weather, prop: Prop) => bake(ground, weather, [prop]);
+
+/** Something that has come over a town for a while, such as fire or water, drawn along with it. */
+export interface Veil {
+  /** How much of the ordinary traffic, herds and smoke is to be seen, 0 to 1. */
+  stir(): number;
+  /** Who is to be seen in place of the people of the town, or the same ones. */
+  crowd(walkers: Walker[]): Walker[];
+  /** Over the ground, under everything that stands. */
+  under(c: Brush): void;
+  /** With what stands in one row. */
+  row(c: Brush, bucket: number): void;
+  /** Over the roofs. */
+  over(c: Brush): void;
+}
+
 /** What of a town can be seen, in its own art pixels from its middle. */
 export interface Seen {
   x0: number;
@@ -134,7 +154,8 @@ export class TownArt {
   private heads = new Int32Array(SIZE);
   private next = new Int32Array(64);
   private lights: { x: number; y: number }[] = [];
-  private smoke: { x: number; y: number }[] = [];
+  /** The carts, boats, herds and smoke. */
+  readonly movers = new Movers();
   /** Nothing rides a line that was never built. */
   private guideway = false;
   private pads: { x: number; y: number; elevator: boolean }[] = [];
@@ -155,9 +176,10 @@ export class TownArt {
   /**
    * Paints the town a little at a time, so that nothing stalls: it yields between pieces. What has
    * not changed since `before` is taken over from it, and buildings that have come or gone since are
-   * raised or pulled down in front of the viewer.
+   * raised or pulled down in front of the viewer, unless that is to be `quiet`: something else is
+   * showing how they went.
    */
-  *build(before?: TownArt): Generator<void, void> {
+  *build(before?: TownArt, quiet = false): Generator<void, void> {
     const ground = this.ground, weather = this.weather;
     const style = ground.style;
     const look = [style.family, style.wall.front, style.roof.front, style.accent].join();
@@ -179,7 +201,7 @@ export class TownArt {
     } else this.atlas = canvas(1024, 1800);
     this.time = before?.time ?? 0;
 
-    if (before && before.ground !== ground) {
+    if (before && before.ground !== ground && !quiet) {
       const old = new Map<string, Prop>();
       for (const p of before.ground.props) if (!still.has(p.kind)) old.set(idOf(p), p);
       const changes: { prop: Prop; up: boolean }[] = [];
@@ -238,7 +260,6 @@ export class TownArt {
       p.kind === 'fire' || p.kind === 'arcology' || p.kind === 'fusion' ||
       (wired > 0 && ['office', 'apartment', 'tower', 'factory', 'station', 'hospital', 'villa', 'terrace', 'cottage', 'platform', 'lamp'].includes(p.kind) && p.variant < wired)
     ).map(pos);
-    this.smoke = standing.filter((p) => p.kind === 'factory' || p.kind === 'kiln' || p.kind === 'fire').map(pos);
     this.guideway = ground.props.some((p) => p.kind === 'maglev');
     this.pads = ground.props.filter((p) => p.kind === 'pad').map((p) => ({ ...pos(p), elevator: p.label === 'elevator' }));
     // Cars keep to unbroken stretches of dry street.
@@ -348,6 +369,10 @@ export class TownArt {
           const t = (((minute * sign / 1.5 + 16 * n) % 48) + 48) % 48 - 16;
           if (t > 20) continue;
           for (let k = 0; k < 2; k++) this.vehicle(c, rail(t - k * 1.05 * sign), rail(t - k * 1.05 * sign + 1), 0.95, g.modern ? g.style.accent : '#69786f', 6);
+          if (!g.modern && g.place.has.electricity < 0.5) {
+            const head = rail(t), tail = rail(t - sign);
+            plume(c, g.project(head.u, head.v), g.project(tail.u, tail.v), this.time);
+          }
         }
       }
     }
@@ -473,12 +498,23 @@ export class TownArt {
   }
 
   /** Everything that stands or moves on the ground. `walkers` is empty from too far to tell people apart. */
-  draw(c: Brush, seen: Seen, walkers: Walker[], minute: number, selected: Walker | undefined, dt: number, calm = false) {
+  draw(c: Brush, seen: Seen, walkers: Walker[], minute: number, selected: Walker | undefined, dt: number, calm = false, weather = this.weather, veils: readonly Veil[] = []) {
     this.time += dt;
+    let stir = 1;
+    for (const veil of veils) {
+      stir = Math.min(stir, veil.stir());
+      walkers = veil.crowd(walkers);
+      veil.under(c);
+    }
+    const alpha = c.globalAlpha;
     this.tailor = 24;
     this.settle();
     const { x0, y0, x1, y1, z } = seen;
-    this.traffic(c, minute);
+    if (stir > 0) {
+      c.globalAlpha = alpha * stir;
+      this.traffic(c, minute);
+      c.globalAlpha = alpha;
+    }
     if (selected?.indoors && !calm) {
       const current = selected.plan[selected.index], home = current.at === selected.home;
       const id = selected.p.id + String(home);
@@ -504,12 +540,17 @@ export class TownArt {
       this.heads[b] = i;
     }
     const robots = this.ground.future.has('robotics');
+    this.movers.gather(this.ground, weather, minute, stir > 0 ? seen : { ...seen, z: 0 }, bucket, this.time);
     for (let i = 0; i < SIZE; i++) {
       const layer = this.cut?.bucket === i ? this.cut.layer : this.groups.get(i)?.slice;
       if (layer && layer.y < y1 && layer.y + layer.image.height > y0 && layer.x < x1 && layer.x + layer.image.width > x0) {
         c.drawImage(layer.image, layer.x, layer.y);
       }
       if (this.motions.length) for (const m of this.motions) if (m.bucket === i) this.move(c, m);
+      c.globalAlpha = alpha * stir;
+      this.movers.draw(c, i, this.time);
+      c.globalAlpha = alpha;
+      for (const veil of veils) veil.row(c, i);
       for (let n = this.heads[i]; n >= 0; n = this.next[n]) {
         const w = walkers[n];
         if (w === selected) continue;
@@ -520,17 +561,11 @@ export class TownArt {
         else this.drawFigure(c, w, minute, false);
       }
     }
-    for (const f of this.smoke) {
-      if (f.x < x0 - 20 || f.x > x1 + 20 || f.y < y0 || f.y > y1 + 50) continue;
-      const kiln = !this.ground.industrial, base = kiln ? 19 : 59;
-      if (this.ground.future.has('fusion') && !kiln) continue;
-      for (let i = 0; i < 4; i++) {
-        const a = (this.time * .35 + i * .25) % 1, area = 1 + a * 4;
-        c.fillStyle = 'rgba(220,213,187,' + (.35 - a * .25) + ')';
-        c.fillRect(f.x + 1 + a * 7, f.y - base - a * 13, area, area * .8);
-      }
-    }
+    c.globalAlpha = alpha * stir;
+    if (stir > 0) this.movers.smoke(c, this.ground, weather, minute, this.time, seen, calm);
     this.skies(c);
+    c.globalAlpha = alpha;
+    for (const veil of veils) veil.over(c);
   }
 
   /** Windows and fires, painted over the dark. */

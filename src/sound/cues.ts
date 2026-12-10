@@ -2,6 +2,7 @@
  * The sounds of the user's own powers: large and unmistakable for the wrath, short and quiet for
  * the gentler acts. Each is made whole, with its own space round it.
  */
+import { ERUPTION_BOOMS, METEOR_FALL, SMITE_STRIKE, TOLLS, WAVE } from '../shared/beats.ts';
 import { add, between, brown, drift, filter, peakAt, pink, place, pluck, type Rand, room, shape, silence, soften, struck, sweep, swell, tone, white } from './dsp.ts';
 import { chant, cough, crow } from './creatures.ts';
 import { creak, rubble, splash, thunder } from './nature.ts';
@@ -30,17 +31,17 @@ const pair = (seconds: number) => [silence(seconds), silence(seconds)];
 export function meteor(r: Rand): Float32Array[] {
   const out = pair(7.5);
   // The sky tears before the ground is struck.
-  const fall = sweep(pink(1.7, r), 'band', (t) => 2600 * Math.pow(0.12, t / 1.7), 3);
-  shape(fall, (t) => (t / 1.7) ** 2.2);
-  const whistle = tone(1.7, (t) => 1500 * Math.pow(0.18, t / 1.7), (t) => 0.12 * (t / 1.7) ** 2, [1, 0.3]);
+  const fall = sweep(pink(METEOR_FALL, r), 'band', (t) => 2600 * Math.pow(0.12, t / METEOR_FALL), 3);
+  shape(fall, (t) => (t / METEOR_FALL) ** 2.2);
+  const whistle = tone(METEOR_FALL, (t) => 1500 * Math.pow(0.18, t / METEOR_FALL), (t) => 0.12 * (t / METEOR_FALL) ** 2, [1, 0.3]);
   for (const side of out) {
     add(side, fall, 0, 1.1);
     add(side, whistle, 0);
-    add(side, boom(r, 4, 55), 1.7, 1.2);
+    add(side, boom(r, 4, 55), METEOR_FALL, 1.2);
     const after = filter(brown(5.5, r), 'low', 150);
     const roll = drift(r, 4);
-    add(side, shape(after, (t) => swell(0.1, 0.4, 4.8)(t) * (0.4 + roll(t))), 1.75, 1.1);
-    add(side, shape(filter(pink(3.5, r), 'low', 1400), pluck(0.05, 0.8)), 1.7, 0.45);
+    add(side, shape(after, (t) => swell(0.1, 0.4, 4.8)(t) * (0.4 + roll(t))), METEOR_FALL + 0.05, 1.1);
+    add(side, shape(filter(pink(3.5, r), 'low', 1400), pluck(0.05, 0.8)), METEOR_FALL, 0.45);
   }
   debris(r, out, 2.1, 3, 14);
   return finish(out);
@@ -53,7 +54,7 @@ export function supervolcano(r: Rand): Float32Array[] {
     add(side, shape(filter(brown(9, r), 'low', 120), (t) => swell(1.2, 4.5, 3)(t) * (0.5 + heave(t))), 0, 1.3);
     add(side, shape(filter(pink(8, r), 'band', 520, 0.5), (t) => swell(0.5, 3, 4)(t) * (0.25 + jet(t) ** 2)), 0.9, 0.9);
     add(side, shape(filter(white(7, r), 'band', 3200, 0.6), swell(1.5, 2, 3.2)), 1.5, 0.1);
-    for (const [at, size] of [[0.9, 1.1], [2.2, 0.7], [3.9, 0.9], [5.3, 0.5]]) add(side, boom(r, 2.6, between(r, 42, 62)), at + r() * 0.03, size);
+    for (const [i, size] of [1.1, 0.7, 0.9, 0.5].entries()) add(side, boom(r, 2.6, between(r, 42, 62)), ERUPTION_BOOMS[i] + r() * 0.03, size);
   }
   debris(r, out, 1.5, 5.5, 20);
   return finish(out);
@@ -86,7 +87,7 @@ export function deluge(r: Rand): Float32Array[] {
     add(side, shape(filter(white(6, r), 'high', 2500), swell(2.4, 0.8, 2.6)), 1, 0.12);
   }
   for (let i = 0; i < 26; i++) place(out, splash(r), between(r, 1.8, 6.4), between(r, 0.15, 0.5), r() * 2 - 1);
-  for (const at of [2.7, 4.1]) {
+  for (const at of WAVE.crashes) {
     const crash = shape(filter(white(2.2, r), 'low', 2600), pluck(0.12, 0.45));
     place(out, crash, at, 0.9, r() - 0.5);
   }
@@ -103,8 +104,8 @@ export function plague(r: Rand): Float32Array[] {
     add(side, filter(fly, 'high', 250), 0.5, 0.1);
   }
   const toll = bellAt(r, 196, 4.5);
-  place(out, toll, 0.4, 0.55, -0.2);
-  place(out, toll, 2.9, 0.45, -0.2);
+  place(out, toll, TOLLS[0], 0.55, -0.2);
+  place(out, toll, TOLLS[1], 0.45, -0.2);
   for (const at of [1.6, 3.7, 4.6]) place(out, room(cough(r), 0.9, 0.35)[0], at, 0.5, r() * 1.4 - 0.7);
   return finish(out);
 }
@@ -114,8 +115,8 @@ export function smite(r: Rand): Float32Array[] {
   // A crack straight overhead, the roll after it, and then the town burning.
   for (const side of out) {
     const rip = shape(filter(white(0.9, r), 'high', 700), (t) => (t < 0.004 ? t / 0.004 : Math.exp(-t / 0.09) + (t > 0.12 ? 0.5 * Math.exp(-(t - 0.12) / 0.2) : 0)));
-    add(side, rip, 0.35, 1.2);
-    add(side, boom(r, 3, 58), 0.36, 1);
+    add(side, rip, SMITE_STRIKE, 1.2);
+    add(side, boom(r, 3, 58), SMITE_STRIKE + 0.01, 1);
     const lick = drift(r, 7);
     const blaze = filter(filter(pink(5.5, r), 'low', 1100), 'high', 80);
     add(side, shape(blaze, (t) => swell(0.7, 1.6, 3)(t) * (0.5 + 0.8 * lick(t))), 0.8, 0.8);

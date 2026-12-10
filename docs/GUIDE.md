@@ -89,6 +89,11 @@ their panel offer to carry on with their children, the eldest first. A household
 chronicle records war, a sacking or destruction at its district, your own strikes included: some
 leave for safer land nearby and live on there. War the chronicle gives no place moves nobody.
 
+What can be heard can be seen. Carts are drawn by whatever the place keeps for it (or pushed by
+hand) until there are motors, boats are of their age and stay in while the water is frozen, herds
+graze by the pens and fields, and the smoke from hearths, kilns, forges and works follows the season
+and the hour.
+
 ### What you hear
 
 Sound starts with your first click or key. `M` or the speaker button turns it off, the slider beside
@@ -112,6 +117,10 @@ nothing in the world.
 
 The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,
 each in a colour of its own.
+
+A harm done while a town is on screen close up is seen to happen there: the town stands until the
+blow lands and then turns, piece by piece, into what history says it now is. It is only a show. It
+is gone if you zoom out, rewind or undo, and a power used from higher up has none.
 
 - **Wrath** (coral): a meteor (a city, a country, or an extinction), a supervolcano, a plague
   (you pick patient zero and how bad it is), an earthquake, a deluge, raising or lowering the

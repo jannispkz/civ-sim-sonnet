@@ -856,20 +856,29 @@ export class Session {
     this.acting = true;
     plan.error = null;
     this.ui.emit();
+    const act = toAct(plan);
+    const weight = plan.kind === 'meteor' ? METEOR_WEIGHT[plan.size] : 1;
+    // Seen from close by, the towns in reach stand until the blow is seen to land.
+    const watched = this.near.brace(act, weight);
     let result;
     try {
-      result = await this.history.act(toAct(plan));
+      result = await this.history.act(act);
     } catch (error) {
       result = { ok: false as const, reason: error instanceof Error ? error.message : 'It did not work.' };
     }
     this.acting = false;
     if (this.closed) return;
     if (!result.ok) {
+      this.near.relent();
       plan.error = result.reason;
       this.ui.emit();
       return;
     }
-    this.shell.sound.cue(plan.kind, plan.kind === 'meteor' ? METEOR_WEIGHT[plan.size] : 1);
+    // The sight and the sound of it start together.
+    this.near.strike(result.record);
+    this.shell.sound.cue(plan.kind, weight);
+    // The panel it was chosen from gets out of the way of the sight.
+    if (watched) this.powersOpen = false;
     this.aim = null;
     this.plan = null;
     this.planRange = null;
@@ -911,6 +920,7 @@ export class Session {
       this.status = { ...this.history.status };
       if (this.selection) this.selection.place = null;
       // The past is kept only as a map: the view comes up out of the towns to see it.
+      this.near.relent();
       this.near.unfollow();
       this.shell.camera.limit(ATLAS_SCALE);
     }
