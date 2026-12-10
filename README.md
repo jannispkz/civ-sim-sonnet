@@ -1,17 +1,26 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="public/favicon.svg" width="96" height="96" alt="">
+</p>
 
-# civ-sim: Hearth
+<h1 align="center">civ-sim: Hearth</h1>
 
-Made by Claude Sonnet 5.6 / Next.
+<p align="center">
+  The real Earth from 10,000 BCE to today and beyond, with a history that never happened.<br>
+  Watch it unfold, follow anyone through their day, or play god.
+</p>
 
-The real Earth, from 10,000 BCE to today and on into the future, with a history that never happened. A few million
-foragers, no farms, no towns, no states. Watch farming, cities, borders, roads, sea lanes,
-railways, flights and night lights appear, then zoom into any place, click anyone and follow
-them through their day.
+<p align="center"><em>Made by Claude Sonnet 5.6 / Next.</em></p>
 
-The land, climate, rivers and the places where wild crops, animals and ores are found follow
-the real world. Peoples, states, cities, faiths, wars and inventors are simulated, so every
-seed gives a different world, and the same seed always gives the same one.
+<p align="center">
+  <img src="docs/images/history.webp" width="100%" alt="Time-lapse of one world from 9,500 BCE to 2020: states spread across empty continents until they cover the Earth">
+</p>
+
+It starts with a few million foragers: no farms, no towns, no states. Farming, cities, borders,
+roads, sea lanes, railways, flights and night lights then appear on their own.
+
+The land, climate, rivers and the places where wild crops, animals and ores are found are the real
+ones. Peoples, states, cities, faiths, wars and inventors are simulated, so every seed gives a
+different world, and the same seed always gives the same one.
 
 ## Run it
 
@@ -20,9 +29,57 @@ bun install
 bun run dev        # http://localhost:5317
 ```
 
-`bun run build` writes a static copy to `dist/`. Worlds save themselves in the browser.
+You need [Bun](https://bun.sh) and a browser with WebGL2. `bun run build` writes a static copy to
+`dist/`. Worlds save themselves in the browser.
 
-## What you can do
+## Zoom all the way in
+
+Keep zooming into a peopled place and you arrive on its street. Click anyone and follow them through
+the day: sleep, meals, the walk or the train to work, the market, the evening at home.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/street-medieval.webp" alt="A town of blue tiled roofs, following a potter on the way to work"></td>
+    <td width="50%"><img src="docs/images/street-modern.webp" alt="A crowded modern city, following a nurse on the train"></td>
+  </tr>
+  <tr>
+    <td align="center">A potter walking to work, 1260</td>
+    <td align="center">A nurse on the train, 2020</td>
+  </tr>
+</table>
+
+## Or all the way out
+
+Zoom out past the whole world and the map curls into a planet.
+
+<p align="center">
+  <img src="docs/images/planet.webp" width="85%" alt="The planet at night, with city lights across India and China">
+</p>
+
+## Play god
+
+Drop a meteor, open a supervolcano, loose a plague, shake the ground or raise the sea. Hand a people
+the printing press, send them a genius or a prophet, start a war or break an empire apart. Bless or
+curse the very person you are following.
+
+<img src="docs/images/meteor.webp" alt="A meteor aimed at a country, with a card telling what it will do before you agree">
+
+## Rewind, branch, compare
+
+Drag the timeline back, press **Branch from here** and change what happens. Then compare your world
+with the one it came from.
+
+<p align="center">
+  <img src="docs/images/compare.webp" width="75%" alt="A branch compared with its original: what the meteor cost in people, states and income">
+</p>
+
+## Past today
+
+History halts once at today. Let it run on for machines, fusion, rising seas, new plagues and people
+on the Moon and Mars. Or begin an **Anything can happen** world with no steering towards the real
+calendar at all, where some peoples are still riding horses in 2026.
+
+## Controls
 
 | Action | How |
 | --- | --- |
@@ -33,157 +90,23 @@ bun run dev        # http://localhost:5317
 | Go down to a street | Keep zooming into a peopled place, or "Follow someone here" |
 | Follow anyone on Earth | `F` |
 | Read the history | `C` chronicle, `S` statistics, `P` people you follow |
+| Use your powers | `G` |
 | Look back in time | Drag the timeline, or `[` and `]`; `End` returns to the present |
 
 At watching speed history takes about forty minutes; flat out it takes a few.
 
-## After today
+## More
 
-History halts once at today. "Let history run on", or any speed button, carries it on for as long
-as you like. Machines, new medicine, rockets, fusion and the rest are invented and spread; births
-fall and then recover; the climate warms and the sea rises, so coastal cities build walls, float,
-move inland or are lost; states join, split and fight; there are plagues, rare disasters, and
-people on the Moon and Mars. Watching speed is two years a second there. History up to today is
-the same as before, and the future has been run to the year 2500.
-
-## Two kinds of history
-
-A new world is begun as one of two. **Like real history** is steered towards the real calendar:
-people and inventions keep close to the real dates, and everything above is as described.
-**Anything can happen** (the preselected one) has no steering. Births and invention follow only
-what the world knows: medicine, engines and cheap bread fill and empty cradles, and the real
-dates mean nothing. Knowledge can be lost when states collapse, in sacks, great plagues and long
-wars, giving dark ages, and be found again later. A few times a world may take a turn that is
-told as a turning point: a winter that lasts a generation, a great dying, an empire that stops the
-clock, closed books, an age of wonders, engines centuries early, atomic war, a hothouse, machines
-that take charge or go to war, a sky nobody can get through. The catch is that these worlds do not
-match real dates, and some will still be riding horses in 2026. The header names each age from what
-the world has, not from its date, and the map and streets follow. The choice is saved with the
-world (old saves are like real history) and can be set in the address as `?seed=hearth&mode=wild`
-or `mode=real`. `bun scripts/history-spread.ts` runs twenty seeds side by side and prints how far
-apart they end up.
-
-## Rewind and branch
-
-Drag the timeline back and press **Branch from here**. A new world is made that continues from
-that moment, paused there, with the same seed and the same kind of history. Everything before the
-branch point is shared with the original (its timeline, chronicle, statistics and followed
-people); from there the two can differ. The menu of a branch has **Compare with the original**:
-people over time for both with the branch point marked, a table at the latest year both have
-reached (people, states, towns over a million, income, life expectancy, warming, techniques one
-has and the other lacks) and a sentence or two worked out from those numbers. The history worker
-takes the statistics after every step, so two worlds that are the same have the same numbers in the
-same years. **Open the original** goes back, and the original's menu lists its branches. A branch
-can be branched again, and is named by the years it was branched at. Branching never changes the
-world it was made from.
-
-How it works: the engine can be saved exactly between two steps, so the worker takes a full save
-at fixed years (every 750 years in the early ice age, 400 to 1 CE, 150 to 1500, 100 to 1800, 40
-after that and 75 after today, with the start and today always kept). The page packs each one in
-a worker, keeps it in memory, and the vault stores it as a record of its own, shared by blob
-between a world and its branches (a blob goes when the last world that refers to it does).
-Branching loads the nearest earlier checkpoint into a fresh history and runs it on to the exact
-year. `tests/rewind.test.ts` checks that a resumed run is byte for byte the run that never
-stopped, for several seeds, eras and both kinds of history.
-
-Storage (hearth, real history, whole run to 2026, `bun scripts/history-checkpoints.ts`): 38
-checkpoints, 390 MB raw and 135 MB packed. One checkpoint is 2.2 MB packed in the ice age, 3.7 MB
-at 1 CE, 4.5 MB in 1700 and 5.2 MB at 2000. A branch costs only the checkpoints it adds, since the
-earlier ones are shared. Going back takes 1.3 s to load a checkpoint plus the years to run on,
-3 to 4 s in all from anywhere on that history (about 1.4 times that in a browser). If the browser
-refuses to store more, the oldest checkpoints are dropped (never the start), the world is kept,
-and going back to old years then takes longer; the menu says so. A world saved before this existed
-has no checkpoints: looking back offers **Rebuild the past**, which runs the history again from
-the start in the background, checks the result against the saved world by hash, and refuses with
-a message if they differ.
-
-## How it holds billions
-
-- **The field** counts people, land use, culture, faith, knowledge and states across a grid of
-  quarter degree cells. It is the only authority on totals, and it runs in a web worker.
-- **The register** keeps every person you have looked at closely, their family, and the few
-  people history itself remembers.
-- **The street** gives the people around you a day minute by minute: sleep, meals, the walk or
-  the train to work, the market, the evening at home.
-
-Looking never changes history: where you point the camera cannot decide who lives or dies.
-Acting does, and says so (see the next section).
-
-## God powers
-
-The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,
-each in a colour of its own.
-
-- **Wrath** (coral): a meteor (a city, a country, or an extinction), a supervolcano, a plague
-  (you pick patient zero and how bad it is), an earthquake, a deluge, raising or lowering the
-  sea, and fire from the sky on one city. Whoever history remembers in a smitten city, or at the
-  heart of a meteor or a supervolcano, dies in the fire, and so does a ruler who held court there.
-  Their states take new rulers, and the chronicle says who died.
-  A burnt town looks and is called burnt (or bombed) in its street until it has grown back to a
-  quarter of the people it burnt with.
-- **Gifts** (green): teach a people an invention, or hand back an art the world has lost. The
-  gift brings the arts under it that the place lacks, at most five in all, and then spreads as
-  any art does. A first printing from your hand does not bring its age at once: the new states of
-  that age rise over the following generations, slowly at first. Or send someone great, born
-  grown where you click: a genius (the place and its
-  neighbours think of what they are ready for far sooner), a conqueror (who takes the state,
-  makes it stronger in war and marches), or a prophet (who founds or spreads a faith from
-  there). They are real people of the world, and the chronicle says at their death what they
-  left.
-- **Meddling** (blue): start a war between two states, force a truce, break up an empire of
-  four provinces or more, or merge two states that touch. A state is whoever owns the land you
-  click; a war and a merge take two clicks.
-
-Choose one, click where it falls (on the flat map or the planet; Esc cancels), read what it
-will do and who or what it concerns, and press Do it. The spot stays marked, with the card to one
-side of it. The engine says why when it will not.
-The pace stays as it was. Acts are off while the timeline is dragged into the past and while a
-street is open.
-
-The golden rule changes with this. It used to be that watching never changes history. Now
-**the same seed, the same mode and the same acts at the same steps always give the same
-history.** Looking still changes nothing. Every act is kept in the world's state (`s.acts`), is
-saved with it, and is written in the chronicle as something you did, followed by what it
-caused. `replayActs` in `src/history/engine.ts` applies a list of acts to a fresh world and
-gives the same hash as the one that lived through them; a world with no acts hashes exactly as
-before. Acts use only keyed rolls (the act's number is in the salt), never `Math.random` or the
-clock, and run between steps.
-
-In **Like real history** the first act ends the steering: the world becomes one of the other
-kind, from that moment, with a neutral temper so that the switch is smooth. The header then
-reads "Like real history, until you stepped in" and the Today card says when. A meteor can never
-leave fewer than one person in a hundred alive, however many are stacked. Winters from several
-acts take the strongest, not the sum. In **Anything can happen** nothing needs switching.
-A branch of a world with acts (see rewind and branch) does the acts that came before its moment at
-the steps they were done at, and none after it; an act at the very step of the branch moment is
-not done, since that step is what the branch is made from. A checkpoint is taken just before every
-act, so the world as it was before you did it is always cheap to go back to, and the Today card
-offers "Undo: branch from just before it". The engine of the powers is `src/history/gods.ts`, with
-the rules of gifts and meddling in `gifts.ts` and `meddling.ts` beside it; the numbers each power uses, which the
-page quotes before you agree, are in `src/shared/acts.ts`.
-
-### Fate
-
-In a street, the panel of the person you follow has a **Fate** action: bless them with a long life
-(death comes about 25 years later), many children (three more than their household would have
-had, born in the years after) or good health (no more spells of illness), or curse them with an
-early death (within about four and a half years, when the dice say), no children (none born from
-then on) or a sickly life (ill in more than half the years). It asks first, then it is an act like
-any other: saved, replayed, pinned on the timeline in violet and written in the chronicle ("You
-blessed Ada of Memphis with a long life."). What the person has already lived stays; only what
-follows changes. A person carries at most one blessing and one curse: a later one of a side takes
-the place of the earlier, and the same one twice is refused. An ordinary life is derived from the
-person's identity and the world's acts (`Families.use` in `src/street/lives.ts`), so a world
-branched from before the act has the original life, and the people you follow there are set
-right as it opens (`alignRegister`). Fates are listed with the other acts, in violet, and can be
-undone the same way. For a notable (a ruler, an inventor, a prophet) a long life or an early death
-goes through the engine and changes history.
+The [guide](docs/GUIDE.md) covers the two kinds of history, rewind and branch, every god power and
+how the simulation holds billions of people. The plan this was built from is in
+[docs/PLAN.md](docs/PLAN.md).
 
 ## What it is not
 
-It is a model, not the past and not a forecast (the future part least of all). Soil, wild plants, animals and ore fields are
-hand drawn approximations. Ordinary people's choices do not steer events; numbers and notable
-individuals do. `bun run scorecard` shows how close a set of histories comes to real figures.
+It is a model, not the past and not a forecast (the future part least of all). Soil, wild plants,
+animals and ore fields are hand drawn approximations. Ordinary people's choices do not steer events;
+numbers and notable individuals do. `bun run scorecard` shows how close a set of histories comes to
+real figures.
 
 ## For working on it
 
@@ -203,8 +126,6 @@ bun scripts/earth/bake.ts <raw files folder>    # rebuild the Earth data
 | `src/app` | The interface around the map, saving and the timeline |
 | `src/street` | Streets, households and followed lives |
 | `src/shared` | The grid, dates, names and the contract between the parts |
-
-The plan this was built from is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Data
 

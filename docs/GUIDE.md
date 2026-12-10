@@ -1,0 +1,146 @@
+# Guide
+
+The longer story of how Hearth works. For what it is and how to run it, see the [README](../README.md).
+
+## After today
+
+History halts once at today. "Let history run on", or any speed button, carries it on for as long
+as you like. Machines, new medicine, rockets, fusion and the rest are invented and spread; births
+fall and then recover; the climate warms and the sea rises, so coastal cities build walls, float,
+move inland or are lost; states join, split and fight; there are plagues, rare disasters, and
+people on the Moon and Mars. Watching speed is two years a second there. History up to today is
+the same as before, and the future has been run to the year 2500.
+
+## Two kinds of history
+
+A new world is begun as one of two. **Like real history** is steered towards the real calendar:
+people and inventions keep close to the real dates.
+**Anything can happen** (the preselected one) has no steering. Births and invention follow only
+what the world knows: medicine, engines and cheap bread fill and empty cradles, and the real
+dates mean nothing. Knowledge can be lost when states collapse, in sacks, great plagues and long
+wars, giving dark ages, and be found again later. A few times a world may take a turn that is
+told as a turning point: a winter that lasts a generation, a great dying, an empire that stops the
+clock, closed books, an age of wonders, engines centuries early, atomic war, a hothouse, machines
+that take charge or go to war, a sky nobody can get through. The catch is that these worlds do not
+match real dates, and some will still be riding horses in 2026. The header names each age from what
+the world has, not from its date, and the map and streets follow. The choice is saved with the
+world (old saves are like real history) and can be set in the address as `?seed=hearth&mode=wild`
+or `mode=real`. `bun scripts/history-spread.ts` runs twenty seeds side by side and prints how far
+apart they end up.
+
+## Rewind and branch
+
+Drag the timeline back and press **Branch from here**. A new world is made that continues from
+that moment, paused there, with the same seed and the same kind of history. Everything before the
+branch point is shared with the original (its timeline, chronicle, statistics and followed
+people); from there the two can differ. The menu of a branch has **Compare with the original**:
+people over time for both with the branch point marked, a table at the latest year both have
+reached (people, states, towns over a million, income, life expectancy, warming, techniques one
+has and the other lacks) and a sentence or two worked out from those numbers. The history worker
+takes the statistics after every step, so two worlds that are the same have the same numbers in the
+same years. **Open the original** goes back, and the original's menu lists its branches. A branch
+can be branched again, and is named by the years it was branched at. Branching never changes the
+world it was made from.
+
+How it works: the engine can be saved exactly between two steps, so the worker takes a full save
+at fixed years (every 750 years in the early ice age, 400 to 1 CE, 150 to 1500, 100 to 1800, 40
+after that and 75 after today, with the start and today always kept). The page packs each one in
+a worker, keeps it in memory, and the vault stores it as a record of its own, shared by blob
+between a world and its branches (a blob goes when the last world that refers to it does).
+Branching loads the nearest earlier checkpoint into a fresh history and runs it on to the exact
+year. `tests/rewind.test.ts` checks that a resumed run is byte for byte the run that never
+stopped, for several seeds, eras and both kinds of history.
+
+Storage (hearth, real history, whole run to 2026, `bun scripts/history-checkpoints.ts`): 38
+checkpoints, 390 MB raw and 135 MB packed. One checkpoint is 2.2 MB packed in the ice age, 3.7 MB
+at 1 CE, 4.5 MB in 1700 and 5.2 MB at 2000. A branch costs only the checkpoints it adds, since the
+earlier ones are shared. Going back takes 1.3 s to load a checkpoint plus the years to run on,
+3 to 4 s in all from anywhere on that history (about 1.4 times that in a browser). If the browser
+refuses to store more, the oldest checkpoints are dropped (never the start), the world is kept,
+and going back to old years then takes longer; the menu says so. A world saved before this existed
+has no checkpoints: looking back offers **Rebuild the past**, which runs the history again from
+the start in the background, checks the result against the saved world by hash, and refuses with
+a message if they differ.
+
+## How it holds billions
+
+- **The field** counts people, land use, culture, faith, knowledge and states across a grid of
+  quarter degree cells. It is the only authority on totals, and it runs in a web worker.
+- **The register** keeps every person you have looked at closely, their family, and the few
+  people history itself remembers.
+- **The street** gives the people around you a day minute by minute: sleep, meals, the walk or
+  the train to work, the market, the evening at home.
+
+Looking never changes history: where you point the camera cannot decide who lives or dies.
+Acting does, and says so (see the next section).
+
+## God powers
+
+The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,
+each in a colour of its own.
+
+- **Wrath** (coral): a meteor (a city, a country, or an extinction), a supervolcano, a plague
+  (you pick patient zero and how bad it is), an earthquake, a deluge, raising or lowering the
+  sea, and fire from the sky on one city. Whoever history remembers in a smitten city, or at the
+  heart of a meteor or a supervolcano, dies in the fire, and so does a ruler who held court there.
+  Their states take new rulers, and the chronicle says who died.
+  A burnt town looks and is called burnt (or bombed) in its street until it has grown back to a
+  quarter of the people it burnt with.
+- **Gifts** (green): teach a people an invention, or hand back an art the world has lost. The
+  gift brings the arts under it that the place lacks, at most five in all, and then spreads as
+  any art does. A first printing from your hand does not bring its age at once: the new states of
+  that age rise over the following generations, slowly at first. Or send someone great, born
+  grown where you click: a genius (the place and its
+  neighbours think of what they are ready for far sooner), a conqueror (who takes the state,
+  makes it stronger in war and marches), or a prophet (who founds or spreads a faith from
+  there). They are real people of the world, and the chronicle says at their death what they
+  left.
+- **Meddling** (blue): start a war between two states, force a truce, break up an empire of
+  four provinces or more, or merge two states that touch. A state is whoever owns the land you
+  click; a war and a merge take two clicks.
+
+Choose one, click where it falls (on the flat map or the planet; Esc cancels), read what it
+will do and who or what it concerns, and press Do it. The spot stays marked, with the card to one
+side of it. The engine says why when it will not.
+The pace stays as it was. Acts are off while the timeline is dragged into the past and while a
+street is open.
+
+The golden rule changes with this. It used to be that watching never changes history. Now
+**the same seed, the same mode and the same acts at the same steps always give the same
+history.** Looking still changes nothing. Every act is kept in the world's state (`s.acts`), is
+saved with it, and is written in the chronicle as something you did, followed by what it
+caused. `replayActs` in `src/history/engine.ts` applies a list of acts to a fresh world and
+gives the same hash as the one that lived through them; a world with no acts hashes exactly as
+before. Acts use only keyed rolls (the act's number is in the salt), never `Math.random` or the
+clock, and run between steps.
+
+In **Like real history** the first act ends the steering: the world becomes one of the other
+kind, from that moment, with a neutral temper so that the switch is smooth. The header then
+reads "Like real history, until you stepped in" and the Today card says when. A meteor can never
+leave fewer than one person in a hundred alive, however many are stacked. Winters from several
+acts take the strongest, not the sum. In **Anything can happen** nothing needs switching.
+A branch of a world with acts (see rewind and branch) does the acts that came before its moment at
+the steps they were done at, and none after it; an act at the very step of the branch moment is
+not done, since that step is what the branch is made from. A checkpoint is taken just before every
+act, so the world as it was before you did it is always cheap to go back to, and the Today card
+offers "Undo: branch from just before it". The engine of the powers is `src/history/gods.ts`, with
+the rules of gifts and meddling in `gifts.ts` and `meddling.ts` beside it; the numbers each power uses, which the
+page quotes before you agree, are in `src/shared/acts.ts`.
+
+### Fate
+
+In a street, the panel of the person you follow has a **Fate** action: bless them with a long life
+(death comes about 25 years later), many children (three more than their household would have
+had, born in the years after) or good health (no more spells of illness), or curse them with an
+early death (within about four and a half years, when the dice say), no children (none born from
+then on) or a sickly life (ill in more than half the years). It asks first, then it is an act like
+any other: saved, replayed, pinned on the timeline in violet and written in the chronicle ("You
+blessed Ada of Memphis with a long life."). What the person has already lived stays; only what
+follows changes. A person carries at most one blessing and one curse: a later one of a side takes
+the place of the earlier, and the same one twice is refused. An ordinary life is derived from the
+person's identity and the world's acts (`Families.use` in `src/street/lives.ts`), so a world
+branched from before the act has the original life, and the people you follow there are set
+right as it opens (`alignRegister`). Fates are listed with the other acts, in violet, and can be
+undone the same way. For a notable (a ruler, an inventor, a prophet) a long life or an early death
+goes through the engine and changes history.
+
