@@ -5,6 +5,7 @@ import { hashString, mix, Rng, roll } from '../shared/rng.ts';
 import { CHILDBEARING_LAST, EARLY_DEATH_SOONEST, EARLY_DEATH_WITHIN, EXTRA_CHILDREN, FATES, LONG_LIFE_CAP, LONG_LIFE_JITTER, LONG_LIFE_YEARS } from '../shared/acts.ts';
 import type { Act, ActRecord, ChronicleEvent, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
 import { Exodus, type Move, RINGS, troublesOf } from './flight.ts';
+import { type Blast, type Strike, strikesOf } from './strikes.ts';
 
 export interface Identity {
   origin: number;
@@ -29,6 +30,8 @@ export interface Life extends Identity {
   fates?: FateMark[];
   /** The times they fled war or destruction (see `flight.ts`), oldest first. Absent if never. */
   moves?: Move[];
+  /** Which of the user's powers killed them. Absent if none did. */
+  struck?: Blast;
 }
 
 /** What the user's fates do to the children of one household, worked out from both parents' lives. */
@@ -54,6 +57,7 @@ interface Numbers {
   marriage: number;
   /** The fates that took hold, each with the year it stops (a later one of its side replaces it). */
   held: (Laid & { until: number })[];
+  struck?: Blast;
 }
 
 export type Relation = 'Mother' | 'Father' | 'Partner' | 'Daughter' | 'Son' | 'Sister' | 'Brother';
@@ -68,7 +72,7 @@ export const lifeKey = (seed: number, i: Identity) => mix(seed, i.origin, i.line
 export const isFemale = (member: number, key: number) => member === 1 || (member > 1 && (key & 1) === 0);
 export const ageAt = (p: Life, year: number) => Math.max(0, Math.floor(Math.min(p.death ?? Infinity, year) - p.born));
 export const deadAt = (p: Life, year: number) => p.death !== null && p.death <= year;
-export function livesAt(p: Life, year: number): number {
+export function livesAt(p: Pick<Life, 'notable' | 'death' | 'member' | 'marriage' | 'adultCell' | 'birthCell' | 'moves'>, year: number): number {
   if (p.notable) return p.notable.cell;
   const until = Math.min(year, p.death ?? Infinity);
   // A marriage moves a person to the couple's home, whatever they had fled before it.
@@ -95,6 +99,8 @@ export class Families {
   private couples = new Map<string, Move[]>();
   private troubleMark = '';
   private recalled: { events: readonly ChronicleEvent[]; count: number; acts: number } | null = null;
+  /** The user's deadly acts, as the record has them. */
+  strikes: readonly Strike[] = [];
 
   constructor(seed: string, readonly earth: Earth) {
     this.seed = hashString(seed);
@@ -108,16 +114,20 @@ export class Families {
 
   /**
    * Takes the history's record (`history.events`, with `snapshot.acts` to read the user's own), from
-   * which flight follows. Gives back whether any lives may have changed.
+   * which flight and the deaths by the user's wrath follow. Gives back whether any lives may have changed.
    */
   recall(events: readonly ChronicleEvent[], acts: readonly ActRecord[] | undefined): boolean {
     const last = this.recalled;
     if (last && last.events === events && last.count === events.length && last.acts === (acts?.length ?? 0)) return false;
     this.recalled = { events, count: events.length, acts: acts?.length ?? 0 };
     const troubles = troublesOf(events, acts);
-    const mark = troubles.map((t) => '|' + t.why + t.cell + '.' + t.km + '@' + t.year).join('');
+    const strikes = strikesOf(this.earth, events, acts);
+    const mark = troubles.map((t) => '|' + t.why + t.cell + '.' + t.km + '@' + t.year).join('') +
+      strikes.map((s) => '!' + s.kind + s.order + '.' + s.cell + '@' + s.year).join('');
     if (mark === this.troubleMark) return false;
     this.troubleMark = mark;
+    this.strikes = strikes;
+    for (const key of this.households.keys()) this.households.set(key, null);
     this.exodus = new Exodus(this.earth, troubles);
     this.couples.clear();
     return true;
@@ -176,9 +186,9 @@ export class Families {
     const moves: Move[] = [];
     for (const m of this.couple(origin, line, generation - 1)) {
       if (m.year <= born) birthCell = m.cell;
-      else if (m.year <= death && m.year < wed) moves.push(m);
+      else if (m.year < death && m.year < wed) moves.push(m);
     }
-    if (!single) for (const m of this.couple(origin, this.household(i), generation)) if (m.year <= death) moves.push(m);
+    if (!single) for (const m of this.couple(origin, this.household(i), generation)) if (m.year < death) moves.push(m);
     return { birthCell, adultCell: single ? birthCell : adult, ...(moves.length ? { moves } : null) };
   }
 
@@ -265,7 +275,18 @@ export class Families {
   present(p: Life): boolean {
     if (p.notable) return true;
     const h = this.fatedHousehold(p);
-    return !h || this.born(h, p, p.born);
+    return (!h || this.born(h, p, p.born)) && !this.orphaned(p);
+  }
+  /** Whether the user's wrath took a parent before this child could be born. */
+  private orphaned(i: Identity & { born: number }): boolean {
+    if (!this.strikes.length) return false;
+    const dad = { origin: i.origin, line: i.line, generation: i.generation - 1, member: 0 };
+    const mom = { ...dad, line: this.other(dad), member: 1 };
+    return [dad, mom].some((parent) => {
+      const { death, struck } = this.numbers(parent);
+      // A child already on the way is born though the father is gone.
+      return struck !== undefined && i.born >= death + (parent.member ? 0 : 0.75);
+    });
   }
 
   generation(origin: number, line: number, year: number) {
@@ -293,7 +314,20 @@ export class Families {
       if (roll(key, Math.floor(born) + age, 2) < hazard) break;
     }
     const natural = born + age + roll(key, Math.floor(born) + age, 3);
-    return { key, born, natural, marriage, ...this.fate(key, born, natural, this.fated.get(lifeId(i)) ?? []) };
+    const life = { key, born, natural, marriage, ...this.fate(key, born, natural, this.fated.get(lifeId(i)) ?? []) };
+    return this.strikes.length ? this.wrath(i, life) : life;
+  }
+
+  /** A life cut short by the first of the user's strikes to take it, wherever they were then. */
+  private wrath(i: Identity, life: Numbers): Numbers {
+    for (const s of this.strikes) {
+      if (s.year <= life.born || s.year >= life.death) continue;
+      const where = this.whereabouts(i, life.born, s.year);
+      const cell = livesAt({ member: i.member, marriage: life.marriage, death: s.year, ...where }, s.year);
+      if (roll(life.key, Math.round(s.year * 16), 71 + s.order) >= s.share(cell)) continue;
+      return { ...life, death: s.year, held: life.held.filter((m) => m.year < s.year), struck: s.kind };
+    }
+    return life;
   }
 
   /**
@@ -332,12 +366,13 @@ export class Families {
 
   make(i: Identity, culture: CultureInfo): Life {
     const { origin, generation, line, member } = i;
-    const { key, born, death, marriage, held } = this.numbers(i);
+    const { key, born, death, marriage, held, struck } = this.numbers(i);
     const female = isFemale(member, key);
     const name = personName(new Rng(mix(key, 4)), culture, female) + ' ' +
       familyName(new Rng(mix(this.seed, origin, line, culture.id)), culture);
     const life: Life = { origin, line, generation, member, key, id: lifeId(i), name, female, born, death, marriage, ...this.whereabouts(i, born, death) };
     if (held.length) life.fates = held.map(({ fate, year }) => ({ fate, year }));
+    if (struck) life.struck = struck;
     return life;
   }
 
@@ -360,6 +395,7 @@ export class Families {
     };
     // Where a notable lives is the engine's too.
     delete life.moves;
+    delete life.struck;
     // Their death is the engine's, and what it says goes; the marks are for their story.
     const marks = this.notableMarks(n.id, n.born, n.died === -1 ? Infinity : n.died);
     if (marks.length) life.fates = marks;
@@ -375,6 +411,8 @@ export class Families {
     const result: Relative[] = [];
     const add = (i: Identity, relation: Relation | 'Child' | 'Sibling') => {
       const person = this.make(i, culture);
+      // Nobody marries the dead.
+      if (relation === 'Partner' && deadAt(person, p.marriage)) return;
       if (this.present(person) && person.born <= year && (relation !== 'Child' || p.death === null || person.born < p.death)) {
         result.push({
           person,
@@ -405,7 +443,7 @@ export class Families {
 
   /** Whether a person's father is part of this world: nobody descends from a child the user kept from being born. */
   private fathered(p: Life, culture: CultureInfo): boolean {
-    if (!this.households.size) return true;
+    if (!this.households.size && !this.strikes.length) return true;
     return this.present(this.make({ origin: p.origin, line: p.line, generation: p.generation - 1, member: 0 }, culture));
   }
 

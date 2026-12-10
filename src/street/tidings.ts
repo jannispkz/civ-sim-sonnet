@@ -7,6 +7,7 @@
 import type { Why } from './flight.ts';
 import { ageAt, deadAt, type Families, type Life, type Relative } from './lives.ts';
 import type { StreetRegister } from './register.ts';
+import { DIED } from './strikes.ts';
 
 /** A child to carry on with. */
 export interface Heir {
@@ -34,7 +35,7 @@ export type Moment = { key: string; year: number } & (
   | { kind: 'child'; who: string; girl: boolean }
   | { kind: 'fled'; why: Why; of: number; to: number }
   | { kind: 'moved' }
-  | { kind: 'died'; age: number }
+  | { kind: 'died'; age: number; how?: Life['struck'] }
 );
 
 /** How long a line stands, in milliseconds: longer when it asks something of the user. */
@@ -58,7 +59,7 @@ export function momentsOf(p: Life, family: readonly Relative[], year: number): M
   }
   // Where someone history remembers lives is the history's to say.
   if (p.notable) moments.push({ kind: 'moved', key: 'g:' + p.notable.cell, year });
-  if (deadAt(p, year)) moments.push({ kind: 'died', key: 'd', year: p.death!, age: ageAt(p, year) });
+  if (deadAt(p, year)) moments.push({ kind: 'died', key: 'd', year: p.death!, age: ageAt(p, year), how: p.struck });
   return moments.sort((a, b) => a.year - b.year);
 }
 
@@ -97,7 +98,10 @@ export function tell(name: string, moments: readonly Moment[], town: (cell: numb
     } else if (m.kind === 'fled') {
       if (m === flight) parts.push(flightWords(m.why, town(m.of), town(m.to)));
     } else if (m.kind === 'moved') parts.push('moved away');
-    else parts.push(moments.length > 1 ? `died aged ${m.age}` : `has died, aged ${m.age}`);
+    else {
+      const how = m.how ? ' ' + DIED[m.how] : '';
+      parts.push(moments.length > 1 ? `died${how} aged ${m.age}` : `has died${how}, aged ${m.age}`);
+    }
   }
   return `${name} ${listed(parts)}.`;
 }

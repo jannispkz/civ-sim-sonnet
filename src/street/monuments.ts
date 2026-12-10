@@ -49,20 +49,57 @@ function banner(c: Brush, x: number, y: number, color: string) {
   poly(c, color, x, y - 11, x + 8, y - 9, x, y - 6);
 }
 
+/** What is left of the great thing: stumps and fallen stone, blackened where fire took it. */
+function wreck(c: Brush, style: Style, kind: Landmark, p: Prop) {
+  const key = p.key >>> 0, burnt = Boolean(p.charred);
+  const stone = tone(burnt ? '#564e49' : blend(style.wall.front, '#8f8676', 0.55));
+  // Ash or bare earth where the paving was, ragged at the edge.
+  oval(c, burnt ? '#2a252180' : '#7c705a70', 0, 0, 25, 12.5);
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2, r = 0.82 + ((key >>> i) % 5) / 14;
+    oval(c, burnt ? '#2f2a2699' : '#7c705a88', Math.cos(a) * 21 * r, Math.sin(a) * 10.5 * r, 6, 3);
+  }
+  if (kind === 'greattree') {
+    // A dead trunk, still too big to fell.
+    const bark = burnt ? '#2b2420' : '#6a5844';
+    poly(c, bark, -8, 0, -4, -12, -5, -27, -1, -23, 1, -31, 4, -24, 4, -12, 9, 0);
+    line(c, bark, 3, -3, -19, -12, -29, -13, -36);
+    line(c, bark, 2.4, 2, -22, 11, -30, 17, -31);
+    line(c, bark, 1.4, -12, -29, -18, -31);
+    return;
+  }
+  // The footing, and two corners of the walls broken off raggedly.
+  solid(c, 0, 6, 17, 17, 3, stone);
+  const wall = (x: number, y: number, w: number, d: number, tall: number, bite: number) => {
+    poly(c, stone.front, x, y, x - w, y - w / 2, x - w, y - w / 2 - tall * 0.45, x - w * 0.6, y - w * 0.3 - tall * 0.8, x - w * 0.4, y - w * 0.2 - bite, x, y - tall);
+    poly(c, stone.side, x, y, x + d, y - d / 2, x + d, y - d / 2 - bite, x + d * 0.65, y - d * 0.33 - tall * 0.55, x + d * 0.35, y - d * 0.18 - tall * 0.5, x, y - tall);
+    line(c, stone.top, 0.9, x - w, y - w / 2 - tall * 0.45, x - w * 0.6, y - w * 0.3 - tall * 0.8, x - w * 0.4, y - w * 0.2 - bite, x, y - tall);
+    // A window that now looks out on nothing.
+    rect(c, burnt ? '#171312' : '#3f3a30', x - w * 0.55, y - w * 0.28 - 9, 2.6, 5);
+  };
+  wall(-3, -2, 9, 9, 17 + (key % 9), 6);
+  wall(9, 0, 5, 5, 9 + ((key >>> 4) % 6), 3);
+  for (let i = 0; i < 12; i++) {
+    const x = -19 + ((key >>> i) % 38), y = ((key >>> (i + 5)) % 12) - 3;
+    solid(c, x, y, 2 + (i % 3), 3, 1.4 + (i % 2), stone);
+  }
+  if (!burnt) {
+    for (let i = 0; i < 4; i++) rect(c, '#6f8a45', -17 + ((key >>> (i + 2)) % 32), 1 + ((key >>> i) % 7), 4, 2);
+    return;
+  }
+  // Fallen roof timbers.
+  line(c, '#1c1714', 2, -14, 1, -2, -11);
+  line(c, '#1c1714', 1.6, 3, 7, 15, -3);
+  line(c, '#1c1714', 1.4, -9, 8, 4, 4);
+}
+
 export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
+  if (p.broken) return wreck(c, style, kind, p);
   const stone = stoneOf(style);
   top(c, '#2e2a1c38', 12, 11, 24, 32);
   // A paved plinth sets it apart from the houses.
   oval(c, style.edge, 0, 0, 27, 14);
   oval(c, style.plaza, 0, -1, 25, 12.5);
-  if (p.broken) {
-    for (let i = 0; i < 5; i++) {
-      const x = -16 + i * 8, h = 6 + ((p.key >>> i) % 20);
-      solid(c, x, 4 - Math.abs(i - 2) * 2, 5, 5, h, stone);
-    }
-    for (let i = 0; i < 9; i++) solid(c, -18 + ((p.key >>> i) % 36), -4 + ((p.key >>> (i + 3)) % 10), 3, 3, 2, stone);
-    return;
-  }
   switch (kind) {
     case 'belltower': {
       solid(c, 0, 5, 12, 12, 52, stone);

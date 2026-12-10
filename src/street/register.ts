@@ -31,6 +31,8 @@ type Row = [
   notable?: Notable | null,
   /** From version 2: what the user has laid on this life. */
   fates?: FateMark[],
+  /** Which of the user's powers killed them. */
+  struck?: Life['struck'],
 ];
 /**
  * Version 1 had no fates. It is still read, as a register of lives nobody has touched; the
@@ -67,7 +69,7 @@ export class StreetRegister implements Register {
     this.year = data.year;
     const worldKey = hashString(seed);
     for (
-      const [origin, line, generation, member, name, born, death, birthCell, adultCell, marriage, culture, work, place, namedCell, notable, fates] of data.people
+      const [origin, line, generation, member, name, born, death, birthCell, adultCell, marriage, culture, work, place, namedCell, notable, fates, struck] of data.people
     ) {
       const identity = { origin, line, generation, member };
       const key = notable ? mix(worldKey, notable.id) : lifeKey(worldKey, identity);
@@ -78,6 +80,7 @@ export class StreetRegister implements Register {
         this.aliases.set(lifeId(p), id);
       }
       if (fates?.length) p.fates = fates;
+      if (struck) p.struck = struck;
       const entry = { p, culture, work: data.names[work], place: data.names[place], namedCell };
       this.people.set(id, entry);
       this.index(entry);
@@ -189,8 +192,9 @@ export class StreetRegister implements Register {
         intern(place),
         namedCell,
       ];
-      if (p.notable || p.fates) row.push(p.notable ?? null);
-      if (p.fates) row.push(p.fates);
+      if (p.notable || p.fates || p.struck) row.push(p.notable ?? null);
+      if (p.fates || p.struck) row.push(p.fates ?? []);
+      if (p.struck) row.push(p.struck);
       people.push(row);
     }
     return JSON.stringify(
@@ -238,13 +242,15 @@ export class StreetRegister implements Register {
         changed = true;
         continue;
       }
-      if (p.fates || families.touches(p)) {
+      if (p.fates || p.struck || families.strikes.length || families.touches(p)) {
         const fresh = families.make(p, culture);
-        if (fresh.death !== p.death || fresh.born !== p.born || JSON.stringify(fresh.fates ?? []) !== JSON.stringify(p.fates ?? [])) {
+        if (fresh.death !== p.death || fresh.born !== p.born || fresh.struck !== p.struck || JSON.stringify(fresh.fates ?? []) !== JSON.stringify(p.fates ?? [])) {
           p.death = fresh.death;
           p.born = fresh.born;
           if (fresh.fates) p.fates = fresh.fates;
           else delete p.fates;
+          if (fresh.struck) p.struck = fresh.struck;
+          else delete p.struck;
           changed = true;
         }
       }

@@ -89,6 +89,11 @@ their panel offer to carry on with their children, the eldest first. A household
 chronicle records war, a sacking or destruction at its district, your own strikes included: some
 leave for safer land nearby and live on there. War the chronicle gives no place moves nobody.
 
+Your fire, meteors, supervolcanoes, earthquakes and floods kill ordinary people too, at about the
+odds the history applies to their district: almost everyone in a smitten town, far fewer in an
+earthquake. Their story says what took them, and no child is born to them afterwards. A plague or a
+raised sea does not yet take anyone in particular.
+
 What can be heard can be seen. Carts are drawn by whatever the place keeps for it (or pushed by
 hand) until there are motors, boats are of their age and stay in while the water is frozen, herds
 graze by the pens and fields, and the smoke from hearths, kilns, forges and works follows the season

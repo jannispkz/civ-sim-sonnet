@@ -260,3 +260,71 @@ describe('heads-ups', () => {
     expect(tell(one.name, momentsOf(one, [], NOW + 5), () => '')).toBe(`${one.name} fled a sacking into the country nearby.`);
   });
 });
+
+describe('the user\'s wrath takes lives', () => {
+  const YEAR = NOW + 5;
+  const struckBy = (act: ActRecord['act'], year = YEAR) => {
+    const events = [event(1, year, 'You did it.', place.cell, { kind: 'act', act: true })];
+    const acts: ActRecord[] = [{ act, year, step: 0, title: '', result: '', event: 1 }];
+    const f = new Families(place.seed, earth);
+    f.use(acts);
+    f.recall(events, acts);
+    return { events, acts, f };
+  };
+  const smitten = struckBy({ kind: 'smite', cell: place.cell });
+  const there = townsfolk.filter((p) => p.born < NOW && !deadAt(p, YEAR + 1) && livesAt(p, YEAR) === place.cell);
+  const lives = there.map((was) => ({ was, now: smitten.f.make(was, culture) }));
+  const dead = lives.filter(({ now }) => now.struck);
+
+  test('a smiting kills most of those in the town, there and then, and they flee nowhere', () => {
+    expect(there.length).toBeGreaterThan(100);
+    expect(dead.length).toBeGreaterThan(there.length * 0.8);
+    expect(dead.length).toBeLessThan(there.length);
+    for (const { was, now } of dead) {
+      expect(now).toEqual({ ...was, death: YEAR, struck: 'smite' });
+      expect(deadAt(now, YEAR - 0.01)).toBe(false);
+      expect(deadAt(now, YEAR)).toBe(true);
+    }
+    // Some of those spared get away, and nobody dies of it who was not killed.
+    expect(lives.some(({ now }) => !now.struck && now.moves)).toBe(true);
+    for (const { was, now } of lives) if (!now.struck) expect(now.death).toBe(was.death);
+  });
+
+  test('an earthquake takes far fewer, and a gift takes nobody', () => {
+    const shaken = struckBy({ kind: 'earthquake', cell: place.cell }).f;
+    const lost = there.filter((p) => shaken.make(p, culture).struck).length;
+    expect(lost).toBeGreaterThan(there.length * 0.08);
+    expect(lost).toBeLessThan(there.length * 0.35);
+    const gifted = struckBy({ kind: 'truce', cell: place.cell }).f;
+    for (const p of there.slice(0, 50)) expect(gifted.make(p, culture).death).toBe(p.death);
+  });
+
+  test('no child is born to the dead, and nobody marries them', () => {
+    const year = YEAR + 60;
+    const children = (f: Families, p: Life) => f.kin(p, culture, year).filter((k) => k.relation === 'Son' || k.relation === 'Daughter');
+    const mother = dead.find(({ was }) => was.member === 1 && was.marriage < YEAR && children(plain, was).some((k) => k.person.born > YEAR));
+    expect(mother).toBeDefined();
+    // Even asked about as if she had lived on.
+    expect(children(smitten.f, mother!.was).every((k) => k.person.born < YEAR)).toBe(true);
+    for (const r of smitten.f.residents({ ...place, year, settlement: null, notables: [] }, 400)) expect(r.struck).toBeUndefined();
+    const widowed = townsfolk.find((p) => p.member < 2 && p.marriage > YEAR + 1 && p.death! > p.marriage + 1 && !smitten.f.make(p, culture).struck &&
+      plain.kin(p, culture, p.marriage + 1).some((k) => k.relation === 'Partner' && smitten.f.make(k.person, culture).struck));
+    expect(widowed).toBeDefined();
+    expect(smitten.f.kin(smitten.f.make(widowed!, culture), culture, widowed!.marriage + 1).map((k) => k.relation)).not.toContain('Partner');
+  });
+
+  test('a followed person is told of, saved, and lives again in a world from before', () => {
+    const one = dead.find(({ was }) => was.born < NOW - 20)!;
+    const book = new StreetRegister(place.seed);
+    new Stage(place, earth, book, one.was.id, { acts: [], events: [] });
+    const original = structuredClone(book.get(one.was.id)!);
+    alignRegister(book, earth, smitten.acts, smitten.events);
+    expect(book.get(one.was.id)).toMatchObject({ death: YEAR, struck: 'smite' });
+    const p = book.get(one.was.id)!;
+    expect(tell('Ada', momentsOf(p, [], YEAR).filter((m) => m.kind === 'died'), () => '')).toBe(`Ada has died in the fire from the sky, aged ${Math.floor(YEAR - p.born)}.`);
+    const loaded = new StreetRegister(place.seed, book.serialize());
+    expect(loaded.get(one.was.id)).toEqual(p);
+    alignRegister(loaded, earth, [], []);
+    expect(loaded.get(one.was.id)).toEqual(original);
+  });
+});

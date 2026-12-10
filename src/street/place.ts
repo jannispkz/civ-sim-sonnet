@@ -429,7 +429,7 @@ export class Ground {
     this.clear({ u: 0, v: 0 }, 2.9);
     const sacred = p.faith && p.faith.kind !== 'secular';
     if (this.radius >= 8) {
-      this.great('landmark', layout.landmark, built ? 'square' : undefined, { broken: this.ruined || this.scorch > 0.5 || (this.dark && this.reach > this.radius) });
+      this.great('landmark', layout.landmark, built ? 'square' : undefined, { broken: this.ruined || this.scorch > 0.5 || (this.dark && this.reach > this.radius), charred: this.scorch > 0.5 });
       this.clear(layout.landmark, 3.2);
     }
     if (built && this.scorch < 1 && (sacred || (p.faith && this.radius >= 12))) {

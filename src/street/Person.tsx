@@ -6,6 +6,7 @@ import { clock, illYear, needs } from './day.ts';
 import { ageAt, deadAt, type Life, livesAt } from './lives.ts';
 import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
+import { DIED } from './strikes.ts';
 import { flightWords, heirsOf } from './tidings.ts';
 import { careerChange, occupation } from './work.ts';
 import './street.css';
@@ -76,7 +77,7 @@ export function Person(
   }
   // What the user did is part of the story, at the moment they did it.
   for (const m of p.fates ?? []) if (m.year <= year) events.push({ date: m.year, text: fateLine(m) });
-  if (dead) events.push({ date: p.death!, text: 'Died aged ' + age + '.' });
+  if (dead) events.push({ date: p.death!, text: p.struck ? 'Died ' + DIED[p.struck] + ', aged ' + age + '.' : 'Died aged ' + age + '.' });
   events.sort((a, b) => a.date - b.date);
   return (
     <aside class='hs-dossier' aria-label='Person details' data-death={p.death ?? ''} data-children={family.filter((k) => k.relation === 'Son' || k.relation === 'Daughter').length}>
