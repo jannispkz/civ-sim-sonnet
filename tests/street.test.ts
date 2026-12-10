@@ -250,6 +250,15 @@ describe('the header of a struck town', () => {
     expect(struck({ burnt: 0, struck: true }, { population: 0 })).toEqual(['Burnt', 'nobody']);
   });
 
+  test('its survivors shelter apart among the ruins, not all at one door', () => {
+    const place: PlaceContext = { ...base, settlement: town, population: 33227, wild: { burnt: 0, struck: true, fallout: true, dark: false, peak: 90000 } };
+    const stage = new Stage(place, earth, new StreetRegister(place.seed));
+    expect(stage.walkers.length).toBe(30);
+    // Doorsteps a couple of houses apart count as different places.
+    const places = new Set(stage.walkers.map((w) => `${Math.round(w.home.u / 4)},${Math.round(w.home.v / 4)}`));
+    expect(places.size).toBeGreaterThan(5);
+  });
+
   test('calls a town that has been built again what it is, and draws no ash on it', () => {
     const back = { ...town, population: 89841, ruined: false };
     for (const wild of [{ burnt: 70, struck: true }, { burnt: 70 }]) {

@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { openPage } from './dom.ts';
+import { townReach } from '../src/atlas/scene.ts';
 import type { HistoryClient } from '../src/shared/world.ts';
 
 const page = openPage(1280, 720);
@@ -396,6 +397,11 @@ describe('the atlas interface', () => {
     wheel(900);
     await page.frames(10);
     expect(await session().history.fingerprint()).toEqual(before);
+
+    // Past the edge of town its name leaves the bar, and the sky stays as it was.
+    shell.camera.flyTo(spot.lon, spot.lat + Math.max(0.055, townReach(city.population, world.year) * 1.15), 20_000, 0);
+    await until(() => near.close && near.focus !== null && near.here?.cell !== city.cell);
+    await until(() => find('.near-where b')?.textContent !== city.name);
 
     // Open sea is just sea.
     shell.camera.flyTo(-140, 0, 20_000, 0);

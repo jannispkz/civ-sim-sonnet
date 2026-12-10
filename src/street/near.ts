@@ -211,8 +211,26 @@ export class NearView {
     return following && (this.townOf(following.cell)?.stage ?? following.stage);
   }
 
-  /** The town in the middle of the view. */
+  /** The nearest town to the middle of the view, however far off: the sky overhead is its sky. */
   get focus(): { cell: number; stage: Stage } | null {
+    return this.nearest(() => true);
+  }
+
+  /** The town the view is over or beside, and none once it has been left behind. */
+  get here(): { cell: number; stage: Stage } | null {
+    const camera = this.host.camera;
+    const spare = Math.min(camera.width, camera.height) * 0.2;
+    const year = this.host.shown().year;
+    return this.nearest((town, dx, dy) => {
+      // Its own streets and fields, and for a great city the houses that go on beyond them.
+      const across = town.stage!.ground.apron * Math.SQRT2 * this.z;
+      if (Math.hypot(dx / (across * 16 + spare), dy / (across * 8 + spare)) <= 1) return true;
+      const city = this.host.cityAt(town.cell);
+      return Boolean(city && !city.ruined && !city.scorched) && Math.hypot(dx, dy) <= townReach(city!.population, year) * camera.px + spare;
+    });
+  }
+
+  private nearest(fits: (town: Town, dx: number, dy: number) => boolean): { cell: number; stage: Stage } | null {
     const [fx, fy] = this.host.camera.focus;
     let best: Town | null = null;
     let near = Infinity;
@@ -220,7 +238,7 @@ export class NearView {
       if (!town.stage) continue;
       const [x, y] = this.at(town.spot);
       const d = Math.hypot(x - fx, y - fy);
-      if (d < near) {
+      if (d < near && fits(town, x - fx, y - fy)) {
         near = d;
         best = town;
       }
@@ -229,9 +247,9 @@ export class NearView {
   }
 
   caption(): Caption | null {
-    const focus = this.focus;
-    if (!focus) return null;
-    const { stage } = focus;
+    const here = this.here;
+    if (!here) return this.openCountry();
+    const { stage } = here;
     const place = stage.place, ground = stage.ground, weather = stage.weather, earth = stage.earth;
     const area = earth.features[earth.region[place.cell]]?.name;
     const river = earth.features[earth.riverName[place.cell]]?.name;
@@ -243,6 +261,23 @@ export class NearView {
       sky: [weather.sky, river || BIOME_NAMES[ground.biome]].join(' · '),
       trouble: [place.strife.war ? 'War' : '', place.strife.famine ? 'Food shortage' : '', place.strife.plague ? 'Epidemic' : ''].filter(Boolean).join(' · '),
       peopled: stage.walkers.length > 0,
+    };
+  }
+
+  /** Between towns: the country under the middle of the view, with no town's name on it. */
+  private openCountry(): Caption | null {
+    const weather = this.focus?.stage.weather;
+    if (!weather) return null;
+    const { camera, earth } = this.host;
+    const cell = cellAt(...camera.toWorld(...camera.focus));
+    const area = earth.features[earth.region[cell]]?.name;
+    return {
+      title: area || 'Open country',
+      line: area ? 'Open country' : '',
+      weather: `${weather.season} · ${weather.temperature}°C`,
+      sky: [weather.sky, BIOME_NAMES[earth.biome[cell]]].join(' · '),
+      trouble: '',
+      peopled: false,
     };
   }
 
@@ -364,9 +399,9 @@ export class NearView {
 
   /** Someone in the town in view who is worth watching. */
   meet(): void {
-    const focus = this.focus;
-    const someone = focus?.stage.interesting();
-    if (focus && someone) this.choose(someone, focus.cell);
+    const here = this.here;
+    const someone = here?.stage.interesting();
+    if (here && someone) this.choose(someone, here.cell);
   }
 
   unfollow(tell = true): void {

@@ -274,6 +274,8 @@ export class Ground {
    * far more people than live on these few streets; filling them with everyone makes a mob.
    */
   get capacity(): number {
+    // A ruin holds a few stragglers, however many shells they have to choose from.
+    if (this.ruined) return 30;
     const homes = this.sites.get('home')?.length ?? 0;
     const perHome = this.modern ? 10 : this.industrial ? 8.5 : 6;
     return Math.min(4200, Math.max(30, Math.round(homes * perHome)));
@@ -442,6 +444,7 @@ export class Ground {
     if (built) this.works();
     const farthest = this.radius;
     const homes: { plot: Plot; prop: Prop }[] = [];
+    const shells: Plot[] = [];
     // The first plots of each kind take the town's single institutions, so they stay put as it grows.
     const wanted: { kind: Building; site: Site; from: number; every: number }[] = [];
     if (built) {
@@ -474,8 +477,10 @@ export class Ground {
         continue;
       }
       if (this.ruined) {
-        if (roll(key, 8) < 0.6 + 0.25 * this.scorch) this.add('ruin', plot.u, plot.v, { charred: this.scorch > 0.5 });
-        else if (roll(key, 9) < 0.5 && this.scorch < 0.5) this.add('tree', plot.u, plot.v);
+        if (roll(key, 8) < 0.6 + 0.25 * this.scorch) {
+          this.add('ruin', plot.u, plot.v, { charred: this.scorch > 0.5 });
+          shells.push(plot);
+        } else if (roll(key, 9) < 0.5 && this.scorch < 0.5) this.add('tree', plot.u, plot.v);
         continue;
       }
       // After the bomb people live in the gaps between the shells of what stood there.
@@ -530,6 +535,12 @@ export class Ground {
       if ((this.modern || this.industrial) && prop.key % 5 === 2 && p.has.electricity > 0.05) this.add('lamp', at.u, at.v);
     }
     if (this.ruined) {
+      // Whoever is left shelters here and there among the shells, not all at one door.
+      for (const plot of shells.filter((s) => s.dist < 18).sort((a, b) => a.key - b.key).slice(0, 12)) {
+        const at = this.door(plot);
+        this.addSite('home', at);
+        this.addSite('square', at);
+      }
       this.enclosure();
       return;
     }
