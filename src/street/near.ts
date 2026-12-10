@@ -649,7 +649,9 @@ export class NearView {
     }
     // The followed are heard of from anywhere, as time passes; looking back is not time passing.
     const before = this.notices;
-    if (!this.host.past()) {
+    // Not while a blow is landing, which the lines would stand in front of.
+    const show = this.disasters.watching;
+    if (!this.host.past() && !(show && show.t < 8)) {
       this.families.use(history.snapshot.acts);
       this.families.recall(events, history.snapshot.acts);
       const year = this.close ? this.date : history.status.year;
