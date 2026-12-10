@@ -32,6 +32,11 @@ export function NearBar({ session }: { session: Session }) {
             Find {following.p.name.split(' ')[0]}
           </button>
         )}
+        {near.close && near.replayable && (
+          <button class="quiet small" title="Tell this battle again from the beginning" onClick={() => near.replay()}>
+            Watch again
+          </button>
+        )}
         {near.close && (
           <>
             <button class="primary small near-follow" disabled={!caption?.peopled} onClick={() => near.meet()}>

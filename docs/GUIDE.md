@@ -104,14 +104,29 @@ hand) until there are motors, boats are of their age and stay in while the water
 graze by the pens and fields, and the smoke from hearths, kilns, forges and works follows the season
 and the hour.
 
-War can be watched. A town an army has just taken or reached shows the fight for it: the camp on the
-side the army really marched from, ranks coming up, defenders on the walls or behind barricades,
-volleys of arrows, muskets, shells or whatever the age fires, houses burning, people indoors or
-leaving by the far roads with what they can carry. Later the army is seen in the streets, and for
-some years its new masters keep patrols and banners there. A town of a country at war that is not
-yet in it has a watch posted, drill in the square and, where the front is near, columns marching
-towards it. Soldiers wear their state's colour (the town's own go in slate where the two colours are
-alike). All of it follows the history's record of wars and battles and changes nothing in it.
+War can be watched. A town an army has just reached plays the fight for it as a story from the
+moment you arrive: the army marches up the way it really came, makes camp, bombards, storms, the
+walls give way and the defenders give up the town, or the attackers are driven off and withdraw, and
+then it grows quiet. The line under the town's name says how far it has got, **Watch again** tells it
+from the start, and history need not move for any of it. When years run by, the story keeps up with
+them. There are defenders on the walls or behind barricades, volleys of arrows, muskets, shells or
+whatever the age fires, houses burning, and people indoors or leaving by the far roads with what they
+can carry. Soldiers fall and stay where they fell, more on the beaten side, so the ranks thin. The
+size of each army, its camp and its engines follows the numbers on record, and a ruler who was there
+in person is to be seen with their own. Soldiers wear their state's colour (the town's own go in
+slate where the two colours are alike).
+
+For some years after a conquest the new masters keep patrols and banners in the town, whatever
+attacks are beaten off in the meantime. A town of a country at war that is not yet in it has a watch
+posted, drill in the square and, where the front is near, columns marching towards it.
+
+Where the armies met on the way, go there: in open country two armies draw up, shoot, charge and one
+breaks and runs; on open water fleets of the age (galleys, ships of the line, ironclads or modern
+warships) close, burn and sink. A village standing there gives up its fields to the fighting while it
+lasts. An army beaten out there never got to the town it was after, which only stands on guard.
+
+A disaster of yours that comes down on a battle stops it: those caught are thrown or fall, and the
+rest run. All of this follows the history's record of wars and battles and changes nothing in it.
 
 ### What you hear
 
@@ -126,8 +141,10 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
 - Following someone, you hear their footsteps (earth, stone, paving, snow, planks) and what they are
   doing. Everything else is muffled as if under water, and comes back when you drag away.
 - A town under attack rings its bell or winds its siren, the market falls silent, and each volley is
-  heard where and when it is seen. A front that is only near is a dull thudding (or distant drums)
-  from the side it lies on.
+  heard where and when it is seen. The sound follows the story: marching feet, the crash of walls,
+  the cheer or the retreat, and quiet at the end. Battles in the open and at sea are heard the same
+  way, down to oars, rams and sinking ships, and a disaster that stops a fight is what you hear
+  instead. A front that is only near is a dull thudding (or distant drums) from the side it lies on.
 - Higher up the town fades out until only a soft wind is left. Paused, nobody walks or works. While
   the years race, nobody is followed by ear.
 - Each god power has a sound of its own.

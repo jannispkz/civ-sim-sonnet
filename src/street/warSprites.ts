@@ -6,7 +6,7 @@ import type { Arms } from '../shared/war.ts';
 import { paintFigure } from './art.ts';
 import { type Brush, line, oval, poly, rect } from './draw.ts';
 import { crate, lying, paintCart } from './movingArt.ts';
-import type { Fixture, Unit } from './siege.ts';
+import { type Fixture, Pose, type Unit } from './battle.ts';
 import type { Style } from './style.ts';
 import { canvas } from './terrain.ts';
 
@@ -19,7 +19,7 @@ export interface Sprite {
 
 const kept = new Map<string, Sprite>();
 
-function sprite(id: string, wide: number, high: number, x: number, y: number, paint: (c: Brush) => void): Sprite {
+export function sprite(id: string, wide: number, high: number, x: number, y: number, paint: (c: Brush) => void): Sprite {
   let found = kept.get(id);
   if (!found) {
     const image = canvas(wide, high);
@@ -49,15 +49,74 @@ export function alike(a: number, b: number): boolean {
   return apart < 65;
 }
 
-/** One soldier facing right. `frame` is 0 or 1 in step, 2 with the weapon up. */
+const SKIN = '#c49873';
+
+/** A soldier who has gone down, lying with their things about them. */
+function paintFallen(c: Brush, arms: Arms, hue: number, man: Man, pale: boolean) {
+  const own = colours(hue);
+  const coat = pale ? SLATE : own.coat;
+  const dark = pale ? SLATE_DARK : own.dark;
+  oval(c, '#1c1a1440', 0, 0, 10, 3.4);
+  if (man === 'bearer') {
+    line(c, '#5c4630', 1.2, -11, 2, 11, -3);
+    poly(c, coat, 6, -2, 13, -3, 15, 2, 8, 2);
+  } else if (man === 'spear') line(c, '#7d5f3d', 1, -9, 3, 10, -4);
+  else if (man === 'gun' || man === 'archer') line(c, arms === 'drone' ? '#aebbc2' : '#4a3524', 1.5, -2, 3, 8, 1);
+  rect(c, arms === 'drone' ? '#59646c' : arms === 'powder' && !pale ? '#e6e0cc' : '#54422f', -8, -2, 5, 2);
+  rect(c, coat, -3, -4, 7, 4);
+  rect(c, dark, -3, -1, 7, 1);
+  rect(c, SKIN, 4, -4, 3, 3);
+  rect(c, arms === 'bronze' ? '#d3a44f' : arms === 'iron' ? '#aeb4b6' : arms === 'powder' ? '#26211d' : arms === 'drone' ? '#e8eef0' : '#6a724b', 7, -2, 3, 2);
+  if (man === 'spear') {
+    oval(c, '#3a2c20', -2, 1, 3.6, 2.2);
+    oval(c, own.light, -2, 0.6, 2.8, 1.5);
+  }
+}
+
+/** Hands up with the weapon on the ground, the weapon shaken in triumph, or down on the knees. */
+function paintGivenUp(c: Brush, arms: Arms, hue: number, man: Man, frame: number, pale: boolean) {
+  const own = colours(hue);
+  const coat = pale ? SLATE : own.coat;
+  const dark = pale ? SLATE_DARK : own.dark;
+  const knees = frame === Pose.knees;
+  rect(c, '#1c1a1450', -3, -1, 8, 2);
+  if (frame !== Pose.cheer) line(c, man === 'spear' ? '#7d5f3d' : '#3a3228', 1.2, 3, 2, 11, -1);
+  const legs = arms === 'drone' ? '#59646c' : arms === 'motor' || arms === 'rifle' ? '#45443a' : arms === 'powder' ? (pale ? SLATE_DARK : '#e6e0cc') : '#6b4a32';
+  const sunk = knees ? 3 : 0;
+  if (knees) rect(c, legs, -4, -2, 7, 2);
+  else {
+    rect(c, legs, -2, -4, 2, 4);
+    rect(c, legs, 1, -4, 2, 4);
+  }
+  rect(c, coat, -2, -10 + sunk, 6, 6);
+  rect(c, dark, -2, -10 + sunk, 2, 6);
+  rect(c, SKIN, -1, -13 + sunk, 4, 3);
+  if (!knees) rect(c, arms === 'bronze' ? '#d3a44f' : arms === 'iron' ? '#aeb4b6' : arms === 'powder' ? '#26211d' : arms === 'drone' ? '#e8eef0' : '#6a724b', -2, -15, 6, 2);
+  if (frame === Pose.yield) {
+    for (const [from, to] of [[-2, -5], [4, 7]]) {
+      line(c, dark, 1.6, from, -9, to, -16);
+      rect(c, SKIN, to - 1, -18, 2, 2);
+    }
+  } else if (frame === Pose.cheer) {
+    line(c, dark, 1.6, 4, -9, 6, -15);
+    rect(c, SKIN, 5, -17, 2, 2);
+    if (man === 'bearer') {
+      rect(c, '#5c4630', 5, -30, 1, 18);
+      poly(c, coat, 6, -30, 16, -28, 14, -25, 16, -22, 6, -23);
+    } else line(c, man === 'spear' ? '#7d5f3d' : '#2d2b26', 1.2, 4, -13, 9, -24);
+  } else line(c, dark, 1.4, 3, -7, 3, -3);
+}
+
+/** One soldier facing right. `frame` is one of `Pose`. */
 function paintSoldier(c: Brush, arms: Arms, hue: number, man: Man, frame: number, pale: boolean) {
+  if (frame === Pose.down) return paintFallen(c, arms, hue, man, pale);
+  if (frame === Pose.yield || frame === Pose.cheer || frame === Pose.knees) return paintGivenUp(c, arms, hue, man, frame, pale);
   const own = colours(hue);
   const { light } = own;
   // A slate coat with the colour only as a sash, so two armies in like colours are not one crowd.
   const coat = pale ? SLATE : own.coat;
   const dark = pale ? SLATE_DARK : own.dark;
-  const skin = '#c49873';
-  const aim = frame === 2;
+  const aim = frame === Pose.aim;
   const stride = frame === 1 ? 1 : 0;
   rect(c, '#1c1a1450', -3, -1, 8, 2);
   const legs = arms === 'drone' ? '#59646c' : arms === 'motor' || arms === 'rifle' ? '#45443a' : arms === 'powder' ? (pale ? SLATE_DARK : '#e6e0cc') : '#6b4a32';
@@ -68,7 +127,7 @@ function paintSoldier(c: Brush, arms: Arms, hue: number, man: Man, frame: number
   // The body, in their colour.
   rect(c, coat, -2, -10, 6, 6);
   rect(c, dark, -2, -10, 2, 6);
-  rect(c, skin, -1, -13, 4, 3);
+  rect(c, SKIN, -1, -13, 4, 3);
   if (pale) rect(c, own.coat, -2, -7, 6, 2);
   if (arms === 'powder') {
     if (!pale) {
@@ -269,6 +328,56 @@ export function loadedCar(heading: number, paint: number): Sprite {
   });
 }
 
+/** A ruler there in person: mounted in a gold cloak under their own standard, or in an open car. */
+export function chief(arms: Arms, hue: number, heading: number, frame: number): Sprite {
+  const h = Math.round(hue);
+  return sprite(`chief:${arms}:${h}:${heading}:${frame}`, 64, 80, 32, 60, (c) => {
+    const { coat, dark, light } = colours(h);
+    const at = lying(heading);
+    const gold = '#f0c64a';
+    const standard = (t: number, from: number) => {
+      const [x, y] = at(t, 0, from);
+      rect(c, '#e8c566', x - 0.5, y - 26, 1.6, 26);
+      poly(c, gold, x + 1, y - 27, x + 15, y - 24, x + 11, y - 20, x + 15, y - 16, x + 1, y - 17);
+      poly(c, coat, x + 1, y - 25, x + 11, y - 23, x + 8, y - 20, x + 11, y - 18, x + 1, y - 19);
+      oval(c, gold, x, y - 28, 2, 2);
+    };
+    oval(c, '#f0c64a38', 0, 0, 15, 7);
+    if (arms === 'motor' || arms === 'drone') {
+      const body = arms === 'drone' ? ['#e8eef0', '#aebbc2', '#f4f8f9'] : ['#59603f', '#464c31', '#737a52'];
+      for (const w of [-4.5, 4.5]) for (const t of [-6, 6]) wheelAt(c, ...at(t, w), 3);
+      crate(c, at, -10, 10, -5, 5, 3, 8, body[0], body[1], body[2]);
+      crate(c, at, 3, 6, -4.5, 4.5, 8, 10, '#3d5a66', '#33505c', '#7a9aa6');
+      crate(c, at, -4, -1, -2, 2, 8, 16, gold, '#b8942e', '#ffe08a');
+      const [x, y] = at(-2.5, 0, 18.5);
+      rect(c, SKIN, x - 2, y - 2, 4, 4);
+      rect(c, '#26211d', x - 2, y - 3, 4, 2);
+      standard(-9, 8);
+      return;
+    }
+    const horse = ['#e8e2d4', '#c4bcab', '#fbf7ec'];
+    standard(-5, 12);
+    const legs = (w: number) => {
+      for (const [i, t] of [-6, 5].entries()) line(c, '#9a917f', 2, ...at(t, w, 8), ...at(t + ((i + frame) % 2 ? 2 : -1), w, 0));
+    };
+    const near = at(0, 1)[1] >= 0 ? 1 : -1;
+    legs(-near * 2.5);
+    crate(c, at, -8, 7, -3, 3, 7, 13, horse[0], horse[1], horse[2]);
+    line(c, horse[0], 3.4, ...at(6, 0, 12), ...at(10, 0, 19));
+    crate(c, at, 9, 14, -1.5, 1.5, 17, 20, horse[0], horse[1], horse[2]);
+    line(c, '#8a7f6a', 1.6, ...at(-8, 0, 12), ...at(-12, 0, 5));
+    crate(c, at, -4, 3, -3.4, 3.4, 12, 14, coat, dark, light);
+    legs(near * 2.5);
+    // The cloak, flowing back over the horse's quarters.
+    poly(c, '#b8862a', ...at(0, 0, 24), ...at(-10, 3 * near, 13), ...at(-3, 4 * near, 14));
+    poly(c, gold, ...at(1, 0, 24), ...at(-8, 0, 14), ...at(-1, 3 * near, 15));
+    crate(c, at, -2, 2, -2, 2, 14, 23, coat, dark, light);
+    const [x, y] = at(0, 0, 26);
+    rect(c, SKIN, x - 2, y - 2, 4, 4);
+    poly(c, gold, x - 3, y - 2, x - 3, y - 6, x - 1, y - 4, x, y - 7, x + 1, y - 4, x + 3, y - 6, x + 3, y - 2);
+  });
+}
+
 export function fixture(f: Fixture, arms: Arms, hue: number): Sprite {
   const { coat, dark, light } = colours(hue);
   const h = Math.round(hue);
@@ -353,6 +462,19 @@ export function fixture(f: Fixture, arms: Arms, hue: number): Sprite {
         line(c, '#5c4128', 2, -5, -1, 4, 2);
         line(c, '#6d4e30', 2, 5, -1, -4, 2);
       });
+    case 'flotsam':
+      return sprite(`flotsam:${variant}`, 56, 28, 28, 14, (c) => {
+        c.globalAlpha = 0.7;
+        oval(c, '#bcd8d4', 0, 0, 18, 7);
+        oval(c, '#4a7078', 0, 0.5, 15, 5.6);
+        c.globalAlpha = 1;
+        for (let i = 0; i < 9; i++) {
+          const x = ((i * 31 + variant * 13) % 36) - 18, y = ((i * 19 + variant * 7) % 13) - 6;
+          line(c, i % 3 ? '#6b4d33' : '#8a653f', 1.6, x, y, x + 5 - (i % 3) * 3, y + (i % 2 ? 2 : -2));
+        }
+        oval(c, '#7a5632', 6 - variant * 3, 2, 2.4, 1.8);
+      });
+    case 'whiteflag':
     case 'banner':
       return sprite('pole', 6, 40, 3, 36, (c) => {
         oval(c, '#241d1240', 1, 0, 3, 1.4);

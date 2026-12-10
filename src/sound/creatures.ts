@@ -143,6 +143,13 @@ export function shout(r: Rand): Float32Array {
   return room(utter(between(r, 0.3, 0.7), { pitch: (u) => p * (0.9 + 0.35 * Math.sin(u * 2.4)), formants: () => vowel, envelope: (u) => rise(u, 0.08, 0.35), breath: 0.25, rough: 0.05, q: 6 }, r), 0.5, 0.25)[0];
 }
 
+/** Many throats at once, taken up one after another: a war cry, or the shout of those who have won. */
+export function cheer(r: Rand): Float32Array {
+  const out = silence(2.6);
+  for (let i = 0; i < 11; i++) add(out, shout(r), r() ** 1.4 * 1.3, between(r, 0.2, 0.55));
+  return out;
+}
+
 export function cough(r: Rand): Float32Array {
   const out = silence(1.1);
   const n = 1 + Math.floor(r() * 3);

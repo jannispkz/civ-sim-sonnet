@@ -147,6 +147,9 @@ export const SOUNDS = {
 
   // War.
   clash: shot(thing.clash, 0.2, 4, 0.1, 0.3),
+  cheer: shot(creature.cheer, 0.34, 3, 0.06, 0.3),
+  crunch: shot(thing.crunch, 0.4, 3, 0.08, 0.1),
+  sinking: shot(thing.sinking, 0.34, 3, 0.08, 0.2),
   musket: shot(thing.musket, 0.3, 4, 0.08, 0),
   cannon: shot(thing.cannon, 0.55, 3, 0.1, 0),
   gunfire: shot(thing.gunfire, 0.26, 4, 0.08, 0),

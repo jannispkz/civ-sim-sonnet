@@ -100,10 +100,13 @@ describe('what a town sounds like', () => {
     const war = { strife: { war: true, plague: false, famine: false } };
     /** The town with an army before it. */
     const besieged = (stage: Stage) => {
-      const info: WarAt = { mode: 'storm', arms: armsOf(stage.place.techniques), bearing: 1, foe: { id: 2, name: 'Foe', hue: 10 }, own: { id: 1, name: 'Own', hue: 200 }, enemies: 1, frontKm: 20, key: 7 };
+      const info: WarAt = { mode: 'storm', end: 'taken', arms: armsOf(stage.place.techniques), bearing: 1, foe: { id: 2, name: 'Foe', hue: 10 }, own: { id: 1, name: 'Own', hue: 200 }, enemies: 1, frontKm: 20, key: 7 };
       stage.war = new Siege(info, stage.ground);
-      const sounds = overADay(stage);
-      for (let t = 0; t < 40; t += 0.25) for (const shot of warShots(stage.war, { minute: 600, paused: false, lapse: false, warTime: t })) sounds.add(shot.sound);
+      const sounds = new Set<SoundName>();
+      for (let t = 0; t < 70; t += 0.25) for (const shot of warShots(stage.war, { minute: 600, paused: false, lapse: false, warTime: t })) sounds.add(shot.sound);
+      // The town's own noise as the walls are being stormed.
+      stage.war.since = -50;
+      for (const sound of overADay(stage)) sounds.add(sound);
       return sounds;
     };
     const old = besieged(medieval(war));

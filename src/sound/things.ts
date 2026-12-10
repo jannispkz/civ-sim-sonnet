@@ -838,6 +838,24 @@ export function ramHit(r: Rand): Float32Array[] {
   return room(lean(out), 1.4, 0.35, 0.45);
 }
 
+/** Timber giving way: one hull driven into another. */
+export function crunch(r: Rand): Float32Array[] {
+  const out = silence(1.8);
+  add(out, burst(r, 'low', 900, 0.7, 0.002, 0.09), 0, 1.5);
+  for (let i = 0; i < 16; i++) add(out, burst(r, 'band', between(r, 700, 3200), 3, 0.0006, between(r, 0.006, 0.025)), r() ** 1.6 * 0.8, between(r, 0.25, 0.9));
+  add(out, creak(r), 0.15, 0.7);
+  return room(lean(out), 1.2, 0.3, 0.45);
+}
+
+/** A ship going under: the groan of her, and the water closing over. */
+export function sinking(r: Rand): Float32Array {
+  const out = silence(3.4);
+  add(out, creak(r), 0, 0.55);
+  for (let i = 0; i < 5; i++) add(out, splash(r), 0.3 + i * between(r, 0.35, 0.55), 0.8 - i * 0.1);
+  add(out, shape(filter(brown(3, r), 'low', 260), swell(1, 1.4, 0.6)), 0.3, 0.9);
+  return out;
+}
+
 /** A rank firing on the word. */
 export function volley(r: Rand): Float32Array[] {
   const out = silence(2.2);

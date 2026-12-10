@@ -96,6 +96,7 @@ export class Ear {
       lapse: near.close && speed.years > 0,
       warTime: near.warClock,
       towns: close ? near.sight() : [],
+      fields: close ? near.fieldsInSight() : [],
       weather: close ? (near.focus?.stage.weather ?? this.sky) : null,
       land: close ? this.land : null,
       follow: close ? this.followed(source, paused, now) : null,
