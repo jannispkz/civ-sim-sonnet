@@ -376,6 +376,45 @@ button.link:hover:not(:disabled) {
 .toolbar .square {
   font-size: 15px;
 }
+.sound {
+  position: relative;
+  display: flex;
+}
+.sound-volume {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.15s ease-out,
+    visibility 0s linear 0.35s;
+}
+/* A bridge across the gap, so that the pointer can reach the slider. */
+.sound-volume::before {
+  content: '';
+  position: absolute;
+  inset: -8px 0 100% 0;
+}
+.sound:hover .sound-volume,
+.sound:focus-within .sound-volume {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.15s ease-out;
+}
+.sound-volume input {
+  width: 110px;
+  accent-color: var(--gold);
+}
 .herald {
   max-width: 520px;
   padding: 7px 14px;

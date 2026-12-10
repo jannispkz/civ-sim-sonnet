@@ -49,6 +49,13 @@ day: sleep, meals, the walk or the train to work, the market, the evening at hom
   </tr>
 </table>
 
+## Listen
+
+Down among the houses you hear the town that is there: voices where people are out, the market, the
+forge, the animals it keeps, carts or cars as its age allows, birds by day and owls by night, rain
+and the sea. Follow someone and you hear their steps and their work, while the rest sinks away as if
+under water. Every sound is made in the browser as it is needed, with no recordings.
+
 ## Or all the way out
 
 Zoom out past the whole world and the map curls into a planet.
@@ -92,6 +99,7 @@ calendar at all, where some peoples are still riding horses in 2026.
 | Follow someone | Click them, "Follow someone here" on a place, or `F` for anyone on Earth |
 | Read the history | `C` chronicle, `S` statistics, `P` people you follow |
 | Use your powers | `G` |
+| Sound on or off, and how loud | The speaker button (its slider on hover), or `M` |
 | Look back in time | Drag the timeline, or `[` and `]`; `End` returns to the present |
 
 At watching speed history takes about forty minutes; flat out it takes a few.
@@ -126,6 +134,7 @@ bun scripts/earth/bake.ts <raw files folder>    # rebuild the Earth data
 | `src/atlas` | The WebGL2 world map and planet |
 | `src/app` | The interface around the map, saving and the timeline |
 | `src/street` | Streets, households and followed lives |
+| `src/sound` | What is heard, and the synthesis of every sound |
 | `src/shared` | The grid, dates, names and the contract between the parts |
 
 ## Data

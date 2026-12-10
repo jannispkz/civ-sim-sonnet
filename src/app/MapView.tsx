@@ -36,6 +36,8 @@ export function MapView({ shell }: { shell: Shell }) {
         camera.update(dt / 1000);
         shell.session?.near.frame(now);
       }
+      const session = shell.session;
+      shell.sound.frame(now, session && { earth: shell.earth, camera, near: session.near, shown: session.shown });
       frame = requestAnimationFrame(loop);
     });
     return () => {

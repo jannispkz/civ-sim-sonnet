@@ -16,6 +16,10 @@ import { Timeline } from './Timeline.tsx';
 
 /** What a key does. Returns false for keys that mean nothing here, which are left to the browser. */
 export function pressKey(shell: Shell, key: string): boolean {
+  if (key === 'm' || key === 'M') {
+    shell.sound.toggle();
+    return true;
+  }
   const session = shell.session;
   if (!session || shell.progress) return false;
   const camera = shell.camera;
@@ -118,7 +122,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
           <NearNews session={session} />
           <BranchBanner session={session} />
         </div>
-        <Toolbar session={session} />
+        <Toolbar session={session} sound={shell.sound} />
       </div>
       {session.chronicleOpen && <Chronicle session={session} />}
       <SidePanel session={session} />
@@ -158,8 +162,10 @@ export function App({ shell }: { shell: Shell }) {
     };
     window.addEventListener('keydown', onKey);
     document.addEventListener('visibilitychange', onHide);
+    const deafen = shell.sound.listen();
     void shell.refresh();
     return () => {
+      deafen();
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onHide);
     };

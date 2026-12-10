@@ -156,6 +156,7 @@ export const SHORTCUTS: [string, string][] = [
   ['Arrows', 'Move the map'],
   ['+ and -', 'Zoom'],
   ['0', 'The whole world'],
+  ['M', 'Sound on or off'],
   ['T', 'Guided tour'],
   ['?', 'This list'],
   ['Esc', 'Close what is open'],

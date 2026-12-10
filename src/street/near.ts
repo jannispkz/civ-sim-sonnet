@@ -184,6 +184,16 @@ export class NearView {
     return this.host.register as StreetRegister;
   }
 
+  /** The towns on show and where each stands on screen, for whatever else wants to know of them: the sound. */
+  sight(): { stage: Stage; x: number; y: number; z: number }[] {
+    const z = this.z;
+    return this.visible.flatMap((town) => {
+      if (!town.stage || z <= 0) return [];
+      const [x, y] = this.at(town.spot);
+      return [{ stage: town.stage, x, y, z }];
+    });
+  }
+
   /** Tells of changes to what the panels over the map show. */
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);

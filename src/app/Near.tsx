@@ -83,7 +83,7 @@ export function NearPerson({ session }: { session: Session }) {
   if (!following || !stage) return null;
   return (
     <div class="hs-person side right panel">
-      <Person key={following.p.id} stage={stage} p={following.p} lapse={near.speed.years > 0} choose={(p) => near.choose(p)} close={() => near.unfollow()} now={session.history.status.year} lay={(p, fate) => near.lay(p, fate)} />
+      <Person key={following.p.id} stage={stage} p={following.p} lapse={near.speed.years > 0} choose={(p) => near.choose(p)} close={() => near.unfollow()} now={session.history.status.year} lay={(p, fate) => session.lay(p, fate)} />
     </div>
   );
 }
