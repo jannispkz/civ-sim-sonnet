@@ -115,6 +115,9 @@ export function Toolbar({ session, sound }: { session: Session; sound: Sound }) 
       <button class={session.chronicleOpen ? 'on' : ''} onClick={() => session.toggleChronicle()} title="Chronicle (C)">
         Chronicle
       </button>
+      <button class={session.sheet === 'wars' ? 'on' : ''} onClick={() => session.openSheet('wars')} title="Wars (W)">
+        Wars
+      </button>
       <button class={session.sheet === 'stats' ? 'on' : ''} onClick={() => session.openSheet('stats')} title="World statistics (S)">
         Statistics
       </button>

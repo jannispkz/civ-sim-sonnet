@@ -37,7 +37,7 @@ export class Store {
 }
 
 export type CardKind = 'state' | 'faith' | 'culture';
-export type Sheet = 'stats' | 'people' | 'help' | 'menu' | 'compare';
+export type Sheet = 'wars' | 'stats' | 'people' | 'help' | 'menu' | 'compare';
 export type Importance = 1 | 2 | 3;
 
 export interface Selection {
@@ -98,6 +98,8 @@ export class Session {
   layer: Layer = 'natural';
   chronicleOpen = false;
   sheet: Sheet | null = null;
+  /** The war the Wars sheet was opened to tell of, if one in particular. */
+  warFocus: number | null = null;
   selection: Selection | null = null;
   card: { kind: CardKind; id: number } | null = null;
   /** Set while the past is on show. */
@@ -651,7 +653,29 @@ export class Session {
 
   openSheet(sheet: Sheet | null): void {
     this.sheet = this.sheet === sheet ? null : sheet;
+    this.warFocus = null;
     if (this.sheet === 'people') this.datePeople();
+    this.ui.emit();
+  }
+
+  /** Opens the Wars sheet at one war. */
+  openWar(id: number): void {
+    this.warFocus = id;
+    this.sheet = 'wars';
+    this.ui.emit();
+  }
+
+  /** From a sheet to the card of a state. */
+  showSide(id: number): void {
+    this.sheet = null;
+    this.openCard('state', id);
+  }
+
+  /** From a sheet down to where something was fought. */
+  goToFight(cell: number): void {
+    this.sheet = null;
+    this.near.unfollow();
+    this.watchBattle(this.spot(cell));
     this.ui.emit();
   }
 

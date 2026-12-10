@@ -11,6 +11,7 @@ import { area, capital, coordinates, count, list, money, percent } from './forma
 import { useStore } from './hooks.ts';
 import { CloseIcon } from './icons.tsx';
 import type { CardKind, Session } from './session.ts';
+import { warBetween } from './wars.ts';
 
 function Row({ label, children }: { label: string; children: ComponentChildren }) {
   return (
@@ -332,7 +333,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
               : foes.map((foe, i) => (
                   <>
                     {i > 0 && ', '}
-                    <button class="link" onClick={() => session.openCard('state', foe.id)}>
+                    <button class="link" onClick={() => session.openWar(warBetween(session.shown, id, foe.id)!.id)} title="Show this war">
                       {foe.name}
                     </button>
                   </>

@@ -9,10 +9,10 @@ import type { SeriesKey } from './series.ts';
 import type { Session, Shell } from './session.ts';
 import { positionOf, timelineEnd } from './timeline.ts';
 
-export function Sheet({ title, sub, onClose, wide, children }: { title: string; sub?: string; onClose: () => void; wide?: boolean; children: ComponentChildren }) {
+export function Sheet({ title, sub, onClose, wide, kind, children }: { title: string; sub?: string; onClose: () => void; wide?: boolean; kind?: string; children: ComponentChildren }) {
   return (
     <div class="sheet-holder" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div class={`sheet panel${wide ? ' wide' : ''}`} role="dialog" aria-label={title}>
+      <div class={`sheet panel${wide ? ' wide' : ''}${kind ? ` ${kind}` : ''}`} role="dialog" aria-label={title}>
         <header>
           <div>
             <h2>{title}</h2>
@@ -147,6 +147,7 @@ export const SHORTCUTS: [string, string][] = [
   [', and .', 'Slower and faster'],
   ['1 to 7', 'Map layers'],
   ['C', 'Chronicle'],
+  ['W', 'Wars'],
   ['S', 'Statistics'],
   ['P', 'People'],
   ['F', 'Follow anyone on Earth'],
