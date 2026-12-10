@@ -3,7 +3,7 @@ import type { Spot } from '../shared/geography.ts';
 import { mix } from '../shared/rng.ts';
 import type { ActRecord, Battle, ChronicleEvent, PlaceContext } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
-import { deadAt, Families, type Life, livesAt } from './lives.ts';
+import { deadAt, Families, type Life, livesAt, whereAt } from './lives.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
 import type { Siege } from './siege.ts';
@@ -80,7 +80,7 @@ export class Stage {
     p = this.selected;
     // Whoever lives here by the date on show, which can run a little ahead of the town as it was asked about.
     const year = Math.max(this.place.year, this.date);
-    if (!p.notable && !deadAt(p, year) && livesAt(p, year) === this.place.cell && !this.people.has(p.id) && this.walkers.length) {
+    if (!p.notable && !deadAt(p, year) && livesAt(p, year) === this.place.cell && whereAt(p, year) === this.place.cell && !this.people.has(p.id) && this.walkers.length) {
       const w = resident(p, this.families, this.ground, this.weather), i = this.walkers.length - 1;
       this.people.delete(this.walkers[i].p.id);
       this.walkers[i] = w;

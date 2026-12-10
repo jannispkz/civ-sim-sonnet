@@ -136,6 +136,23 @@ export interface Seen {
  * The pictures of one town. It has no camera of its own: it is drawn wherever the map puts it, at
  * whatever size, with the town's middle at the origin.
  */
+/** The followed one among soldiers: ringed where they stand or lie, with the same pointer as in the streets. */
+export function markSoldier(c: Brush, { x, y, down }: { x: number; y: number; down: boolean }, z: number): void {
+  const px = Math.round(x), py = Math.round(y);
+  // From where a whole battle fits on screen a soldier is tiny, so the mark does not shrink with them.
+  const k = Math.max(1, 2.2 / z);
+  for (const [colour, width] of [['#413e34', 2.6], ['#fcdf8b', 1.3]] as const) {
+    c.strokeStyle = colour;
+    c.lineWidth = width * k;
+    c.beginPath();
+    c.ellipse(px, py + 1, (down ? 8 : 6.2) * k, (down ? 3.2 : 2.4) * k, 0, 0, Math.PI * 2);
+    c.stroke();
+  }
+  const top = py - (down ? 8 : 15) - 5 * k;
+  poly(c, '#413e34', px - 4.5 * k, top - k, px + 4.5 * k, top - k, px, top + 5 * k);
+  poly(c, '#f3d37d', px - 3 * k, top, px + 3 * k, top, px, top + 3.4 * k);
+}
+
 export class TownArt {
   inView = 0;
   drawn = 0;

@@ -14,13 +14,16 @@ import { ART_PER_DEGREE, fromArt, type Geography, geographyOf, type Spot, squash
 import { cellAt, cellIndex, cellX, cellY, distanceKm } from '../shared/grid.ts';
 import { mix, roll } from '../shared/rng.ts';
 import type { Register } from '../shared/street.ts';
-import type { Act, ActRecord, ActResult, CityInfo, FateKind, HistoryClient, PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import type { Act, ActRecord, Battle, ActResult, CityInfo, FateKind, HistoryClient, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 import { Countryside, type Sprawl } from './countryside.ts';
 import { planDay, position, type Walker } from './day.ts';
 import { Disasters, type Doom, isDoom, lands, Waters } from './disaster.ts';
 import { Field } from './field.ts';
 import { PLAN_NAMES } from './layout.ts';
-import { deadAt, Families, type Life, livesAt } from './lives.ts';
+import { deadAt, Families, type Life, livesAt, serving, whereAt } from './lives.ts';
+import { enrol, fellIn, ordain, sideOf } from './ranks.ts';
+import type { Battlefield } from './battle.ts';
+import type { SideName } from './casualties.ts';
 import { LANDMARK_NAMES } from './monuments.ts';
 import { atSea, fieldSpot, meetings } from './meetings.ts';
 import { conditions, pastOf, townLine, type Weather, yearDays } from './place.ts';
@@ -28,7 +31,7 @@ import type { StreetRegister } from './register.ts';
 import { daylight as lightAt } from './moving.ts';
 import { Siege } from './siege.ts';
 import { SiegeArt } from './siegeArt.ts';
-import { TownArt, type Veil } from './renderer.ts';
+import { markSoldier, TownArt, type Veil } from './renderer.ts';
 import { Stories, type Story } from './stories.ts';
 import { Stage } from './stage.ts';
 import { type Notice, Tidings } from './tidings.ts';
@@ -51,6 +54,8 @@ const KEPT = 26;
 const BUDGET = 6;
 /** The rows a picture is painted in, from the back of it to the front. */
 const ROWS = 191;
+/** Frames given to an army to come into view. */
+const PATIENCE = 600;
 
 export interface NearHost {
   readonly earth: Earth;
@@ -129,6 +134,30 @@ interface Target {
   cell: number;
   follow?: string;
   meet: boolean;
+  /** Where the view is bound, if not for the town itself. */
+  at?: Spot;
+  soldier?: Soldier;
+}
+
+/** Someone picked out of the ranks: of which battle, which side, and which of them (none for the commander). */
+export interface Soldier {
+  story: string;
+  /** Where that battle is. */
+  base: Spot;
+  side: SideName;
+  index?: number;
+}
+
+/** The one followed, as they are to be seen in a battle. */
+export interface Front {
+  /** Where on the map, and in the art pixels of the battle at `base`. */
+  spot: Spot;
+  base: Spot;
+  x: number;
+  y: number;
+  down: boolean;
+  /** What is happening there. */
+  line: string;
 }
 
 const smooth = (a: number, b: number, v: number) => {
@@ -178,7 +207,11 @@ export class NearView {
   arrived = 0;
   private readonly listeners = new Set<() => void>();
   /** Whom the view is following, with the town they were found in. */
-  following: { cell: number; stage: Stage; p: Life } | null = null;
+  following: { cell: number; stage: Stage; p: Life; soldier?: Soldier } | null = null;
+  /** The place in the ranks given to each person in each battle. */
+  private readonly enrolled = new WeakMap<Battlefield, Map<string, number | null>>();
+  /** Up to which frame to look for the army of one just followed, to track them once it is on show. */
+  private awaiting = 0;
   /** The view stays on them as they move. */
   tracking = false;
   /** On the way somewhere to meet someone. */
@@ -578,10 +611,10 @@ export class NearView {
   // ---------------------------------------------------------------- following
 
   /** Flies down to a cell and follows someone there: a named person, or anyone worth watching. */
-  go(cell: number, who: { follow?: string; meet?: boolean } = {}): void {
-    this.target = { cell, follow: who.follow, meet: who.meet ?? false };
+  go(cell: number, who: { follow?: string; meet?: boolean; at?: Spot; soldier?: Soldier } = {}): void {
+    this.target = { cell, follow: who.follow, meet: who.meet ?? false, at: who.at, soldier: who.soldier };
     this.unfollow(false);
-    const spot = this.spotOf(cell);
+    const spot = who.at ?? this.spotOf(cell);
     const camera = this.host.camera;
     camera.flyTo(spot.lon, spot.lat, Math.max(FOLLOW_SCALE, camera.scale), 1.6);
     this.emit();
@@ -600,28 +633,36 @@ export class NearView {
     }
     // Down among the people the date on show may be a little ahead of the history.
     const year = this.close ? Math.max(this.date, history.status.year) : history.status.year;
-    this.go(livesAt(register.get(id) ?? saved, year), { follow: id });
+    this.visit(register.get(id) ?? saved, year);
+  }
+
+  /** Sets out for where someone is: their town, or the army they are with. */
+  private visit(p: Life, year: number): void {
+    const army = serving(p, year);
+    // A fight on the way has no town: their own is got ready, and the view goes to the field.
+    if (army?.repelled && army.met !== undefined) this.go(livesAt(p, year), { follow: p.id, at: this.fieldOf(army.met) });
+    else this.go(whereAt(p, year), { follow: p.id });
   }
 
   choose(p: Life, cell = this.following?.cell ?? this.focus?.cell): void {
     if (cell === undefined) return;
     const town = this.townOf(cell);
     const year = this.date;
-    if (!deadAt(p, year) && livesAt(p, year) !== cell) {
+    if (!deadAt(p, year) && whereAt(p, year) !== cell) {
       if (town?.stage) this.register.remember(p, town.stage.families, town.stage.place);
-      this.go(livesAt(p, year), { follow: p.id });
+      this.visit(p, year);
       return;
     }
     if (!town?.stage) return;
     this.take(town, p);
   }
 
-  private take(town: Town, p: Life): void {
+  private take(town: Town, p: Life, soldier?: Soldier): void {
     const stage = town.stage!;
     // Only one person is followed at a time, in whichever town they are.
     for (const other of this.towns.values()) if (other.stage && other !== town) other.stage.selected = undefined;
     stage.select(p);
-    this.following = { cell: town.cell, stage, p: stage.selected! };
+    this.following = { cell: town.cell, stage, p: stage.selected!, soldier };
     this.target = null;
     // On screen now, so an offer to carry on with them has been taken up.
     this.notices = this.notices.filter((n) => !n.heirs?.some((h) => h.id === p.id));
@@ -631,6 +672,7 @@ export class NearView {
     const spot = this.whereabouts(town);
     if (spot) this.host.camera.track(spot.lon, spot.lat, 0);
     else this.tracking = false;
+    this.awaiting = !spot && (soldier || serving(p, this.date)) ? this.frames + PATIENCE : 0;
     this.emit();
   }
 
@@ -655,9 +697,16 @@ export class NearView {
   find(): void {
     const following = this.following;
     if (!following) return;
+    const front = this.front();
     const town = this.townOf(following.cell);
-    if (!town?.stage) return this.go(following.cell, { follow: following.p.id });
-    const spot = this.whereabouts(town);
+    if (!front && following.soldier) {
+      // Back to the battle they were picked out of.
+      this.awaiting = this.frames + PATIENCE;
+      return this.host.camera.flyTo(following.soldier.base.lon, following.soldier.base.lat, FOLLOW_SCALE);
+    }
+    if (!front && serving(following.p, this.date)) return this.visit(following.p, this.date);
+    if (!front && !town?.stage) return this.go(following.cell, { follow: following.p.id });
+    const spot = front?.spot ?? this.whereabouts(town!);
     if (!spot) return;
     const camera = this.host.camera;
     if (camera.scale < CLOSE * 1.5) camera.flyTo(spot.lon, spot.lat, FOLLOW_SCALE);
@@ -670,6 +719,8 @@ export class NearView {
   private whereabouts(town: Town): Spot | null {
     const stage = town.stage, p = this.following?.p;
     if (!stage || !p) return null;
+    const front = this.front();
+    if (front) return front.spot;
     if (deadAt(p, this.date)) {
       const at = town.art?.burial(p);
       return at ? fromArt(town.spot, at.x, at.y - 6) : town.spot;
@@ -707,6 +758,123 @@ export class NearView {
     }
     this.emit();
     return result;
+  }
+
+  // ---------------------------------------------------------------- in the ranks
+
+  /** The battles with a story that are on show. */
+  private battles(): { story: string; cell: number; spot: Spot; battle: Siege | Field }[] {
+    const found: { story: string; cell: number; spot: Spot; battle: Siege | Field }[] = [];
+    for (const town of this.visible) if (town.war?.battle.plot) found.push({ story: storyOf(town.cell, town.war.battle), cell: town.cell, spot: town.spot, battle: town.war.battle });
+    for (const f of this.afield) found.push({ story: f.key, cell: f.art.battle.war.met, spot: f.spot, battle: f.art.battle });
+    return found;
+  }
+
+  /** What history wrote of a battle on show. A town that is only near the fighting has no record of its own. */
+  private recordOf({ cell, battle }: { cell: number; battle: Siege | Field }): Battle | undefined {
+    return this.host.shown().battles?.findLast((b) => b.year === battle.war.fought && (battle instanceof Field ? b.met : b.cell) === cell);
+  }
+
+  private fieldOf(met: number): Spot {
+    const city = this.host.cityAt(met);
+    return fieldSpot(this.geography, this.host.earth, met, city?.id ?? hamlet(met), city?.population ?? 0);
+  }
+
+  /** The one followed, if they are to be seen in a battle on show: picked out of it, or serving in it. */
+  front(): Front | null {
+    const following = this.following;
+    if (!following) return null;
+    const { p, soldier } = following;
+    const army = soldier ? null : serving(p, this.date);
+    if (!soldier && !army) return null;
+    for (const shown of this.battles()) {
+      const { battle } = shown;
+      let side: SideName, index: number | null | undefined;
+      if (soldier) {
+        if (shown.story !== soldier.story) continue;
+        ({ side, index } = soldier);
+      } else {
+        const record = this.recordOf(shown);
+        if (record?.year !== army!.from || record.cell !== army!.cell) continue;
+        side = sideOf(army!);
+        if (!p.notable) {
+          let places = this.enrolled.get(battle);
+          if (!places) this.enrolled.set(battle, (places = new Map()));
+          index = places.get(p.id);
+          if (index === undefined) places.set(p.id, (index = enrol(battle, side, p.key, fellIn(p, army!))));
+          if (index === null) continue;
+        }
+      }
+      const t = this.warClock - battle.since;
+      // Someone history remembers commands; anyone else stands in the ranks.
+      const at = index === undefined || index === null ? battle.units(t, 1).find((u) => u.kind === 'chief' && u.side === side) : battle.stand(side, index, t);
+      if (!at) continue;
+      const y = at.y - at.lift;
+      const chapter = battle.chapter(t);
+      const broken = Boolean(battle.blow && t >= battle.blow.at);
+      return {
+        spot: fromArt(shown.spot, at.x, y - 9),
+        base: shown.spot,
+        x: at.x,
+        y,
+        down: 'state' in at && at.state === 'down',
+        line: battle instanceof Field ? fieldLine(battle.war, { chapter, broken }) : warLine(battle.war, { chapter, walled: battle.walled, broken }),
+      };
+    }
+    return null;
+  }
+
+  /** The soldier under a point of the screen, in any battle on show. */
+  pickSoldier(x: number, y: number): Soldier | null {
+    const z = this.z;
+    if (z < AWAY / ART_PER_DEGREE || this.host.past()) return null;
+    let best: Soldier | null = null;
+    let near = 8;
+    for (const shown of this.battles()) {
+      if (!this.recordOf(shown)) continue;
+      const [sx, sy] = this.at(shown.spot);
+      const lx = (x - sx) / z, ly = (y - sy) / z;
+      for (const u of shown.battle.units(this.warClock - shown.battle.since, 1)) {
+        if (u.side === 'none' || (u.index === undefined && u.kind !== 'chief')) continue;
+        const d = Math.hypot(lx - u.x, ly - (u.y - u.lift - 5));
+        if (d >= near) continue;
+        near = d;
+        best = { story: shown.story, base: shown.spot, side: u.side, index: u.index };
+      }
+    }
+    return best;
+  }
+
+  /** Follows who a soldier in the picture is: a real person called to that battle, who fared as that one does. */
+  async enlist(soldier: Soldier): Promise<void> {
+    const shown = this.battles().find((b) => b.story === soldier.story);
+    const record = shown && this.recordOf(shown);
+    if (!shown || !record) return;
+    const { history } = this.host;
+    const { side, index } = soldier;
+    const attacking = side === 'foe';
+    const home = await history.place(attacking ? record.from : record.cell);
+    const commander = attacking ? record.leader : record.lord;
+    const named = index === undefined && commander !== undefined ? await history.notable?.(commander) : undefined;
+    if (!this.alive) return;
+    this.families.use(history.snapshot.acts);
+    this.families.recall(history.events, history.snapshot.acts, history.snapshot.battles);
+    let p: Life | undefined;
+    if (index === undefined) p = named ? this.families.notable(named, home.culture) : undefined;
+    else {
+      const falls = shown.battle.roll.fallsAt(side, index) < Infinity;
+      const levy = this.families.levy(home, record.year, record.cell, attacking);
+      const alike = levy.filter((m) => (m.struck === 'battle') === falls);
+      const pool = alike.length ? alike : levy;
+      p = pool[mix(record.cell, index) % pool.length];
+      if (p) ordain(shown.battle, side, index, p.key, p.struck === 'battle');
+    }
+    if (!p) return;
+    this.register.remember(p, this.families, home);
+    // A field has no town of its own, so the person's home stands behind what is said of them.
+    const base = this.towns.get(shown.battle instanceof Field ? home.cell : shown.cell);
+    if (base?.stage) this.take(base, p, soldier);
+    else this.go(home.cell, { follow: p.id, at: shown.spot, soldier });
   }
 
   // ---------------------------------------------------------------- time
@@ -1012,7 +1180,7 @@ export class NearView {
     const commit = () => {
       if (chosen && this.following?.p.id === chosen) {
         stage.select(register.get(chosen) ?? this.following.p);
-        this.following = { cell: town.cell, stage, p: stage.selected! };
+        this.following = { cell: town.cell, stage, p: stage.selected!, soldier: this.following.soldier };
       }
       town.stage = stage;
       town.art = art;
@@ -1047,7 +1215,7 @@ export class NearView {
     const town = this.towns.get(target.cell);
     // A wheel turned or a drag on the way there calls the visit off.
     if (!camera.flying) {
-      const [x, y] = this.at(this.spotOf(target.cell));
+      const [x, y] = this.at(target.at ?? this.spotOf(target.cell));
       const [fx, fy] = camera.focus;
       if (camera.scale < CLOSE || Math.hypot(x - fx, y - fy) > 360) {
         this.target = null;
@@ -1059,7 +1227,7 @@ export class NearView {
     const stage = town.stage;
     const p = target.follow ? (this.register.get(target.follow) ?? stage.people.get(target.follow)?.p) : target.meet ? stage.interesting() : undefined;
     this.target = null;
-    if (p) this.take(town, p);
+    if (p) this.take(town, p, target.soldier);
     else this.emit();
   }
 
@@ -1151,6 +1319,15 @@ export class NearView {
     }
     this.lookAfield(this.host.shown());
     const picture = this.draw(now, dt, z);
+    if (this.following && this.frames < this.awaiting && !camera.flying) {
+      const front = this.front();
+      if (front) {
+        this.awaiting = 0;
+        this.tracking = true;
+        camera.track(front.spot.lon, front.spot.lat, 0);
+        this.emit();
+      }
+    }
     if (this.following && this.tracking) {
       // A drag or a pan lets go of them.
       if (!camera.tracked) {
@@ -1158,7 +1335,7 @@ export class NearView {
         this.emit();
       } else if (!this.speed.years) {
         const town = this.towns.get(this.following.cell);
-        const spot = town && this.whereabouts(town);
+        const spot = this.front()?.spot ?? (town && this.whereabouts(town));
         if (spot) camera.track(spot.lon, spot.lat, dt);
       }
     }
@@ -1223,16 +1400,18 @@ export class NearView {
       lit.push({ spot, art });
     };
     const following = this.following;
+    // One who stands in the ranks is not also about the streets.
+    const ranked = this.front() ? following?.p.id : undefined;
     for (const town of towns) {
       while (open.length && open[0].spot.lat > town.spot.lat) drawField(open.shift()!);
       const seen = place(town);
       const stage = town.stage!;
       // From high up a person is less than a dot.
-      const walkers: Walker[] = z >= 0.3 ? stage.walkers : [];
+      const walkers: Walker[] = z < 0.3 ? [] : ranked ? stage.walkers.filter((w) => w.p.id !== ranked) : stage.walkers;
       stage.minute = this.minute;
       stage.date = this.date;
       if (moving || following?.cell === town.cell) for (const w of walkers) position(w, this.minute, stage.ground);
-      const selected = following && following.cell === town.cell ? stage.people.get(following.p.id) : undefined;
+      const selected = following && !ranked && following.cell === town.cell ? stage.people.get(following.p.id) : undefined;
       const harm = this.disasters.veil(town.cell);
       const other: Veil | null = harm ?? this.waters.veil(stage.ground, (world.cells.flood?.[town.cell] ?? 0) / 255, now / 1000);
       const veils: Veil[] = [];
@@ -1294,7 +1473,13 @@ export class NearView {
       }
     }
     this.disasters.sky(c, { width: camera.width, height: camera.height, dpr, z, at: (spot) => this.at(spot) });
-    if (following) {
+    const front = this.front();
+    if (front) {
+      const [x, y] = this.at(front.base);
+      c.setTransform(dpr * z, 0, 0, dpr * z, Math.round(x * dpr), Math.round(y * dpr));
+      c.globalAlpha = 1;
+      markSoldier(c, front, z);
+    } else if (following) {
       const town = towns.find((t) => t.cell === following.cell);
       if (town) {
         place(town);

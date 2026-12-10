@@ -7,7 +7,9 @@ import type { Battle, PolityInfo } from '../src/shared/world.ts';
 import { warShots, warSources } from '../src/sound/war.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { Field } from '../src/street/field.ts';
+import { Families } from '../src/street/lives.ts';
 import { meetings } from '../src/street/meetings.ts';
+import { enrol, ordain } from '../src/street/ranks.ts';
 import { createRegister, StreetRegister } from '../src/street/register.ts';
 import { Siege, strength } from '../src/street/siege.ts';
 import { Stage } from '../src/street/stage.ts';
@@ -246,5 +248,46 @@ describe('harm coming down on a battle', () => {
     expect(battle.chapter(0)).toBe('march');
     expect(battle.chapter(startOf(TAKEN, 'surrender'))).toBe('surrender');
     expect(siege({ end: 'repelled' }).chapter(75)).toBe('withdraw');
+  });
+});
+
+describe('real people in the ranks', () => {
+  test('each is given a place whose fate in the picture is theirs, without changing the picture', () => {
+    const battle = siege();
+    for (const side of ['foe', 'own'] as const) {
+      for (const falls of [true, false]) {
+        const before = battle.roll.down(side, 200);
+        const index = enrol(battle, side, 1234, falls)!;
+        expect(battle.roll.fallsAt(side, index) < Infinity).toBe(falls);
+        expect(enrol(battle, side, 1234, falls)).toBe(index);
+        expect(battle.roll.down(side, 200)).toBe(before);
+        // The fallen are lying there when it is over, and the rest never go down.
+        expect(battle.stand(side, index, 75)?.state === 'down').toBe(falls);
+      }
+    }
+  });
+
+  test('one soldier can be given another fate, in the fighting and not before it', () => {
+    const battle = field();
+    const spared = Array.from(battle.troops.own, (_, i) => i).find((i) => battle.roll.fallsAt('own', i) === Infinity)!;
+    ordain(battle, 'own', spared, 7, true);
+    const at = battle.roll.fallsAt('own', spared);
+    expect(at).toBeGreaterThan(startOf(battle.plot!, 'charge'));
+    expect(at).toBeLessThan(startOf(battle.plot!, 'after'));
+    ordain(battle, 'own', spared, 7, false);
+    expect(battle.roll.fallsAt('own', spared)).toBe(Infinity);
+  });
+
+  test('the men of a district who went to a battle are found, each on their own side', () => {
+    const f = new Families(place.seed, earth);
+    const year = place.year + 5;
+    const near = cellIndex(cellX(place.cell) + 1, cellY(place.cell));
+    f.recall([], [], [{ year, from: place.cell, cell: near, winner: 2, loser: 1, dead: 0 }]);
+    const men = f.levy(place, year, near, true);
+    expect(men.length).toBeGreaterThan(3);
+    for (const p of men) expect(p.served).toMatchObject({ from: year, cell: near, attacking: true });
+    expect(men.some((p) => p.struck === 'battle')).toBe(true);
+    expect(men.some((p) => p.struck !== 'battle')).toBe(true);
+    expect(f.levy(place, year, near, false)).toEqual([]);
   });
 });

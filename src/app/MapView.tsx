@@ -103,6 +103,8 @@ export function MapView({ shell }: { shell: Shell }) {
     }
     const person = near.pick(x, y);
     if (person) return near.choose(person.p, person.cell);
+    const soldier = near.pickSoldier(x, y);
+    if (soldier) return void near.enlist(soldier);
     // A click beside the person followed does not lose them.
     if (near.following) return;
     if (!map) return;

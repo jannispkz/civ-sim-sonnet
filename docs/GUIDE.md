@@ -90,9 +90,17 @@ takes its district, or when the chronicle records war, a sacking or destruction 
 strikes included: some leave for safer land nearby and live on there.
 
 War takes people one by one, too. When an army moves, men of 17 to 39 near the fighting or near
-where it set out from may be called up for a year to three, and some never come home. People near a
-town that is stormed may die in the fighting. Their story says so. A world saved before this has
-no armies on record, so its earlier wars take nobody.
+where it set out from may be called up for a year to three, and some never come home: more of them
+from the beaten side, and those who fall do so in the battle they were called to. People near a town
+that is stormed may die in the fighting. Their story says so. A world saved before this has no armies
+on record, so its earlier wars take nobody.
+
+You can go to war with them. Someone called up leaves their town for the army, and going to them
+takes you to its battle, where they stand in the ranks under a gold mark and you see them fall or
+come through. Those who come through walk home when the army lets them go. Click any soldier to learn
+who it is: a real person of that side, with a family and a life, who fared as that soldier does.
+Click a commander for the ruler who led. A ruler who took the field has it in their story, and is
+away from the capital while they are gone.
 
 Your fire, meteors, supervolcanoes, earthquakes and floods kill ordinary people too, at about the
 odds the history applies to their district: almost everyone in a smitten town, far fewer in an

@@ -12,9 +12,11 @@ import { careerChange, occupation } from './work.ts';
 import './street.css';
 
 export function Person(
-  { stage, p, lapse, choose, close, now, lay }: {
+  { stage, p, at, lapse, choose, close, now, lay }: {
     stage: Stage;
     p: Life;
+    /** How they are seen in a battle, if they are in one on show. */
+    at?: { down: boolean; line: string } | null;
     lapse: boolean;
     choose: (p: Life) => void;
     close: () => void;
@@ -35,6 +37,7 @@ export function Person(
   const current = w?.plan[w.index];
   const heirs = heirsOf(family, year);
   const fled = p.moves?.findLast((m) => m.year <= year && m.cell === livesAt(p, year));
+  const back = !fled && !!p.served && year >= p.served.until && livesAt(p, year) !== place.cell;
   const portrait = (el: HTMLCanvasElement | null) => {
     if (!el) return;
     const c = el.getContext('2d');
@@ -111,7 +114,17 @@ export function Person(
         {['Now', 'Day', 'Family', 'Life'].map((t) => <button key={t} role='tab' aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
       </div>
       <div class='hs-pane' role='tabpanel'>
-        {tab === 'Now' && (dead
+        {tab === 'Now' && (at
+          ? (
+            <>
+              <span class='hs-caption'>In the ranks</span>
+              <h3>{p.name.split(' ')[0]} {at.down ? (dead ? 'fell here' : 'falls here') : dead ? 'fought here' : 'is in the fighting'}</h3>
+              <p>{at.line}.</p>
+              {!at.down && !dead && p.served && year >= p.served.until && <p>They came home from this war.</p>}
+              {at.down && dead && heirs.length > 0 && <button class='hs-main-action' onClick={() => choose(heirs[0])}>Carry on with {heirs[0].name}</button>}
+            </>
+          )
+          : dead
           ? (
             <>
               <span class='hs-caption'>In memory</span>
@@ -139,9 +152,9 @@ export function Person(
           : away
           ? (
             <>
-              <span class='hs-caption'>{army ? 'Gone to war' : 'Gone from here'}</span>
-              <h3>{p.name.split(' ')[0]} {army ? 'is with the army' : 'lives elsewhere now'}</h3>
-              <p>{army ? 'They are away from home until the army lets them go.' : fled ? 'They ' + flightWords(fled.why) + ', and live in another district now.' : 'Their life goes on in another district.'}</p>
+              <span class='hs-caption'>{army ? 'Gone to war' : back ? 'Home from the war' : 'Gone from here'}</span>
+              <h3>{p.name.split(' ')[0]} {army ? 'is with the army' : back ? 'has gone home' : 'lives elsewhere now'}</h3>
+              <p>{army ? 'They are away from home until the army lets them go.' : back ? 'The army has let them go, and they have gone back to their own people.' : fled ? 'They ' + flightWords(fled.why) + ', and live in another district now.' : 'Their life goes on in another district.'}</p>
               <button class='hs-main-action' onClick={() => choose(p)}>Go there</button>
             </>
           )

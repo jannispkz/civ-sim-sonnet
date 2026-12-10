@@ -398,7 +398,8 @@ export class Families {
       const attacking = km > 0 && distanceKm(cell, b.from) < km;
       served = serviceFor(b, b.year + 1 + 2 * roll(life.key, stamp, b.cell, 83), attacking);
       if (roll(life.key, stamp, b.cell, 84) >= (attacking === !!b.repelled ? FELL : FELL_WON)) continue;
-      const fell = b.year + 0.2 + roll(life.key, stamp, b.cell, 85) * (served.until - b.year - 0.2);
+      // Within weeks: it is in this battle that they fall, as whoever watches it sees.
+      const fell = b.year + 0.02 + roll(life.key, stamp, b.cell, 85) * 0.1;
       if (fell < life.death) return { ...life, death: fell, held: life.held.filter((m) => m.year < fell), struck: 'battle', served };
     }
     return served ? { ...life, served } : life;
@@ -535,6 +536,12 @@ export class Families {
   private fathered(p: Life, culture: CultureInfo): boolean {
     if (!this.households.size && !this.violent) return true;
     return this.present(this.make({ origin: p.origin, line: p.line, generation: p.generation - 1, member: 0 }, culture));
+  }
+
+  /** The men of a district who went to one battle, on one side of it: those to be found in its ranks. */
+  levy(home: PlaceContext, fought: number, cell: number, attacking: boolean, count = 600): Life[] {
+    return this.residents({ ...home, year: fought - 1e-3, notables: [] }, count)
+      .filter((p) => p.served?.from === fought && p.served.cell === cell && !!p.served.attacking === attacking);
   }
 
   residents(place: PlaceContext, count: number): Life[] {
