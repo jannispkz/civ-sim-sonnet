@@ -109,9 +109,12 @@ export class StreetRegister implements Register {
       const cell = livesAt(p, this.year);
       const fled = p.moves?.some((m) => m.cell === cell && m.year <= this.year);
       const where = cell === namedCell ? place : fled ? 'fled' : namedCell < 0 ? '' : 'moved away';
+      // Being called up and coming home change what someone does without the user having seen them.
+      const serving = p.served && p.served.from <= this.year && this.year < p.served.until;
+      const trade = serving ? 'Soldier' : p.served && work === 'Soldier' ? '' : work;
       const note = deadAt(p, this.year)
         ? 'Died in ' + formatYear(p.death!)
-        : [work, ageAt(p, this.year), where].filter((v) => v !== '').join(', ');
+        : [trade, ageAt(p, this.year), where].filter((v) => v !== '').join(', ');
       return { id, name: p.name, born: p.born, died: deadAt(p, this.year) ? p.death! : -1, cell, note };
     });
   }

@@ -403,6 +403,17 @@ describe('war takes people', () => {
     expect(back.get(p.id)).toEqual(original);
   });
 
+  test('the list of the followed calls him a soldier only while he serves', () => {
+    const { was, now } = called.find(({ was, now }) => !now.struck && !now.moves && was.born < NOW - 1 && was.death! > now.served!.until + 1)!;
+    const book = new StreetRegister(place.seed);
+    book.remember(was, plain, place);
+    alignRegister(book, earth, [], [], [battle(YEAR)]);
+    book.asOf(YEAR + 0.5);
+    expect(book.followed()[0].note.startsWith('Soldier, ')).toBe(true);
+    book.asOf(now.served!.until + 0.5);
+    expect(book.followed()[0].note).not.toContain('Soldier');
+  });
+
   test('some flee when the armies come, though the chronicle says nothing', () => {
     const fled = lives.filter(({ now }) => now.moves?.some((m) => m.why === 'war' && m.year === YEAR));
     expect(fled.length).toBeGreaterThan(there.length * 0.1);
