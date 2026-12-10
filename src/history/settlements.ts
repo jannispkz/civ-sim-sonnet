@@ -120,6 +120,8 @@ function settleProvince(w: World, p: number, dt: number): number {
       inTowns -= now;
       w.log('collapse', 1, `${city.name}, once home to ${round(city.peak)}, lies abandoned.`, w.cityCell(city));
     }
+    // Once built again it stays so, whatever becomes of its numbers later.
+    if (city.burntFrom && rebuilt(city)) city.burntFrom = 0;
     if (!city.walled && now >= 2000 && w.uses(p, T.masonry) && !razed(w, city)) city.walled = true;
     if (!city.arcology && now >= 2e6 && w.uses(p, T.arcologies) && w.fixed(SALT_ARCOLOGY, city.id) < 0.22) {
       city.arcology = true;
@@ -131,6 +133,17 @@ function settleProvince(w: World, p: number, dt: number): number {
   }
   w.cityShare[p] = Math.min(0.98, inTowns / pop);
   return urban;
+}
+
+/** The share of the people it burnt with that makes a burnt town a town again and no longer ruins. */
+const REBUILT = 0.25;
+
+/**
+ * Whether a town that took fire has been built again. A save from before the count was kept is
+ * measured against the town's peak, which starts afresh when people come back to a ruin.
+ */
+export function rebuilt(city: City): boolean {
+  return !city.ruined && city.pop >= REBUILT * (city.burntFrom ?? city.peak);
 }
 
 /** Flattened by the user too lately to be built up again. */

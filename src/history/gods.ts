@@ -20,8 +20,8 @@ import { previewSend, previewTeach, send, sendRefusal, teach, teachRefusal } fro
 import { SITES } from './geo.ts';
 import { breakup, breakupRefusal, merge, mergeRefusal, sizeOf, stateAt, truce, truceRefusal, war, warRefusal } from './meddling.ts';
 import { clamp, greatCircleKm, ramp } from './math.ts';
-import { hasten, lengthen, shorten, spare } from './people.ts';
-import { fragment } from './polity.ts';
+import { hasten, lengthen, perish, shorten, spare } from './people.ts';
+import { fragment, succeed } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
 import { T } from './techs.ts';
 import { burn, darken, forget, freeFromHistory } from './wild.ts';
@@ -43,6 +43,8 @@ interface Done {
   lasts: string[];
   /** Where, -1 for the whole world. */
   cell: number;
+  /** Cells where nothing lives through it: whoever history remembers there dies. */
+  fire?: (cell: number) => boolean;
 }
 
 interface Power<A extends Act> {
@@ -77,18 +79,22 @@ export function applyAct(w: World, act: Act): ActResult {
   const before = Float64Array.from(w.pPop.subarray(0, P));
   const stood = new Set(s.cities.filter((city) => !city.ruined).map((city) => city.id));
 
+  const seats = seatsOf(w);
+
   // The act is the first thing told; what it breaks tells itself after.
   w.log('act', 3, '', -1);
   const event = s.events[s.events.length - 1];
   const done = power.perform(w, act, salt);
   const dead = Math.max(0, alive - people(w));
   recount(w);
+  // Before the states are shaken, so that what is told of those that fall names the living.
+  const mourned = done.fire ? consume(w, done.fire, seats) : '';
   const fallen = shake(w, before, salt + 15);
   const ruined = s.cities.filter((city) => city.ruined && stood.has(city.id)).sort((a, b) => b.peak - a.peak || a.id - b.id).map((city) => city.name);
 
   // A gift, a meddling or a fate kills nobody by itself; saying so would only be noise.
   const told = dead < 1 && ACT_GROUPS[act.kind] !== 'wrath' ? '' : toll(dead);
-  const result = [told, ruins(ruined), fallen.length ? `${listed(fallen)} ${fallen.length > 1 ? 'fall' : 'falls'} apart.` : '', ...done.lasts].filter(Boolean).join(' ');
+  const result = [told, ruins(ruined), mourned, fallen.length ? `${listed(fallen)} ${fallen.length > 1 ? 'fall' : 'falls'} apart.` : '', ...done.lasts].filter(Boolean).join(' ');
   event.text = `${done.deed} ${result}${first ? ' From now on nothing steers this world back towards the calendar of real history.' : ''}`;
   event.cell = done.cell;
   event.act = true;
@@ -159,6 +165,53 @@ function recount(w: World): void {
   for (let p = 0; p < geo.P; p++) w.cityShare[p] = w.pPop[p] > 0 ? Math.min(0.98, towns[p] / w.pPop[p]) : 0;
   for (const id of s.alive) s.polities[id - 1].pop = 0;
   for (let p = 0; p < geo.P; p++) if (w.owner[p]) s.polities[w.owner[p] - 1].pop += w.pPop[p];
+}
+
+/** Where each state's ruler holds court: the cell of its capital's town. */
+function seatsOf(w: World): Map<number, number> {
+  const seats = new Map<number, number>();
+  for (const id of w.s.alive) {
+    const pol = w.s.polities[id - 1];
+    if (pol.ended) continue;
+    const city = w.cityOf(pol.capital);
+    seats.set(id, city ? w.cityCell(city) : w.cellOfProvince(pol.capital));
+  }
+  return seats;
+}
+
+/** The dead named in the chronicle before the rest are only counted. */
+const NAMED = 4;
+
+/**
+ * Whoever history remembers where the fire fell dies in it, and so does a ruler who held court
+ * there, remembered or not. Their states take new rulers as at any death. Says who died.
+ */
+function consume(w: World, fire: (cell: number) => boolean, seats: Map<number, number>): string {
+  const s = w.s;
+  const doomed = new Set(s.living.filter((id) => fire(s.notables[id - 1].cell)));
+  const dead: string[] = [];
+  const headless = [...seats.keys()]
+    .map((id) => s.polities[id - 1])
+    .filter((pol) => !pol.ended && (fire(seats.get(pol.id)!) || doomed.has(pol.rulerId)))
+    .sort((a, b) => b.pop - a.pop || a.id - b.id);
+  for (const pol of headless) {
+    dead.push(`${pol.ruler}, who ${pol.government === 'republic' || pol.government === 'democracy' || pol.government === 'federation' ? 'led' : 'ruled'} ${pol.name}`);
+    if (pol.rulerId) {
+      doomed.delete(pol.rulerId);
+      perish(w, pol.rulerId);
+    }
+    succeed(w, pol);
+  }
+  for (const id of doomed) {
+    const n = s.notables[id - 1];
+    dead.push(`${n.name}, ${/^[aeio]/.test(n.role) ? 'an' : 'a'} ${n.role}`);
+    perish(w, id);
+  }
+  if (dead.length === 0) return '';
+  if (dead.length === 1) return `${dead[0]}, died in the fire.`;
+  const rest = dead.length - NAMED;
+  const names = rest > 0 ? `${dead.slice(0, NAMED).join('; ')}; and ${group(rest)} more of note` : `${dead.slice(0, -1).join('; ')}; and ${dead[dead.length - 1]}`;
+  return `Among those who died in the fire: ${names}.`;
 }
 
 /** States that lost many of their people totter, and some of them fall. Gives back who fell. */
@@ -437,7 +490,7 @@ const meteor: Power<Extract<Act, { kind: 'meteor' }>> = {
     if (!ocean) lasts.push(...lasting(m, `for ${group(m.ash)} km around`));
     else if (m.winterYears) lasts.push(`Steam and dust dim the sun, and harvests fail across the world for ${m.winterYears} years.`);
     const rock = ROCKS[act.size];
-    return { title: `${rock.charAt(0).toUpperCase()}${rock.slice(1)} on ${where}`, deed: `You brought ${rock} down on ${where}.`, lasts, cell: act.cell };
+    return { title: `${rock.charAt(0).toUpperCase()}${rock.slice(1)} on ${where}`, deed: `You brought ${rock} down on ${where}.`, lasts, cell: act.cell, fire: (c) => far(c) <= core };
   },
 };
 
@@ -455,7 +508,7 @@ const supervolcano: Power<Extract<Act, { kind: 'supervolcano' }>> = {
     aftermath(w, act.cell, v, salt, v.ruin);
     dim(w, v.winter, v.winterYears);
     for (const id of w.s.alive) w.s.polities[id - 1].stability = Math.max(0.02, w.s.polities[id - 1].stability - 0.08);
-    return { title: `A supervolcano at ${where}`, deed: `You opened a supervolcano under ${where}.`, lasts: [`Ash buries the country for ${group(v.ash)} km around for about ${v.ashYears} years.`, `The sky stays dim and harvests fail across the world for ${v.winterYears} years.`], cell: act.cell };
+    return { title: `A supervolcano at ${where}`, deed: `You opened a supervolcano under ${where}.`, lasts: [`Ash buries the country for ${group(v.ash)} km around for about ${v.ashYears} years.`, `The sky stays dim and harvests fail across the world for ${v.winterYears} years.`], cell: act.cell, fire: (c) => far(c) <= v.core };
   },
 };
 
@@ -691,7 +744,7 @@ const smite: Power<Extract<Act, { kind: 'smite' }>> = {
     w.income[p] *= 0.7;
     const years = Math.round(w.ashUntil[p] - w.s.year);
     const sky = w.s.techFirst[T.nuclear] !== null ? 'Fire brighter than any bomb falls' : 'Fire falls out of a clear sky';
-    return { title: `Fire on ${name}`, deed: `You smote ${name}. ${sky} on its ${round(size)} people and the country round about.`, lasts: [`The ground there stays burnt and barren for about ${years} years.`], cell };
+    return { title: `Fire on ${name}`, deed: `You smote ${name}. ${sky} on its ${round(size)} people and the country round about.`, lasts: [`The ground there stays burnt and barren for about ${years} years.`], cell, fire: (c) => c === cell };
   },
 };
 

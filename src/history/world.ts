@@ -93,6 +93,8 @@ export interface City {
   scorched?: number;
   /** The fire was the user's, not a bomb. */
   struck?: boolean;
+  /** People it held when that fell on it, 0 once it has been built again (see `rebuilt`). */
+  burntFrom?: number;
   /** Flattened by something the user did: it stays a ruin, and without walls, until this year. */
   razed?: number;
 }
@@ -258,6 +260,8 @@ export interface Named {
   wild?: Wild;
   // What the user has done (see gods.ts). All absent until the first act.
   acts?: ActRecord[];
+  /** Set only if the world's first printing was the user's doing: when, and over how many years its age of print comes (see polity.ts). */
+  printGift?: { year: number; over: number };
   /** The great people the user has sent, and what each has done so far. */
   sent?: Sent[];
   /** No dying brings the world below `floor` people until `until`: a god can ruin it, not empty it. */

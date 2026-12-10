@@ -508,6 +508,8 @@ export interface PlaceContext {
     dark: boolean;
     /** The town was burnt by the user, not bombed. */
     struck?: boolean;
+    /** The town that took fire has been built again: it neither looks nor is called burnt. */
+    rebuilt?: boolean;
     /** The most people its town has ever held, 0 without a town. */
     peak: number;
   };

@@ -9,6 +9,7 @@ import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, typ
 import { advanced, cityLand, futureInfo, seaLevel, spaceports } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
 import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
+import { rebuilt } from './settlements.ts';
 import { childMortality } from './society.ts';
 import { T } from './techs.ts';
 import { wildInfo } from './wild.ts';
@@ -573,6 +574,7 @@ export function place(w: World, cell: number): PlaceContext {
             burnt: here && scarred(w, here) ? year - here.scorched! : -1,
             fallout: onLand && w.ashUntil[p] > year,
             ...(here && scarred(w, here) && here.struck ? { struck: true } : null),
+            ...(here && scarred(w, here) && rebuilt(here) ? { rebuilt: true } : null),
             dark: onLand && w.darkUntil[p] > year,
             peak: here ? Math.round(here.peak) : 0,
           },

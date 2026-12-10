@@ -15,7 +15,7 @@ import type { ActPreview, Greatness, Technique, TeachOption } from '../shared/wo
 import { addFaith } from './culture.ts';
 import { recomputeCapacity, refreshUse, seedField } from './field.ts';
 import { EdgeKind } from './geo.ts';
-import { ripeIdeas } from './knowledge.ts';
+import { printGiven, ripeIdeas } from './knowledge.ts';
 import { addNotable } from './people.ts';
 import { startWar, weakestNeighbour } from './polity.ts';
 import { group, round } from './settlements.ts';
@@ -166,6 +166,7 @@ export function teach(w: World, act: { cell: number; tech: Technique }, where: s
   for (const i of chain) {
     w.learn(p, i);
     if (s.techFirst[i] === null) {
+      if (i === T.printing) printGiven(w);
       s.techFirst[i] = s.year;
       never.push(art(i));
     }

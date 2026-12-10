@@ -122,6 +122,40 @@ describe('teach', () => {
     for (let p = 0; p < w.geo.P; p++) if (w.has(p, t)) knowNow++;
     expect(knowNow).toBeGreaterThan(knewBefore + 1);
   }, 60_000);
+
+  test('a first printing from your hand does not break the world at once, and tells more as generations pass', () => {
+    // The world to set it beside has been touched too (a fate changes nothing here), so both are free of the calendar.
+    const plain = fresh();
+    expect(plain.act({ kind: 'fate', cell: town.cell, fate: 'good-health', person: { origin: town.cell, line: 1, generation: 1, member: 0 }, name: 'Ada', place: town.name }).ok).toBe(true);
+    const gifted = fresh();
+    expect(gifted.world.s.techFirst[T.printing]).toBeNull();
+    const result = gifted.act({ kind: 'teach', cell: town.cell, tech: 'printing' });
+    expect(result.ok).toBe(true);
+    expect(gifted.world.s.printGift).toEqual({ year: 1200, over: 200 });
+    plain.advanceTo(1225);
+    gifted.advanceTo(1225);
+    expect(Math.abs(gifted.stats().states / plain.stats().states - 1)).toBeLessThan(0.25);
+    plain.advanceTo(1300);
+    gifted.advanceTo(1300);
+    expect(gifted.stats().states).toBeGreaterThan(1.2 * plain.stats().states);
+    expect(gifted.stats().states).toBeLessThan(2.2 * plain.stats().states);
+
+    const again = fresh();
+    replayActs(again, gifted.world.s.acts!);
+    again.advanceTo(1300);
+    expect(again.hash()).toBe(gifted.hash());
+  }, 240_000);
+
+  test('printing given just before the world would have it comes into its own sooner', () => {
+    const engine = fresh();
+    engine.advanceTo(1340);
+    const largest = engine.snapshot().cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population);
+    const there = largest.find((c) => !engine.preview({ kind: 'teach', cell: c.cell, tech: 'printing' }).reason)!;
+    expect(engine.act({ kind: 'teach', cell: there.cell, tech: 'printing' }).ok).toBe(true);
+    const over = engine.world.s.printGift!.over;
+    expect(over).toBeGreaterThanOrEqual(50);
+    expect(over).toBeLessThan(200);
+  }, 120_000);
 });
 
 describe('send someone great', () => {
@@ -155,6 +189,8 @@ describe('send someone great', () => {
     expect(after).toBeGreaterThan(before);
     const farewell = engine.events.find((e) => e.kind === 'person' && e.text.startsWith(`${person.name} of`) && e.text.includes('dies'));
     expect(farewell?.text).toContain(sent.gave[0]);
+    // The chronicle and the person's panel date it alike.
+    expect(Math.floor(farewell!.year)).toBe(engine.notable(person.id)!.died);
   }, 120_000);
 
   test('a conqueror takes the state, makes it stronger and marches', () => {

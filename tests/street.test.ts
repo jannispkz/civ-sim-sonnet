@@ -250,6 +250,18 @@ describe('the header of a struck town', () => {
     expect(struck({ burnt: 0, struck: true }, { population: 0 })).toEqual(['Burnt', 'nobody']);
   });
 
+  test('calls a town that has been built again what it is, and draws no ash on it', () => {
+    const back = { ...town, population: 89841, ruined: false };
+    for (const wild of [{ burnt: 70, struck: true }, { burnt: 70 }]) {
+      const place: PlaceContext = { ...base, settlement: back, wild: { fallout: false, dark: false, peak: 90000, ...wild } };
+      expect(townLine(place, new Ground(place, earth))[0]).toMatch(/^(Burnt|Bombed)$/);
+      const again: PlaceContext = { ...place, wild: { ...place.wild!, rebuilt: true } };
+      const ground = new Ground(again, earth);
+      expect(ground.scorch).toBe(0);
+      expect(townLine(again, ground)[0]).toBe(back.kind);
+    }
+  });
+
   test('speaks of bombs only where one fell', () => {
     expect(struck({ burnt: 3 })[0]).toBe('Bombed');
     expect(struck({})[0]).toBe('Poisoned ground');

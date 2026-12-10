@@ -57,11 +57,24 @@ export function mourn(w: World): void {
   for (let i = 0; i < s.living.length; i++) {
     const record = s.notables[s.living[i] - 1];
     if (record.dies <= s.year) {
-      record.died = deathYear(record.dies);
+      // A death the chronicle tells of (a curse, or one the user sent) is kept under the year it
+      // is told in, which is the step after the moment it fell due.
+      const told = record.doomed || s.sent?.some((g) => g.id === record.id);
+      record.died = deathYear(told ? s.year : record.dies);
       if (record.doomed) w.log('person', 2, `${record.name} dies, as you willed.`, record.cell);
     } else s.living[kept++] = s.living[i];
   }
   s.living.length = kept;
+}
+
+/** Takes a notable at once, between two steps, so that the page need not wait for the next one to know. */
+export function perish(w: World, id: number): void {
+  const s = w.s;
+  const record = s.notables[id - 1];
+  if (!record || record.died !== -1) return;
+  record.dies = s.year;
+  record.died = deathYear(s.year);
+  s.living = s.living.filter((other) => other !== id);
 }
 
 export function kill(w: World, id: number): void {

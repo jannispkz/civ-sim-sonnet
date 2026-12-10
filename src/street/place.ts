@@ -242,7 +242,7 @@ export class Ground {
     this.ruined = Boolean(town?.ruined);
     const size = town ? town.population : Math.min(600, place.population);
     const wild = place.wild;
-    this.scorch = !wild || !town ? 0 : wild.fallout || (wild.burnt >= 0 && wild.burnt < 40) ? 1 : wild.burnt < 0 ? 0 : wild.burnt < 150 ? 0.55 : 0.25;
+    this.scorch = !wild || !town || wild.rebuilt ? 0 : wild.fallout || (wild.burnt >= 0 && wild.burnt < 40) ? 1 : wild.burnt < 0 ? 0 : wild.burnt < 150 ? 0.55 : 0.25;
     this.dark = Boolean(wild?.dark);
     // A town that was once much larger stands in the middle of what is left of it.
     const was = wild && wild.peak > size * 1.5 ? radiusFor(wild.peak) : 0;

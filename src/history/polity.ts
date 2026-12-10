@@ -134,15 +134,21 @@ function succession(w: World): void {
   for (const id of s.alive) {
     const pol = s.polities[id - 1];
     if (pol.ended || s.year < pol.rulerDies) continue;
-    if (pol.rulerId) s.notables[pol.rulerId - 1].dies = Math.min(s.notables[pol.rulerId - 1].dies, s.year + (ELECTED.includes(pol.government) ? 20 : 0));
-    const old = pol.ruler;
-    crown(w, pol);
-    if (ELECTED.includes(pol.government) || pol.government === 'colony') continue;
-    // Thrones do not always pass quietly, least of all among the tribes.
-    const shock = (pol.government === 'tribe' ? 0.25 : 0.12) * w.roll(SALT_RULER, id);
-    pol.stability = Math.max(0.02, pol.stability - shock);
-    if (pol.hailed && shock > 0.08) w.log('person', 1, `${old} of ${pol.name} dies; ${pol.ruler} takes the throne against rivals.`, w.cellOfProvince(pol.capital));
+    succeed(w, pol);
   }
+}
+
+/** The ruler is gone, and the state takes another. */
+export function succeed(w: World, pol: Polity): void {
+  const s = w.s;
+  if (pol.rulerId) s.notables[pol.rulerId - 1].dies = Math.min(s.notables[pol.rulerId - 1].dies, s.year + (ELECTED.includes(pol.government) ? 20 : 0));
+  const old = pol.ruler;
+  crown(w, pol);
+  if (ELECTED.includes(pol.government) || pol.government === 'colony') return;
+  // Thrones do not always pass quietly, least of all among the tribes.
+  const shock = (pol.government === 'tribe' ? 0.25 : 0.12) * w.roll(SALT_RULER, pol.id);
+  pol.stability = Math.max(0.02, pol.stability - shock);
+  if (pol.hailed && shock > 0.08) w.log('person', 1, `${old} of ${pol.name} dies; ${pol.ruler} takes the throne against rivals.`, w.cellOfProvince(pol.capital));
 }
 
 function uses(w: World, pol: Polity, tech: number): boolean {
@@ -253,6 +259,10 @@ function found(w: World, dt: number): void {
   const geo = w.geo;
   const s = w.s;
   const late = s.techFirst[T.printing] !== null;
+  // A world given its press by the user comes to its age of print slowly at first (see `printGiven`).
+  const given = s.printGift;
+  const come = given ? ramp(s.year - given.year, 0, given.over) : 1;
+  const print = come * come;
   for (let p = 0; p < geo.P; p++) {
     if (w.owner[p] || w.pPop[p] < 2000 || w.movedAt[p] === s.step) continue;
     const city = w.cityOf(p);
@@ -265,7 +275,7 @@ function found(w: World, dt: number): void {
     const biome = geo.pBiome[p];
     // Horsemen become a power only once there is iron to arm them and towns rich enough to raid.
     const riders = s.techFirst[T.iron] !== null && w.uses(p, T.riding) && w.pPop[p] >= 3000 && (biome === Biome.Steppe || biome === Biome.Desert || biome === Biome.Grassland);
-    let hazard = town ? (dt / 150) * size * (0.25 + 0.75 * ramp(density, FOUND_DENSITY, 2.5 * FOUND_DENSITY)) : riders ? dt / 250 : late && w.pPop[p] >= 1000 ? dt / 100 : 0;
+    let hazard = town ? (dt / 150) * size * (0.25 + 0.75 * ramp(density, FOUND_DENSITY, 2.5 * FOUND_DENSITY)) : riders ? dt / 250 : late && w.pPop[p] >= 1000 ? (dt / 100) * print : 0;
     if (hazard === 0) continue;
     // Next door to a state, a town is more likely to be drawn into it than to found its own.
     for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {

@@ -5,7 +5,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { createEngine, replayActs, type Engine } from '../src/history/engine.ts';
-import { cellAt } from '../src/shared/grid.ts';
+import { greatCircleKm } from '../src/history/math.ts';
+import { METEOR, SUPERVOLCANO } from '../src/shared/acts.ts';
+import { cellAt, cellLat, cellLon } from '../src/shared/grid.ts';
 import { TODAY } from '../src/shared/time.ts';
 import type { Act, ChronicleEvent } from '../src/shared/world.ts';
 import type { Job, JobReply, Report } from '../scripts/history-job.ts';
@@ -296,6 +298,87 @@ describe('what each power does', () => {
     expect(city.scorched).toBe(true);
     expect(city.struck).toBe(true);
     expect(result.ok && result.summary).not.toContain('atomic');
+  });
+
+  const w0 = engine.world;
+  const seated = w0.s.alive
+    .map((id) => w0.s.polities[id - 1])
+    .filter((pol) => !pol.ended && w0.cityOf(pol.capital))
+    .map((pol) => ({ pol, ruler: pol.ruler, id: pol.rulerId, cell: w0.cityCell(w0.cityOf(pol.capital)!) }));
+  const km = (a: number, b: number) => greatCircleKm(cellLon(a), cellLat(a), cellLon(b), cellLat(b));
+  const great = seated.filter((s) => s.id).sort((a, b) => b.pol.pop - a.pol.pop)[0];
+
+  test('fire on a city takes everyone history remembers there, and their state takes another ruler', () => {
+    const w = fresh();
+    expect(w.act({ kind: 'send', cell: great.cell, role: 'genius' }).ok).toBe(true);
+    const genius = w.world.s.sent![0].id;
+    const elsewhere = w.world.s.living.filter((id) => w.world.s.notables[id - 1].cell !== great.cell);
+    const result = w.act({ kind: 'smite', cell: great.cell });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    for (const id of [great.id, genius]) {
+      expect(w.notable(id)!.died).toBe(1200);
+      expect(w.world.s.living).not.toContain(id);
+    }
+    for (const id of elsewhere) expect(w.notable(id)!.died).toBe(-1);
+    // The heir is crowned at once, before the world takes another step.
+    const pol = w.world.s.polities[great.pol.id - 1];
+    expect(pol.rulerId).not.toBe(great.id);
+    expect(pol.ruler).not.toBe(great.ruler);
+    const text = w.events.find((e) => e.id === result.record.event)!.text;
+    expect(text).toContain(`${great.ruler}, who ruled ${great.pol.name}`);
+    expect(text).toContain(`${w.notable(genius)!.name}, an inventor`);
+    w.advanceTo(1203);
+    expect(w.notable(great.id)!.died).toBe(1200);
+    expect(w.events.some((e) => e.kind === 'person' && e.text.startsWith(`${w.notable(genius)!.name} of`) && e.year === 1200)).toBe(true);
+
+    const again = fresh();
+    replayActs(again, w.world.s.acts!);
+    again.advanceTo(1203);
+    expect(again.hash()).toBe(w.hash());
+  });
+
+  test('a ruler history does not remember by name dies with their town too', () => {
+    const little = seated.find((s) => !s.id)!;
+    const w = fresh();
+    const result = w.act({ kind: 'smite', cell: little.cell });
+    expect(result.ok && result.summary).toContain(`${little.ruler}, who ruled ${little.pol.name}, died in the fire.`);
+    expect(w.world.s.polities[little.pol.id - 1].ruler).not.toBe(little.ruler);
+  });
+
+  test('a meteor and a supervolcano take the remembered within their core, and spare those beyond', () => {
+    for (const [act, core] of [
+      [{ kind: 'meteor', cell: great.cell, size: 'country' }, METEOR.country.core],
+      [{ kind: 'supervolcano', cell: great.cell }, SUPERVOLCANO.core],
+    ] satisfies [Act, number][]) {
+      const w = fresh();
+      const alive = w.world.s.living.map((id) => w.world.s.notables[id - 1]);
+      const inside = alive.filter((n) => km(n.cell, great.cell) <= core);
+      expect(inside.length).toBeGreaterThan(0);
+      expect(w.act(act).ok).toBe(true);
+      for (const n of alive) expect(w.notable(n.id)!.died).toBe(km(n.cell, great.cell) <= core ? 1200 : -1);
+    }
+  });
+
+  test('a smitten town stays burnt while it is mostly ruins, and is a town again once it has grown back', () => {
+    const w = fresh();
+    expect(w.act({ kind: 'smite', cell: great.cell }).ok).toBe(true);
+    const city = w.world.s.cities.find((c) => c.struck)!;
+    const held = city.burntFrom!;
+    expect(held).toBeGreaterThan(1000);
+    expect(w.place(great.cell).wild!.rebuilt).toBeUndefined();
+    // Nobody comes back until the ground lets them.
+    while (city.ruined && w.year < 1600) w.step();
+    expect(city.ruined).toBe(false);
+    while (city.burntFrom && w.year < 1600) {
+      expect(city.pop).toBeLessThan(held / 4);
+      expect(w.place(great.cell).wild!.rebuilt).toBeUndefined();
+      w.step();
+    }
+    expect(city.pop).toBeGreaterThanOrEqual(held / 4);
+    const wild = w.place(great.cell).wild!;
+    expect(wild.rebuilt).toBe(true);
+    expect(wild.struck).toBe(true);
   });
 
   test('winters take the strongest, not the sum, and ash lasts until the latest end', () => {
