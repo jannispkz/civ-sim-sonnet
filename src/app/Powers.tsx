@@ -1,9 +1,10 @@
 /** The user's powers: the bar above the timeline, the hint while aiming, and the card that asks before it is done. */
+import { useRef, useState } from 'preact/hooks';
 import { GREAT_NAMES, GREATNESS_LIST, METEOR_SIZES, PLAGUE_SEVERITIES, SEA_STEPS, SEA_TOP } from '../shared/acts.ts';
 import type { MeteorSize, PlagueSeverity, TeachOption } from '../shared/world.ts';
 import { ActList } from './ActList.tsx';
-import { useStore } from './hooks.ts';
-import { GROUPS, POWERS, consequences, groupOf, previewLines, reachLine } from './powers.ts';
+import { useMountEffect, useStore } from './hooks.ts';
+import { GROUPS, POWERS, cardSide, consequences, groupOf, previewLines, reachLine, type CardSide } from './powers.ts';
 import type { Session } from './session.ts';
 
 const SIZE_NAMES: Record<MeteorSize, string> = { city: 'A city', country: 'A country', extinction: 'Extinction' };
@@ -99,8 +100,29 @@ function Arts({ session }: { session: Session }) {
   );
 }
 
+/** Keeps the card off the spots the power is aimed at, as they are on screen now: the map can be moved while it asks. */
+function useClearOfSpots(session: Session) {
+  const card = useRef<HTMLDivElement>(null);
+  const [side, setSide] = useState<CardSide>('right');
+  useMountEffect(() => {
+    let now: CardSide = 'right';
+    let frame = requestAnimationFrame(function look() {
+      frame = requestAnimationFrame(look);
+      const camera = session.map?.camera;
+      const width = card.current?.offsetWidth;
+      if (!camera || !width) return;
+      const seen = session.aimSpots.map((spot) => camera.locate(spot.lon, spot.lat)).filter((spot) => spot.facing > 0);
+      const next = cardSide(now, seen.map((spot) => spot.x), camera.width, width, session.chronicleOpen);
+      if (next !== now) setSide((now = next));
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  return { card, side };
+}
+
 function PowerCard({ session }: { session: Session }) {
   const plan = session.plan!;
+  const { card, side } = useClearOfSpots(session);
   const info = POWERS.find((p) => p.kind === plan.kind)!;
   const first = !session.live.wild;
   const lines = consequences(plan);
@@ -108,70 +130,73 @@ function PowerCard({ session }: { session: Session }) {
   const about = previewLines(plan, session.planPreview);
   const refused = plan.error ?? session.planPreview?.reason ?? null;
   return (
-    <div class={`power-card panel g-${groupOf(plan.kind)}`} role="dialog" aria-label={`${info.name}: confirm`}>
+    <div ref={card} class={`power-card panel g-${groupOf(plan.kind)} at-${side}`} role="dialog" aria-label={`${info.name}: confirm`}>
       <div class="eyebrow">{info.name}</div>
-      {plan.kind === 'meteor' && (
-        <div class="choice" role="group" aria-label="Size of the rock">
-          <div class="segmented text">
-            {METEOR_SIZES.map((size) => (
-              <button key={size} class={plan.size === size ? 'on' : ''} title={SIZE_NOTES[size]} onClick={() => session.adjust({ size })}>
-                {SIZE_NAMES[size]}
-              </button>
-            ))}
+      {/* Only this scrolls on a low window: the buttons below it stay in view. */}
+      <div class="power-body">
+        {plan.kind === 'meteor' && (
+          <div class="choice" role="group" aria-label="Size of the rock">
+            <div class="segmented text">
+              {METEOR_SIZES.map((size) => (
+                <button key={size} class={plan.size === size ? 'on' : ''} title={SIZE_NOTES[size]} onClick={() => session.adjust({ size })}>
+                  {SIZE_NAMES[size]}
+                </button>
+              ))}
+            </div>
+            <span class="minor">{SIZE_NOTES[plan.size]}</span>
           </div>
-          <span class="minor">{SIZE_NOTES[plan.size]}</span>
-        </div>
-      )}
-      {plan.kind === 'plague' && (
-        <div class="choice" role="group" aria-label="How bad the plague is">
-          <div class="segmented text">
-            {PLAGUE_SEVERITIES.map((severity) => (
-              <button key={severity} class={plan.severity === severity ? 'on' : ''} onClick={() => session.adjust({ severity })}>
-                {SEVERITY_NAMES[severity]}
-              </button>
-            ))}
+        )}
+        {plan.kind === 'plague' && (
+          <div class="choice" role="group" aria-label="How bad the plague is">
+            <div class="segmented text">
+              {PLAGUE_SEVERITIES.map((severity) => (
+                <button key={severity} class={plan.severity === severity ? 'on' : ''} onClick={() => session.adjust({ severity })}>
+                  {SEVERITY_NAMES[severity]}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
-      {plan.kind === 'sea' && (
-        <div class="choice" role="group" aria-label="Metres">
-          <div class="segmented text">
-            {SEA_STEPS.map((metres) => (
-              <button key={metres} class={plan.metres === metres ? 'on' : ''} onClick={() => session.adjust({ metres })}>
-                {metres > 0 ? `+${metres}` : `${metres}`} m
-              </button>
-            ))}
+        )}
+        {plan.kind === 'sea' && (
+          <div class="choice" role="group" aria-label="Metres">
+            <div class="segmented text">
+              {SEA_STEPS.map((metres) => (
+                <button key={metres} class={plan.metres === metres ? 'on' : ''} onClick={() => session.adjust({ metres })}>
+                  {metres > 0 ? `+${metres}` : `${metres}`} m
+                </button>
+              ))}
+            </div>
+            <span class="minor">Up to {SEA_TOP} m above where the sea stands now.</span>
           </div>
-          <span class="minor">Up to {SEA_TOP} m above where the sea stands now.</span>
-        </div>
-      )}
-      {plan.kind === 'send' && (
-        <div class="choice" role="group" aria-label="Who to send">
-          <div class="segmented text">
-            {GREATNESS_LIST.map((role) => (
-              <button key={role} class={plan.role === role ? 'on' : ''} title={ROLE_NOTES[role]} onClick={() => session.adjust({ role })}>
-                {GREAT_NAMES[role].replace('A ', '')[0].toUpperCase() + GREAT_NAMES[role].replace('A ', '').slice(1)}
-              </button>
-            ))}
+        )}
+        {plan.kind === 'send' && (
+          <div class="choice" role="group" aria-label="Who to send">
+            <div class="segmented text">
+              {GREATNESS_LIST.map((role) => (
+                <button key={role} class={plan.role === role ? 'on' : ''} title={ROLE_NOTES[role]} onClick={() => session.adjust({ role })}>
+                  {GREAT_NAMES[role].replace('A ', '')[0].toUpperCase() + GREAT_NAMES[role].replace('A ', '').slice(1)}
+                </button>
+              ))}
+            </div>
+            <span class="minor">{ROLE_NOTES[plan.role]}</span>
           </div>
-          <span class="minor">{ROLE_NOTES[plan.role]}</span>
-        </div>
-      )}
-      {plan.kind === 'teach' && <Arts session={session} />}
-      <ul class="power-lines">
-        {lines.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
-      {about.length > 0 && (
-        <ul class="power-lines power-about" aria-label="What it means here">
-          {about.map((line) => (
+        )}
+        {plan.kind === 'teach' && <Arts session={session} />}
+        <ul class="power-lines">
+          {lines.map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
-      )}
-      {reach && <p class="power-reach">{reach}</p>}
-      {first && <p class="note">This is your first act. From now on nothing steers this world back towards the calendar of real history.</p>}
+        {about.length > 0 && (
+          <ul class="power-lines power-about" aria-label="What it means here">
+            {about.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
+        {reach && <p class="power-reach">{reach}</p>}
+        {first && <p class="note">This is your first act. From now on nothing steers this world back towards the calendar of real history.</p>}
+      </div>
       {refused && <p class="power-error">{refused}</p>}
       <div class="power-actions">
         <button class="quiet" onClick={() => session.cancelPower()}>

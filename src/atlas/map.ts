@@ -114,6 +114,7 @@ export class AtlasMap {
   private placed: PlacedCity[] = [];
   private routeMark = -1;
   private selection: { lon: number; lat: number } | null = null;
+  private aim: { spots: readonly { lon: number; lat: number }[]; color: Rgb } = { spots: [], color: [255, 255, 255] };
   private ripples: Ripple[] = [];
   private last = 0;
   private groundDirty = true;
@@ -308,6 +309,14 @@ export class AtlasMap {
 
   setSelection(place: { lon: number; lat: number } | null): void {
     this.selection = place;
+    this.redraw = true;
+  }
+
+  /** Marks where a power is aimed: nowhere, one place, or two. Apart from the chosen place, which a click may move meanwhile. */
+  setAim(spots: readonly { lon: number; lat: number }[], color: Rgb): void {
+    const same = spots.length === this.aim.spots.length && color === this.aim.color && spots.every((s, i) => s.lon === this.aim.spots[i].lon && s.lat === this.aim.spots[i].lat);
+    if (same) return;
+    this.aim = { spots: spots.map(({ lon, lat }) => ({ lon, lat })), color };
     this.redraw = true;
   }
 
@@ -637,7 +646,7 @@ export class AtlasMap {
       this.markerBuffer.draw(0, this.stats.markers);
     }
 
-    // Ripples and the ring round the chosen place.
+    // Ripples, the ring round the chosen place, and the mark where a power is aimed.
     let n = 0;
     const o = this.overlayData;
     this.ripples = this.ripples.filter((ripple) => seconds - ripple.born < ripple.life);
@@ -646,6 +655,7 @@ export class AtlasMap {
       o.set([ripple.lon, ripple.lat, ripple.radius, 0, 9, 0, (seconds - ripple.born) / ripple.life, 0, ripple.color[0] / 255, ripple.color[1] / 255, ripple.color[2] / 255, 1], n++ * 12);
     }
     if (this.selection) o.set([this.selection.lon, this.selection.lat, 15, 0, 8, 0, 0, 0, 1, 0.84, 0.42, 1], n++ * 12);
+    for (const spot of this.aim.spots) o.set([spot.lon, spot.lat, 24, 0, 10, 0, 0, 0, this.aim.color[0] / 255, this.aim.color[1] / 255, this.aim.color[2] / 255, 1], n++ * 12);
     if (n > 0) {
       const s = this.sprites.use();
       this.common(s, target.width, target.height, this.dpr);

@@ -5,7 +5,7 @@
  */
 import type { Earth } from '../shared/earth.ts';
 import { TODAY, watchYearsPerSecond } from '../shared/time.ts';
-import type { HistoryStatus, Pace, WorldSnapshot } from '../shared/world.ts';
+import type { HistoryStatus, Pace, StatsSample, WorldSnapshot } from '../shared/world.ts';
 import { nextCheckpoint } from './checkpoints.ts';
 import { createEngine, stepLength, type Engine } from './engine.ts';
 import { wildPace } from './wild.ts';
@@ -43,6 +43,24 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
   /** The step of the last checkpoint handed over, so that none is taken twice at one moment. */
   let keptStep = -1;
 
+  /**
+   * Statistics taken here and not by the page, which sees only the pictures that happen to reach
+   * it: after every step, so that the same history is sampled in the same years at any pace.
+   */
+  let samples: StatsSample[] = [];
+  const sample = (): void => {
+    samples.push({ year: engine!.year, stats: engine!.stats() });
+  };
+  const handOver = (): void => {
+    if (samples.length === 0) return;
+    post({ type: 'samples', samples }, []);
+    samples = [];
+  };
+  const answer = (id: number, value: Extract<Reply, { type: 'answer' }>['value'], transfer: Transferable[] = []): void => {
+    handOver();
+    post({ type: 'answer', id, value }, transfer);
+  };
+
   /** An engine save of exactly now, handed to the page. Taken between steps, so that resuming from it is exact. */
   const keep = (): void => {
     const e = engine!;
@@ -56,6 +74,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
   const stepOn = (): void => {
     const e = engine!;
     e.step();
+    sample();
     if (e.year >= due) keep();
   };
 
@@ -78,6 +97,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
     }
     sentAt = performance.now();
     sentPace = pace;
+    handOver();
     post(reply, transfer);
   };
 
@@ -101,7 +121,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
       if (e.year >= target.year) {
         targets.shift();
         report(true);
-        post({ type: 'answer', id: target.id, value: null }, []);
+        answer(target.id, null);
       } else report(false);
       last = performance.now();
       owed = 0;
@@ -151,13 +171,13 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         schedule();
         break;
       case 'place':
-        post({ type: 'answer', id: request.id, value: e.place(request.cell) }, []);
+        answer(request.id, e.place(request.cell));
         break;
       case 'notable':
-        post({ type: 'answer', id: request.id, value: e.notable(request.notable) }, []);
+        answer(request.id, e.notable(request.notable));
         break;
       case 'somewhere':
-        post({ type: 'answer', id: request.id, value: e.somewhere(request.salt) }, []);
+        answer(request.id, e.somewhere(request.salt));
         break;
       case 'act': {
         // The world just before the act is kept, exactly, so that it is always cheap to go back to and branch from.
@@ -165,23 +185,26 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         if (e.world.s.step !== keptStep) keep();
         const result = e.act(request.act);
         // The page sees what it did at once, and the answer comes after the snapshot that shows it.
-        if (result.ok) send(true);
-        post({ type: 'answer', id: request.id, value: result }, []);
+        if (result.ok) {
+          sample();
+          send(true);
+        }
+        answer(request.id, result);
         break;
       }
       case 'preview':
-        post({ type: 'answer', id: request.id, value: e.preview(request.act) }, []);
+        answer(request.id, e.preview(request.act));
         break;
       case 'teachable':
-        post({ type: 'answer', id: request.id, value: e.teachable(request.cell) }, []);
+        answer(request.id, e.teachable(request.cell));
         break;
       case 'save': {
         const bytes = e.save();
-        post({ type: 'answer', id: request.id, value: bytes }, [bytes.buffer as ArrayBuffer]);
+        answer(request.id, bytes, [bytes.buffer as ArrayBuffer]);
         break;
       }
       case 'fingerprint':
-        post({ type: 'answer', id: request.id, value: { year: e.year, hash: e.hash() } }, []);
+        answer(request.id, { year: e.year, hash: e.hash() });
         break;
       case 'start':
         break;
@@ -203,6 +226,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         void (async () => {
           try {
             engine = createEngine(await loadEarth(), request.seed, request.saved, request.mode);
+            sample();
             send(true);
             // A new world keeps its first moment; a resumed one has had its own.
             if (request.saved) due = nextCheckpoint(engine.year);

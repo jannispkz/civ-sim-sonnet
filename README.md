@@ -69,9 +69,11 @@ branch point is shared with the original (its timeline, chronicle, statistics an
 people); from there the two can differ. The menu of a branch has **Compare with the original**:
 people over time for both with the branch point marked, a table at the latest year both have
 reached (people, states, towns over a million, income, life expectancy, warming, techniques one
-has and the other lacks) and one sentence worked out from those numbers. **Open the original** goes
-back, and the original's menu lists its branches. A branch can be branched again. Branching never
-changes the world it was made from.
+has and the other lacks) and a sentence or two worked out from those numbers. The history worker
+takes the statistics after every step, so two worlds that are the same have the same numbers in the
+same years. **Open the original** goes back, and the original's menu lists its branches. A branch
+can be branched again, and is named by the years it was branched at. Branching never changes the
+world it was made from.
 
 How it works: the engine can be saved exactly between two steps, so the worker takes a full save
 at fixed years (every 750 years in the early ice age, 400 to 1 CE, 150 to 1500, 100 to 1800, 40
@@ -131,7 +133,8 @@ each in a colour of its own.
   click; a war and a merge take two clicks.
 
 Choose one, click where it falls (on the flat map or the planet; Esc cancels), read what it
-will do and who or what it concerns, and press Do it. The engine says why when it will not.
+will do and who or what it concerns, and press Do it. The spot stays marked, with the card to one
+side of it. The engine says why when it will not.
 The pace stays as it was. Acts are off while the timeline is dragged into the past and while a
 street is open.
 

@@ -9,11 +9,10 @@ import { peek } from '../history/save.ts';
 import { FATES } from '../shared/acts.ts';
 import { formatYear } from '../shared/time.ts';
 import { TECHNIQUES, type ActRecord } from '../shared/world.ts';
+import { branchYears } from './branches.ts';
 import { count, money } from './format.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
-import { withPresent, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
-
-export { withPresent };
+import { Series, sampledAs, withSampleOf, type SeriesData, type SeriesKey } from './series.ts';
 import type { Session, Shell } from './session.ts';
 
 /** One world, as the comparison sees it. */
@@ -26,7 +25,7 @@ export interface Side {
   techFirst: (number | null)[];
   /** What the user did in this world, in the order it was done. Absent in a world with no acts. */
   acts?: readonly ActRecord[];
-  /** Towns of a million or more at the keyframe nearest a year, and the year of that keyframe. */
+  /** Towns of a million or more at the keyframe nearest a year, and the year of that keyframe: for years sampled before the count was kept. */
   millionCities(year: number): Promise<{ count: number; year: number } | null>;
 }
 
@@ -66,7 +65,7 @@ export interface Comparison {
   warming: [number, number];
   /** What the user had done in each world by the year. */
   acts: [ActRecord[], ActRecord[]];
-  /** Towns of a million or more, with the year of the picture each came from. */
+  /** Towns of a million or more, with the year each count is of. */
   cities: { original: { count: number; year: number } | null; branch: { count: number; year: number } | null };
   /** Techniques one world has worked out by the year and the other has not, with the years each did (or will). */
   lacks: TechRow[];
@@ -83,8 +82,8 @@ const techName = (i: number): string => {
 export const commonYear = (original: Side, branch: Side): number => Math.min(original.present, branch.present);
 
 export async function compare(original: Side, branch: Side, year: number): Promise<Comparison> {
-  const at = (side: Side, key: SeriesKey): number => seriesAt(side.series, key, year);
-  const pair = (key: SeriesKey): [number, number] => [at(original, key), at(branch, key)];
+  const [first, second] = [sampledAs(original.series, branch.series), sampledAs(branch.series, original.series)];
+  const pair = (key: SeriesKey): [number, number] => [seriesAt(first, key, year), seriesAt(second, key, year)];
   const lacks: TechRow[] = [];
   const both: TechRow[] = [];
   for (let i = 0; i < TECHNIQUES.length; i++) {
@@ -97,7 +96,12 @@ export async function compare(original: Side, branch: Side, year: number): Promi
   const gap = (row: TechRow): number => Math.abs((row.branch ?? 0) - (row.original ?? 0));
   lacks.sort((x, y) => Math.min(x.original ?? Infinity, x.branch ?? Infinity) - Math.min(y.original ?? Infinity, y.branch ?? Infinity));
   both.sort((x, y) => gap(y) - gap(x));
-  const [originalCities, branchCities] = await Promise.all([original.millionCities(year), branch.millionCities(year)]);
+  // From the samples, which both worlds have for the same years; from a picture where a world has none.
+  const towns = async (side: Side, series: SeriesData): Promise<{ count: number; year: number } | null> => {
+    const n = seriesAt(series, 'millionCities', year);
+    return Number.isFinite(n) ? { count: Math.round(n), year } : side.millionCities(year);
+  };
+  const [originalCities, branchCities] = await Promise.all([towns(original, first), towns(branch, second)]);
   const done = (side: Side): ActRecord[] => (side.acts ?? []).filter((a) => a.year <= year);
   return { year, acts: [done(original), done(branch)], people: pair('population'), states: pair('states'), income: pair('incomePerHead'), life: pair('lifeExpectancy'), warming: pair('warming'), cities: { original: originalCities, branch: branchCities }, lacks, both };
 }
@@ -150,34 +154,44 @@ export function actsIn(list: readonly ActRecord[]): string {
 }
 
 /**
- * The first act that only one of the worlds has: the two did not do the same, so the worlds were
- * not given the same history. Says nothing of what it caused; the numbers beside it say how far apart the worlds are.
+ * The acts that only one of the worlds has, the first done first: the two did not do the same, so
+ * the worlds were not given the same history. Says nothing of what they caused; the numbers beside
+ * it say how far apart the worlds are.
  */
-function onlyOne(c: Comparison): { side: 'original' | 'branch'; record: ActRecord } | null {
+function onlyOne(c: Comparison): { side: 'original' | 'branch'; record: ActRecord }[] {
   const [original, branch] = c.acts;
   const lone: { side: 'original' | 'branch'; record: ActRecord }[] = [
     ...original.filter((x) => !branch.some((y) => sameAct(x, y))).map((record) => ({ side: 'original' as const, record })),
     ...branch.filter((x) => !original.some((y) => sameAct(x, y))).map((record) => ({ side: 'branch' as const, record })),
   ];
-  lone.sort((x, y) => x.record.step - y.record.step);
-  return lone[0] ?? null;
+  return lone.sort((x, y) => x.record.step - y.record.step);
 }
 
-/** One plain sentence on how the two worlds differ, worked out from the numbers. */
+/** A fate on someone history does not remember changes their life, not the world. */
+const oneLife = (record: ActRecord): boolean => record.act.kind === 'fate' && record.act.notable === undefined;
+
+/** One or two plain sentences on how the two worlds differ, worked out from the numbers. */
 export function verdict(c: Comparison): string {
   const [a, b] = c.people;
   const when = formatYear(c.year);
   const found = difference(c);
   // Worlds that were not done the same things to: say so, with how far apart they are. No cause is claimed.
-  const apart = onlyOne(c);
-  if (apart) {
+  const lone = onlyOne(c);
+  if (lone.length > 0) {
+    const [apart, ...others] = lone;
     const only = `Only the ${apart.side} had ${inSentence(apart.record)} (${formatYear(apart.record.year)})`;
     const gap = (b - a) / Math.max(a, b, 1);
-    if (Math.abs(gap) >= 0.02) return `${only}, and in ${when} the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people.`;
+    const people = Math.abs(gap) >= 0.02 ? `the branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people` : null;
+    // With more than one act apart, the first sentence counts them and the second says how far apart the worlds are.
+    if (others.length > 0) {
+      const more = `${WORDS[others.length] ?? others.length} other ${others.length === 1 ? 'act differs' : 'acts differ'}`;
+      const so = people ? `In ${when} ${people}.` : (found ?? `In ${when} the two worlds are ${lone.every((x) => oneLife(x.record)) ? 'otherwise' : 'still'} close.`);
+      return `${only}, and ${more} too. ${so}`;
+    }
+    if (people) return `${only}, and in ${when} ${people}.`;
     // As many people, but not otherwise alike: say how, and do not call them close.
     if (found) return `${only}. ${found}`;
-    // A fate on someone history does not remember changes their life, not the world.
-    if (apart.record.act.kind === 'fate' && apart.record.act.notable === undefined) return `${only}. That changed one life; in ${when} the two worlds are otherwise close.`;
+    if (oneLife(apart.record)) return `${only}. That changed one life; in ${when} the two worlds are otherwise close.`;
     return `${only}, but in ${when} the two worlds are still close.`;
   }
   if (found) return found;
@@ -212,7 +226,7 @@ function difference(c: Comparison): string | null {
   if (found && (!people || found.weight / 100 > Math.abs(share) / 0.1)) return found.sentence;
   if (people || Math.abs(share) >= 0.02) return `The branch has ${roughly(b - a)} ${b < a ? 'fewer' : 'more'} people in ${when}.`;
   if (found) return found.sentence;
-  // States come and go every few years and the two worlds were sampled at different moments, so only a clear gap counts.
+  // States come and go every few years, so only a clear gap counts.
   const [before, after] = [Math.round(c.states[0]), Math.round(c.states[1])];
   const gap = Math.abs(after - before);
   if (gap >= Math.max(6, 0.12 * Math.max(before, after))) return `The branch has ${gap} ${after < before ? 'fewer' : 'more'} states in ${when}.`;
@@ -245,6 +259,8 @@ function millions(keyframes: Keyframes): Side['millionCities'] {
 export interface Pair {
   original: Side | null;
   branch: Side;
+  /** The years the original was itself branched at: none where it is no branch. */
+  line: number[];
 }
 
 /** Reads both worlds: the branch from the page, the original from what the vault holds. */
@@ -253,23 +269,24 @@ export async function loadPair(shell: Shell, session: Session): Promise<Pair> {
   const branch: Side = {
     name: 'The branch',
     present: session.live.year,
-    series: withPresent(session.series.data, session.live.year, session.live.stats),
+    series: session.series.copy(),
     techFirst: peek(bytes).techFirst,
     acts: session.acts,
     millionCities: millions(session.keyframes),
   };
   const parent = session.parent ? await shell.vault.load(session.parent.id) : null;
-  if (!parent) return { original: null, branch };
+  const line = session.parent?.line ?? (parent?.meta.parent ? branchYears(parent.meta.parent, await shell.vault.list()) : []);
+  if (!parent) return { original: null, branch, line };
   const keyframes = new Keyframes(shell.earth, shell.codec);
   keyframes.frames = parent.frames.slice().sort((x, y) => x.year - y.year);
   const original: Side = {
     name: 'The original',
     present: parent.meta.year,
-    // Samples are years apart: without this one a short comparison has to guess across the branch.
-    series: withSampleOf(parent.data.series, branch.series, session.parent!.year),
+    // An original saved with the old samples has them years apart: without this one a short comparison has to guess across the branch.
+    series: withSampleOf(new Series(parent.data.series).data, branch.series, session.parent!.year),
     techFirst: peek(parent.data.history).techFirst,
     acts: peek(parent.data.history).acts,
     millionCities: millions(keyframes),
   };
-  return { original, branch };
+  return { original, branch, line };
 }

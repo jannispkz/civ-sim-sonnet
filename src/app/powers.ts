@@ -218,3 +218,24 @@ export function reachLine(plan: Plan, range: Range | null): string {
   if (parts.length === 0) return `${where}Within ${km.toLocaleString('en-US')} km there is nobody.`.replace(/^([a-z])/, (m) => m.toUpperCase());
   return `${where}within ${km.toLocaleString('en-US')} km: ${list(parts)}${range.cities > 0 ? named : ''}.`.replace(/^([a-z])/, (m) => m.toUpperCase());
 }
+
+/** Where along the bottom of the map the confirm card stands: at the right, beside the chronicle, or at the left. */
+export type CardSide = 'right' | 'beside' | 'left';
+
+/** The margin of the foot of the page, how far the chronicle pushes what stands beside it, and the room a mark needs: as in styles.css and the map's shader. */
+const FOOT = 14;
+const PAST_CHRONICLE = 350;
+const CLEAR = 26;
+
+/**
+ * Where the card goes so as not to lie on a chosen spot: where it is while that is clear, else
+ * the first side that is, the right before the others. Beside the chronicle comes before over it.
+ * `spots` are the places across the window, in pixels; `view` and `card` are widths.
+ */
+export function cardSide(now: CardSide, spots: readonly number[], view: number, card: number, chronicle: boolean): CardSide {
+  if (spots.length === 0) return 'right';
+  const start: Record<CardSide, number> = { right: view - FOOT - card, beside: FOOT + (chronicle ? PAST_CHRONICLE : 0), left: FOOT };
+  const covered = (side: CardSide): number => spots.filter((x) => x > start[side] - CLEAR && x < start[side] + card + CLEAR).length;
+  if (covered(now) === 0) return now;
+  return (['right', 'beside', 'left'] as const).reduce((best, side) => (covered(side) < covered(best) ? side : best), now);
+}

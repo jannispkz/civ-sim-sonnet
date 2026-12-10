@@ -2,7 +2,7 @@
  * The page's handle on a history running in a worker (see `HistoryClient` in the contract).
  * The page never touches the engine: it reads the latest snapshot and asks questions.
  */
-import type { ActPreview, ActResult, Checkpoint, ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Notable, Pace, PlaceContext, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import type { ActPreview, ActResult, Checkpoint, ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Notable, Pace, PlaceContext, StatsSample, TeachOption, WorldSnapshot } from '../shared/world.ts';
 import type { Reply, Request, WorkerLike } from './protocol.ts';
 
 interface Waiting {
@@ -24,6 +24,9 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
     /** Checkpoints that arrived before anyone asked for them. */
     const kept: Checkpoint[] = [];
     let taker: ((checkpoint: Checkpoint) => void) | undefined;
+    /** Statistics likewise. */
+    const sampled: StatsSample[] = [];
+    let counter: ((sample: StatsSample) => void) | undefined;
 
     const send = (request: Request, transfer: Transferable[] = []): void => {
       if (!disposed) worker.postMessage(request, transfer);
@@ -82,6 +85,13 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
           if (taker === listener) taker = undefined;
         };
       },
+      samples(listener) {
+        counter = listener;
+        for (const sample of sampled.splice(0)) listener(sample);
+        return () => {
+          if (counter === listener) counter = undefined;
+        };
+      },
       dispose() {
         if (disposed) return;
         fail(new Error('this history has been disposed of'));
@@ -105,6 +115,11 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
         }
         const update: HistoryUpdate = { status: reply.status, snapshot: reply.snapshot, events: reply.events };
         for (const listener of [...listeners]) listener(update);
+      } else if (reply.type === 'samples') {
+        for (const sample of reply.samples) {
+          if (counter) counter(sample);
+          else sampled.push(sample);
+        }
       } else if (reply.type === 'checkpoint') {
         const checkpoint: Checkpoint = { year: reply.year, step: reply.step, bytes: reply.bytes };
         if (taker) taker(checkpoint);

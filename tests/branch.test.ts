@@ -3,11 +3,11 @@
  * branches are listed, and the words of a comparison.
  */
 import { describe, expect, test } from 'bun:test';
-import { inFamilies, worldTitle } from '../src/app/branches.ts';
+import { branchYears, inFamilies, worldTitle } from '../src/app/branches.ts';
 import { Checkpoints } from '../src/app/checkpoints.ts';
 import { actsIn, compare, commonYear, roughly, seriesAt, verdict, type Side } from '../src/app/compare.ts';
 import type { Codec } from '../src/app/squeeze.ts';
-import { Series, SERIES_KEYS, withSampleOf } from '../src/app/series.ts';
+import { Series, SERIES_KEYS, sampledAs, withSampleOf } from '../src/app/series.ts';
 import { memoryVault, type CheckpointRef, type SavedWorld, type WorldMeta } from '../src/app/storage.ts';
 import { TECHS } from '../src/history/techs.ts';
 import { nextCheckpoint } from '../src/history/checkpoints.ts';
@@ -121,7 +121,7 @@ describe('the page store of checkpoints', () => {
 });
 
 describe('listing a world with its branches', () => {
-  const meta = (id: string, savedAt: number, parent?: { id: string; year: number }): WorldMeta => ({ id, seed: 'hearth', year: 1000, population: 1, states: 1, finished: false, savedAt, ...(parent ? { parent } : {}) });
+  const meta = (id: string, savedAt: number, parent?: WorldMeta['parent']): WorldMeta => ({ id, seed: 'hearth', year: 1000, population: 1, states: 1, finished: false, savedAt, ...(parent ? { parent } : {}) });
 
   test('puts each branch under its parent, deepest last', () => {
     const worlds = [meta('a', 10), meta('a2', 50, { id: 'a', year: 900 }), meta('a1', 40, { id: 'a', year: 300 }), meta('a1x', 45, { id: 'a1', year: 400 }), meta('b', 20)];
@@ -146,12 +146,23 @@ describe('listing a world with its branches', () => {
     expect(worldTitle(meta('a', 1))).toBe('hearth');
     expect(worldTitle(meta('a', 1, { id: 'p', year: 1348 }))).toBe('hearth, branch from 1348');
   });
+
+  test('tells a branch of a branch from the world that was first', () => {
+    expect(worldTitle(meta('a', 1, { id: 'p', year: 1500, line: [1348] }))).toBe('hearth, branch from 1348, then 1500');
+    // A branch made before the line was kept is told by the worlds it came from, while they are there.
+    const old = [meta('a', 1), meta('b', 2, { id: 'a', year: 1348 }), meta('c', 3, { id: 'b', year: 1500 })];
+    expect(worldTitle(old[2], old)).toBe('hearth, branch from 1348, then 1500');
+    expect(worldTitle(old[2])).toBe('hearth, branch from 1500');
+    expect(branchYears(old[0].parent, old)).toEqual([]);
+    // One made since, from such a branch, keeps the line even when the worlds above are deleted.
+    expect(worldTitle(meta('d', 4, { id: 'c', year: 1600, line: branchYears(old[2].parent, old) }))).toBe('hearth, branch from 1348, then 1500, then 1600');
+  });
 });
 
 describe('comparing two worlds', () => {
   const sampled = (people: (year: number) => number, from: number, to: number, step: number, states: (year: number) => number = () => 10) => {
     const series = new Series();
-    for (let year = from; year <= to; year += step) series.add(year, { population: people(year), urbanShare: 0.1, lifeExpectancy: 30, literacy: 0.1, incomePerHead: 800, states: states(year), largestStateKm2: 1e6, farmingOrigins: 2, internetShare: 0, warming: 0 });
+    for (let year = from; year <= to; year += step) series.put(year, { population: people(year), urbanShare: 0.1, lifeExpectancy: 30, literacy: 0.1, incomePerHead: 800, states: states(year), largestStateKm2: 1e6, farmingOrigins: 2, internetShare: 0, warming: 0 });
     return series.data;
   };
   const side = (name: string, present: number, people: (y: number) => number, techFirst: (number | null)[] = [], states?: (y: number) => number): Side => ({
@@ -181,6 +192,38 @@ describe('comparing two worlds', () => {
     // Nothing is put over a sample it has, or made up where the other has none.
     expect(withSampleOf(both, branch, 130)).toBe(both);
     expect(withSampleOf(original, branch, 150)).toBe(original);
+  });
+
+  test('reads an original saved with the old samples as it reads the branch, where the two are the same', async () => {
+    // States that come and go every few years: the old samples, years apart, miss what the new ones see.
+    const states = (y: number) => 200 + (y % 7) * 9;
+    const old: Side = { ...side('original', 495, () => 5e6), series: sampled(() => 5e6, 3, 495, 12, states) };
+    const stepped: Side = { ...side('branch', 600, () => 5e6), series: sampled(() => 5e6, 0, 600, 1, states) };
+    for (const year of [100, 251, 380, 495]) {
+      const c = await compare(old, stepped, year);
+      expect(c.states[1]).toBe(c.states[0]);
+      expect((await compare(stepped, old, year)).states[0]).toBe(c.states[1]);
+    }
+    // A branch that has not got as far as the original's next sample is read where it stands, as it is.
+    const behind: Side = { ...stepped, present: 250, series: sampled(() => 5e6, 0, 250, 1, states) };
+    expect((await compare(old, behind, 250)).states[1]).toBe(states(250));
+    // Two old series with years of their own are each read from their own samples, as before.
+    const other = sampled(() => 5e6, 8, 495, 12, states);
+    expect(sampledAs(other, old.series)).toBe(other);
+  });
+
+  test('counts the great towns from the samples, and from a picture where a world was saved without the count', async () => {
+    const counted = new Series();
+    for (let year = 0; year <= 100; year++) counted.put(year, { population: 5e6, urbanShare: 0.1, lifeExpectancy: 30, literacy: 0.1, incomePerHead: 800, states: 10, largestStateKm2: 1e6, farmingOrigins: 2, internetShare: 0, warming: 0, millionCities: year });
+    const old = side('original', 100, () => 5e6);
+    const before = JSON.parse(JSON.stringify(old.series));
+    delete before.values.millionCities;
+    // Saved before the count was kept: it loads, and reads as not a number.
+    const loaded = new Series(before).data;
+    expect(loaded.values.millionCities.length).toBe(loaded.years.length);
+    const pictured: Side = { ...old, series: loaded, millionCities: async () => ({ count: 7, year: 90 }) };
+    const c = await compare(pictured, { ...side('branch', 100, () => 5e6), series: counted.data }, 100);
+    expect(c.cities).toEqual({ original: { count: 7, year: 90 }, branch: { count: 100, year: 100 } });
   });
 
   test('compares at the latest year both have reached', async () => {
@@ -284,6 +327,23 @@ describe('comparing two worlds', () => {
     // A notable's fate is part of history, and is said like any other act.
     const ruler = await compare(side('o', 1300, () => 100e6), { ...side('b', 1300, () => 100e6), acts: [curse] }, 1300);
     expect(verdict(ruler)).toBe('Only the branch had an early death laid on Thothen (1201), but in 1300 the two worlds are still close.');
+  });
+
+  test('says how many other acts differ, when more than one does', async () => {
+    const meteor = record(100, 300, 'A smaller meteor');
+    const quake = record(120, 320, 'An earthquake at Weto');
+    const plague = record(140, 340, 'A plague at Reda');
+    const original = { ...side('o', 500, () => 100e6), acts: [meteor, plague] };
+    const two = await compare(original, { ...side('b', 500, () => 60e6), acts: [quake] }, 500);
+    expect(verdict(two)).toBe('Only the original had a smaller meteor (300 CE), and two other acts differ too. In 500 CE the branch has 40 million fewer people.');
+    const one = await compare(original, side('b', 500, () => 100e6), 500);
+    expect(verdict(one)).toBe('Only the original had a smaller meteor (300 CE), and one other act differs too. In 500 CE the two worlds are still close.');
+    expect(verdict({ ...one, states: [205, 143] })).toBe('Only the original had a smaller meteor (300 CE), and one other act differs too. The branch has 62 fewer states in 500 CE.');
+    // An act both did is not counted among those that differ.
+    const shared = await compare(original, { ...side('b', 500, () => 100e6), acts: [meteor] }, 500);
+    expect(verdict(shared)).toBe('Only the original had a plague at Reda (340 CE), but in 500 CE the two worlds are still close.');
+    const many = await compare({ ...side('o', 500, () => 100e6), acts: Array.from({ length: 13 }, (_, i) => record(100 + i, 300 + i, 'A smaller meteor')) }, side('b', 500, () => 100e6), 500);
+    expect(verdict(many)).toContain('and 12 other acts differ too.');
   });
 
   test('puts numbers in words', () => {

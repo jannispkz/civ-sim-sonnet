@@ -587,7 +587,7 @@ void main() {
   outColor = vec4(color, 1.0) * alpha;
 }`;
 
-/** Settlements, the ring round a chosen place, and the ripples that mark fresh events. */
+/** Settlements, the ring round a chosen place, the mark where a power is aimed, and the ripples that mark fresh events. */
 export const SPRITE_VERTEX = `${HEAD}
 ${PROJECT}
 layout(location = 0) in vec4 aPlace;
@@ -654,6 +654,16 @@ void main() {
   float r = length(vLocal);
   float u = uDpr;
 
+  if (kind >= 10.0) {
+    // Where a power is aimed: a ring, four ticks and a dot, edged dark so that it shows on any ground.
+    float axis = min(abs(vLocal.x), abs(vLocal.y));
+    float tick = abs(r - 17.0 * u);
+    float a = max(ring(r - 12.0 * u, 2.6 * u), max(fill(r - 3.0 * u), fill(max(axis - 1.3 * u, tick - 5.0 * u))));
+    float edge = max(ring(r - 12.0 * u, 5.6 * u), max(fill(r - 4.6 * u), fill(max(axis - 2.8 * u, tick - 6.5 * u))));
+    float cover = max(a, edge * 0.8);
+    outColor = vec4(mix(vec3(0.08, 0.06, 0.04), vColor.rgb, a), 1.0) * (cover * vAlpha);
+    return;
+  }
   if (kind >= 9.0) {
     // A ripple: vLook.z is its age from 0 to 1.
     float age = vLook.z;

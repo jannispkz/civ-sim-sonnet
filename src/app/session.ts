@@ -14,9 +14,9 @@ import type { ActPreview, ActRecord, ChronicleEvent, CityInfo, CreateHistoryClie
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
-import { Series, withPresent } from './series.ts';
+import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
-import { noRoom, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
+import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import { alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A value that components can wait on: they redraw when it says it changed. */
@@ -77,7 +77,7 @@ export class Session {
   /** Engine saves along the way, for going back (see `branch.ts`). */
   readonly checkpoints: Checkpoints;
   /** Set on a branch: the world it was made from, and the year. */
-  readonly parent?: { id: string; year: number };
+  readonly parent?: Parent;
   /** The banner of a branch just made is up. */
   fresh = false;
   /** The past is being run again to make checkpoints for a world saved without them (see `rebuild.ts`). */
@@ -150,6 +150,7 @@ export class Session {
   };
   private readonly unsubscribe: () => void;
   private readonly unhand: () => void;
+  private readonly uncount: (() => void) | undefined;
   private readonly unregister: () => void;
   private closed = false;
 
@@ -165,6 +166,8 @@ export class Session {
     this.live = this.shown = history.snapshot;
     this.keyframes = new Keyframes(shell.earth, shell.codec);
     this.series = new Series(saved?.data.series);
+    this.series.cutAfter(history.status.year);
+    this.uncount = history.samples?.((sample) => this.series.put(sample.year, sample.stats));
     this.parent = saved?.meta.parent;
     // A checkpoint taken after the saved state belongs to a future that may not happen again.
     this.checkpoints = new Checkpoints(
@@ -190,9 +193,9 @@ export class Session {
       this.savedYear = saved.meta.year;
     }
     this.absorb(history.events, false);
+    this.ui.subscribe(() => this.markAim());
     // The followed lives this world was given (a branch gets its parent's) are what its acts make them.
     this.alignPeople();
-    this.series.add(this.live.year, this.live.stats);
     if (this.keyframes.due(this.live.year)) this.keepFrame();
     this.unsubscribe = history.subscribe((update) => this.onUpdate(update));
     this.unregister = register.subscribe(() => {
@@ -242,7 +245,6 @@ export class Session {
     if (update.snapshot) {
       this.live = update.snapshot;
       if ((this.live.acts?.length ?? 0) !== this.alignedActs) this.alignPeople();
-      this.series.add(this.live.year, this.live.stats);
       if (this.keyframes.due(this.live.year)) this.keepFrame();
       if (this.sheet === 'people') this.datePeople();
       if (!this.replay) {
@@ -593,6 +595,19 @@ export class Session {
     this.ui.emit();
   }
 
+  /** Where on the map the power in hand is aimed: the planned act's places, or the first of two. */
+  get aimSpots(): { lon: number; lat: number }[] {
+    const plan = this.plan;
+    if (!plan) return this.aimFirst ? [this.aimFirst] : [];
+    if (plan.cell < 0) return [];
+    return [{ lon: plan.lon, lat: plan.lat }, ...(plan.other >= 0 ? [{ lon: plan.otherLon, lat: plan.otherLat }] : [])];
+  }
+
+  private markAim(): void {
+    const kind = this.plan?.kind ?? this.aim;
+    this.map?.setAim(this.aimSpots, kind ? GROUP_RGB[groupOf(kind)] : GOLD);
+  }
+
   /** Drops any power chosen or planned, without saying anything. */
   private clearPower(): void {
     const had = this.aim !== null || this.plan !== null;
@@ -604,10 +619,7 @@ export class Session {
     this.planPreview = null;
     this.planOptions = null;
     this.previewing++;
-    if (had) {
-      if (!this.selection) this.map?.setSelection(null);
-      this.ui.emit();
-    }
+    if (had) this.ui.emit();
   }
 
   /** Chooses a power. The ones that fall somewhere wait for a click; the sea asks at once. */
@@ -664,7 +676,6 @@ export class Session {
       if (info.second && !first) {
         this.aimFirst = { cell, lon: at.lon, lat: at.lat };
         this.aimNote = null;
-        this.map?.setSelection({ lon: at.lon, lat: at.lat });
         this.ui.emit();
         return true;
       }
@@ -675,7 +686,6 @@ export class Session {
     this.aimNote = null;
     this.aimFirst = null;
     this.refreshRange();
-    this.map?.setSelection({ lon: at.lon, lat: at.lat });
     this.ui.emit();
     void this.refreshPreview();
     return true;
@@ -766,7 +776,6 @@ export class Session {
     this.planPreview = null;
     this.planOptions = null;
     this.previewing++;
-    if (!this.selection) this.map?.setSelection(null);
     this.ui.emit();
   }
 
@@ -971,13 +980,15 @@ export class Session {
     try {
       const year = this.live.year;
       const history = await this.history.save();
+      // The samples as they stand with the answer: later ones are not part of what was saved.
+      const series = this.series.copy();
       // Everything handed over before the answer is part of what was saved, and nothing after it.
       const limit = this.handedUpTo;
       await this.checkpoints.settled();
       const meta = this.meta;
       const world = {
         meta,
-        data: { id: this.id, history, register: this.register.serialize(), series: withPresent(this.series.data, this.live.year, this.live.stats), view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
+        data: { id: this.id, history, register: this.register.serialize(), series, view: this.map?.camera.view ?? { lon: 10, lat: 20, scale: 0 }, layer: this.layer, sawToday: this.sawToday },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
       };
@@ -1012,12 +1023,14 @@ export class Session {
     clearTimeout(this.diveTimer);
     this.unsubscribe();
     this.unhand();
+    this.uncount?.();
     this.unregister();
     this.history.dispose();
     const map = this.map;
     if (map) {
       map.motion = 1;
       map.setSelection(null);
+      map.setAim([], GOLD);
       map.camera.inset = { top: 0, right: 0, bottom: 0, left: 0 };
     }
   }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ago, area, coordinates, count, list, money, percent, short } from '../src/app/format.ts';
 import { Keyframes } from '../src/app/keyframes.ts';
+import { cardSide, type CardSide } from '../src/app/powers.ts';
 import { Series } from '../src/app/series.ts';
 import { squeeze, unsqueeze } from '../src/app/squeeze.ts';
 import { memoryVault, type SavedWorld } from '../src/app/storage.ts';
@@ -137,30 +138,66 @@ describe('the timeline past today', () => {
 });
 
 describe('statistics over time', () => {
-  test('are sampled evenly along the timeline', () => {
+  test('keep one sample a year, in the order of the years', () => {
     const series = new Series();
-    let taken = 0;
-    for (let year = -9999; year < -9000; year += 5) if (series.add(year, stats(year + 20000))) taken++;
-    // Two seconds of watching between samples, at a speed of fifty years a second or so.
-    expect(taken).toBeGreaterThan(5);
-    expect(taken).toBeLessThan(40);
-    expect(series.years.length).toBe(taken);
-    expect(series.values.population.length).toBe(taken);
+    for (let year = -9999; year < -8999; year += 5) series.put(year, stats(year + 20000));
+    expect(series.years.length).toBe(200);
+    expect(series.values.population.length).toBe(200);
     const i = series.indexAt(-9500);
     expect(series.years[i]).toBeLessThanOrEqual(-9500);
     expect(series.years[i + 1]).toBeGreaterThan(-9500);
     expect(series.indexAt(-20000)).toBe(0);
-    expect(series.indexAt(5000)).toBe(taken - 1);
+    expect(series.indexAt(5000)).toBe(199);
+    // A year sampled again gives way (an act changes the world without a step), and one between two goes there.
+    series.put(-9499, stats(7));
+    series.put(-9497, stats(8));
+    expect(series.years.length).toBe(201);
+    expect(series.values.population[series.indexAt(-9499)]).toBe(7);
+    expect(series.values.population[series.indexAt(-9497)]).toBe(8);
+    expect([...series.years].sort((a, b) => a - b)).toEqual(series.years);
+    series.cutAfter(-9497);
+    expect(series.years.at(-1)).toBe(-9497);
+    expect(series.values.warming.length).toBe(series.years.length);
   });
 
-  test('carry on from saved data', () => {
+  test('carry on from saved data, without writing into it', () => {
     const first = new Series();
-    first.add(-9999, stats(1));
-    first.add(-9000, stats(2));
-    const again = new Series(JSON.parse(JSON.stringify(first.data)));
-    expect(again.add(-9000, stats(3))).toBe(false);
-    expect(again.add(-8000, stats(4))).toBe(true);
+    first.put(-9999, stats(1));
+    first.put(-9000, stats(2));
+    const saved = first.copy();
+    const again = new Series(saved);
+    again.put(-8000, stats(4));
     expect(again.values.population).toEqual([1, 2, 4]);
+    expect(saved.years).toEqual([-9999, -9000]);
+    expect(first.years).toEqual([-9999, -9000]);
+  });
+});
+
+describe('where the confirm card stands', () => {
+  const covers = (side: CardSide, x: number, view: number, card: number, chronicle: boolean) => {
+    const left = side === 'right' ? view - 14 - card : side === 'beside' && chronicle ? 364 : 14;
+    return x > left - 20 && x < left + card + 20;
+  };
+
+  test('is off the chosen spot, wherever that is in the window', () => {
+    for (const [view, card] of [[1280, 440], [900, 406], [820, 366]]) {
+      for (const chronicle of [false, true]) {
+        // The chronicle itself covers the map up to 350, so no spot is chosen there.
+        for (let x = chronicle ? 356 : 0; x <= view; x += 4) expect(covers(cardSide('right', [x], view, card, chronicle), x, view, card, chronicle)).toBe(false);
+      }
+    }
+  });
+
+  test('stays where it is while that is clear, and beside the chronicle rather than over it', () => {
+    expect(cardSide('left', [900], 1280, 440, false)).toBe('left');
+    expect(cardSide('right', [300], 1280, 440, false)).toBe('right');
+    expect(cardSide('right', [1000], 1280, 440, true)).toBe('beside');
+    expect(cardSide('right', [700], 900, 406, true)).toBe('left');
+    // With no spot, as for the sea, it stands at the right.
+    expect(cardSide('left', [], 1280, 440, false)).toBe('right');
+    // Two spots that no side clears: the side that lies on the fewer of them.
+    expect(cardSide('right', [100, 800, 1100], 1280, 440, false)).toBe('right');
+    expect(cardSide('right', [900, 1100, 100], 1280, 440, false)).not.toBe('right');
   });
 });
 

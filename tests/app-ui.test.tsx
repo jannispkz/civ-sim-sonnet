@@ -501,11 +501,16 @@ describe('the atlas interface', () => {
     expect(find('.power-card')).not.toBeNull();
     expect(find('.power-card')?.textContent).toContain('Earthquake');
     expect(find('.power-reach')?.textContent).toContain('people');
+    // The map marks the chosen spot, and the card's buttons are not part of what scrolls on a low window.
+    expect(session().aimSpots).toEqual([{ lon: cellLon(city.cell), lat: cellLat(city.cell) }]);
+    expect(find('.power-body')).not.toBeNull();
+    expect(find('.power-actions')!.closest('.power-body')).toBeNull();
 
     // Powers are off in the past, and Cancel leaves the world as it was.
     await click('Cancel');
     expect(find('.power-card')).toBeNull();
     expect(session().acts.length).toBe(0);
+    expect(session().aimSpots).toEqual([]);
     await click('Earthquake');
     session().aimAt({ cell: city.cell, lon: cellLon(city.cell), lat: cellLat(city.cell), land: true });
     await page.frames(2);
@@ -573,6 +578,7 @@ describe('the atlas interface', () => {
     await page.frames(2);
     expect(session().plan).toBeNull();
     expect(session().aimFirst?.cell).toBe(cellOf(a.id));
+    expect(session().aimSpots.length).toBe(1);
     expect(find('.aim-hint')?.textContent).toContain(`${a.name}. Now click the second state.`);
     // The same state again is not a second one.
     session().aimAt(at(cellOf(a.id)));
@@ -582,6 +588,7 @@ describe('the atlas interface', () => {
     await until(() => session().planPreview !== null);
     await page.frames(2);
     expect(session().plan?.other).toBe(cellOf(b.id));
+    expect(session().aimSpots.length).toBe(2);
     expect(find('.power-card')?.className).toContain('g-meddling');
     expect(find('.power-about')?.textContent).toContain(a.name);
     expect(find('.power-about')?.textContent).toContain(b.name);
@@ -591,6 +598,7 @@ describe('the atlas interface', () => {
     await key('Escape');
     expect(session().plan).toBeNull();
     expect(session().aimFirst).toBeNull();
+    expect(session().aimSpots).toEqual([]);
     expect(session().status.pace).toBe(pace);
 
     // Teach: the card lists what the place lacks, and Do it waits for a choice.
@@ -713,7 +721,34 @@ describe('the atlas interface', () => {
     expect(find('.compare svg')).not.toBeNull();
     // No acts yet in this build, so no row for them.
     expect(find('.compare')?.textContent).not.toContain('Acts');
-  }, 60_000);
+
+    // A branch of this branch says which world it came from, not only the seed all three share.
+    const first = session().id;
+    session().openSheet(null);
+    session().scrub(branchYear + 200);
+    await until(() => session().replay);
+    await page.frames(3);
+    await click('Branch from here');
+    await until(() => session().id !== first, 60_000);
+    await page.frames(3);
+    expect(session().parent).toEqual({ id: first, year: expect.any(Number), line: [branchYear] });
+    const from = `"branching, branch from ${formatYear(branchYear)}"`;
+    expect(find('.branch-banner')?.textContent).toContain(`branched from ${from}`);
+    session().openSheet('compare');
+    await until(() => find('.compare .verdict'));
+    expect(find('.sheet')?.textContent).toContain(`from ${from}`);
+    // The two are the same up to where one stands, so their numbers are too.
+    const people = all('.compare .cmp-table tr').find((row) => row.querySelector('th')?.textContent === 'People')!;
+    const [then, now] = [...people.querySelectorAll('td')].map((td) => td.textContent);
+    expect(now).toBe(then!);
+    expect(find('.compare .verdict')?.textContent).toContain('still the same');
+    const second = session().id;
+    await click('Open the original');
+    await until(() => shell.session && session().id === first, 60_000);
+    await shell.remove(second);
+    session().openSheet('compare');
+    await until(() => find('.compare .verdict'));
+  }, 120_000);
 
   test('rewind: opens the original, which lists its branch, and a branch can be deleted', async () => {
     const branchId = session().id;
