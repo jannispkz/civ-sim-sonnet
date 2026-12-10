@@ -384,7 +384,10 @@ export type ForkKind = 'dark-age' | 'long-winter' | 'great-dying' | 'world-empir
 
 /** What a world where anything can happen says of itself, since the calendar cannot say it. */
 export interface WildInfo {
-  /** A name for the age, from what people actually have and what is happening to them. */
+  /**
+   * A name for the age, from what people actually have and what is happening to them. A world
+   * the user has just stepped into keeps the name it had until one of those changes.
+   */
   age: string;
   /** The year of real history this world's towns and lamps most resemble. */
   like: number;

@@ -1,13 +1,12 @@
 /** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
 import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, tint, type Layer } from '../atlas/layers.ts';
-import { TODAY, formatYear } from '../shared/time.ts';
+import { TODAY, ageOf, formatYear } from '../shared/time.ts';
 import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { BranchOffer } from './Branching.tsx';
 import { count } from './format.ts';
 import { useStore } from './hooks.ts';
 import { FastIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
 import type { CardKind, Session } from './session.ts';
-import { ageOf } from './timeline.ts';
 
 const PACES: { pace: Pace; title: string; doing: string; icon: () => preact.JSX.Element }[] = [
   { pace: 'paused', title: 'Pause', doing: 'Paused', icon: PauseIcon },

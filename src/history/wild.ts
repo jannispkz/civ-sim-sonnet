@@ -9,10 +9,10 @@
  * real world that the user has acted on is freed (see `freeFromHistory`) and runs by it too.
  * Every chance is keyed like the rest of the engine: one seed is one history.
  */
-import { TODAY, formatYear, watchYearsPerSecond } from '../shared/time.ts';
+import { TODAY, ageOf, formatYear, watchYearsPerSecond } from '../shared/time.ts';
 import type { ForkKind, WildInfo } from '../shared/world.ts';
 import { greatDying } from './disease.ts';
-import { beginFuture, seaLevel } from './future.ts';
+import { ageName, beginFuture, seaLevel } from './future.ts';
 import { SITES } from './geo.ts';
 import { exp, ramp } from './math.ts';
 import { fragment, strike, unify } from './polity.ts';
@@ -83,7 +83,18 @@ export interface Wild {
    * the pace keeper was then doing to births and invention, which is eased out from there. A
    * world already past today keeps the one capacity multiplier it carried over instead.
    */
-  freed?: { year: number; births: number; invention: number; capacity?: number };
+  freed?: {
+    year: number;
+    births: number;
+    invention: number;
+    capacity?: number;
+    /**
+     * What the world was called when the user stepped in, kept for as long as what it can make
+     * stays what it was then (`made`, see `madeAge`). `title` is the calendar's name for that
+     * year, or null from today on, when the world goes on naming its own age as it was about to.
+     */
+    held?: { made: string; title: string | null };
+  };
 }
 
 /** Years over which a freed world goes from the pace keeper's last word to its own ways. */
@@ -118,6 +129,7 @@ export function freeFromHistory(w: World): void {
   const steam = s.techFirst[T.steam];
   if (steam !== null) s.firsts.earlySteam = steam;
   survey(w);
+  freed.held = { made: madeAge(w).name, title: s.year < TODAY ? ageOf(s.year) : null };
 }
 
 /** `to`, or in a world just freed a mix with what the pace keeper had it at. */
@@ -413,6 +425,8 @@ export function survey(w: World): void {
     for (let g = 0; g < w.geo.groups; g++) s.techRipe[t * w.geo.groups + g] = TECHS[t].wait * stretch(w, t) * 0.35;
     w.log('collapse', TECHS[t].importance === 3 ? 3 : 2, `Nobody left alive knows how to ${TECHS[t].did}. The art is lost to the world.`, -1);
   }
+  // Once what a freed world can make has changed, its old name does not come back.
+  if (wild.freed?.held && wild.freed.held.made !== madeAge(w).name) delete wild.freed.held;
   if (before < 0.35 && wild.dark >= 0.35 && ready(w, 'darkWorld')) {
     wait(w, 'darkWorld', 700);
     fork(w, 'dark-age', 'A dark age over much of the world', 'collapse', `A quarter of all people now live among ruins they could not build again. It is a dark age.`, -1);
@@ -752,11 +766,10 @@ export function wildPace(w: World): number {
   return Math.min(Math.max(watchYearsPerSecond(ageFor(w).like), 1.4), w.s.year < 1 ? 8.3 : 4);
 }
 
-export function wildInfo(w: World): WildInfo {
-  const s = w.s;
-  const wild = s.wild!;
-  const year = s.year;
-  const f = s.future;
+/** The age that what a world can make puts it in, and the year of real history it looks like. */
+function madeAge(w: World): { name: string; like: number } {
+  const wild = w.s.wild!;
+  const f = w.s.future;
   const age = ageFor(w);
   let name = age.name;
   const mars = f?.mars ?? 0;
@@ -764,6 +777,19 @@ export function wildInfo(w: World): WildInfo {
   else if (wild.shares[T['neural-links']] > 0.4) name = 'The linked age';
   else if (f && f.moonBase) name = 'The space age';
   else if (wild.shares[T.robotics] > 0.35) name = 'The age of machines';
+  return { name, like: age.like };
+}
+
+export function wildInfo(w: World): WildInfo {
+  const s = w.s;
+  const wild = s.wild!;
+  const year = s.year;
+  const f = s.future;
+  const made = madeAge(w);
+  // A world the user has stepped into is still the same world: it is called, and looks, as it
+  // did until what it can make says otherwise.
+  const held = wild.freed?.held?.made === made.name ? wild.freed.held : undefined;
+  let name = held ? (held.title ?? ageOf(year, ageName(w))) : made.name;
   // What is happening to a world says more about it than what it can make.
   if (f && seaLevel(w) > 5) name = 'The drowned coasts';
   if (wild.dark > 0.35) name = 'The dark age';
@@ -780,7 +806,7 @@ export function wildInfo(w: World): WildInfo {
   const common = (t: number) => wild.shares[t] >= 0.2;
   return {
     age: name,
-    like: age.like,
+    like: held ? wild.freed!.year : made.like,
     forks: wild.forks.map((x) => ({ ...x })),
     ...(wild.freed ? { freed: wild.freed.year } : null),
     reached: [...REACHED].reverse().find(([t]) => common(t))?.[1] ?? 'stone, fire and what grows wild',

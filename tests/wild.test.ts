@@ -5,8 +5,10 @@
 import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { createEngine } from '../src/history/engine.ts';
+import { refreshUse } from '../src/history/field.ts';
 import { NEED_HI, NEED_LO, T, TECH_COUNT } from '../src/history/techs.ts';
-import { forget } from '../src/history/wild.ts';
+import { forget, survey } from '../src/history/wild.ts';
+import { ageOf } from '../src/shared/time.ts';
 import type { Job, JobReply, Report } from '../scripts/history-job.ts';
 
 const earth = readEarth();
@@ -39,6 +41,68 @@ describe('one seed and mode, one history', () => {
     expect((await resumed!).marks[0]).toEqual(a.marks[2]);
     expect(real.marks[0].hash).not.toBe(a.marks[0].hash);
   }, 600_000);
+});
+
+describe('stepping into a real world', () => {
+  const start = createEngine(earth, 'hearth');
+  start.advanceTo(1200);
+  const saved = start.save();
+  const stepIn = () => {
+    const engine = createEngine(earth, 'hearth', saved);
+    const town = engine.snapshot().cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    expect(engine.act({ kind: 'fate', cell: town.cell, fate: 'good-health', person: { origin: town.cell, line: 1, generation: 1, member: 0 }, name: 'Ada', place: town.name }).ok).toBe(true);
+    return engine;
+  };
+  const told = (engine: ReturnType<typeof stepIn>) => {
+    const { age, like } = engine.snapshot().wild!;
+    return { age, like };
+  };
+
+  test('does not rename the age or change the look of it', () => {
+    const engine = stepIn();
+    expect(told(engine)).toEqual({ age: ageOf(1200), like: 1200 });
+    engine.advanceTo(1260);
+    expect(told(createEngine(earth, 'hearth', engine.save()))).toEqual({ age: ageOf(1200), like: 1200 });
+  }, 120_000);
+
+  test('the world renames it when what it can make changes, and the old name stays gone', () => {
+    const engine = stepIn();
+    const wild = engine.world.s.wild!;
+    // Printing comes into common use, and is then forgotten again.
+    const press = wild.shares[T.printing];
+    wild.shares[T.printing] = 0.5;
+    expect(told(engine)).toEqual({ age: 'The age of print', like: 1600 });
+    wild.shares[T.printing] = press;
+    survey(engine.world);
+    expect(told(engine).age).toBe(ageOf(1200));
+    // Teach it everywhere, so that the next count of the world finds it in common use.
+    for (let p = 0; p < engine.world.geo.P; p++) {
+      engine.world.learn(p, T.printing);
+      refreshUse(engine.world, p);
+    }
+    survey(engine.world);
+    expect(told(engine)).toEqual({ age: 'The age of print', like: 1600 });
+    expect(wild.freed!.held).toBeUndefined();
+  });
+
+  test('what happens to the world still names the age while it lasts', () => {
+    const engine = stepIn();
+    const wild = engine.world.s.wild!;
+    wild.winterUntil = engine.year + 20;
+    expect(told(engine).age).toBe('The long winter');
+    wild.winterUntil = -1e9;
+    wild.dying = engine.year;
+    expect(told(engine).age).toBe('The great dying');
+    wild.dying = 0;
+    expect(told(engine).age).toBe(ageOf(1200));
+  });
+
+  test('a world freed before names were kept goes on as it did', () => {
+    const engine = stepIn();
+    delete engine.world.s.wild!.freed!.held;
+    const loaded = createEngine(earth, 'hearth', engine.save());
+    expect(told(loaded)).toEqual({ age: 'The age of sail and gunpowder', like: 1450 });
+  });
 });
 
 describe('a save keeps its mode', () => {
