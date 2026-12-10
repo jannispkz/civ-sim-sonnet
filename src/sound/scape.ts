@@ -26,6 +26,17 @@ export interface Emitter {
   spots: Spot[];
 }
 
+/** A sound due at a moment of its own, such as a volley that is seen to be fired. */
+export interface Due {
+  /** The same every time it is asked about, so that it is played once. */
+  key: number;
+  sound: SoundName;
+  /** Seconds from now. */
+  in: number;
+  pan: number;
+  gain: number;
+}
+
 export interface Steps {
   sound: SoundName;
   /** Steps in a second. */
@@ -43,6 +54,7 @@ export interface Close {
 export interface Scape {
   beds: Bed[];
   emitters: Emitter[];
+  shots?: Due[];
   person: Close | null;
   /** How far under water the rest of the world is heard, 0 to 1. */
   under: number;

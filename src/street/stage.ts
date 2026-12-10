@@ -6,6 +6,7 @@ import { planDay, resident, type Walker } from './day.ts';
 import { deadAt, Families, type Life, livesAt } from './lives.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
+import type { Siege } from './siege.ts';
 
 export class Stage {
   readonly families: Families;
@@ -17,6 +18,8 @@ export class Stage {
   rate = 1;
   selected: Life | undefined;
   weather: Weather;
+  /** The war the town is in just now, as it is seen and heard (see `siege.ts`). */
+  war: Siege | null = null;
   private choice = 0;
 
   constructor(

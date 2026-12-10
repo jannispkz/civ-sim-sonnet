@@ -2,7 +2,7 @@
  * What hands and machines do: footsteps, tools, kitchens and desks, bells and drums, carts, engines
  * and war.
  */
-import { add, between, brown, drift, filter, pink, place, pluck, type Rand, RATE, room, seamless, shape, silence, soften, struck, sweep, swell, tone, white } from './dsp.ts';
+import { add, between, brown, drift, filter, pink, place, pluck, type Rand, RATE, room, seamless, shape, silence, smooth, soften, struck, sweep, swell, tone, white } from './dsp.ts';
 import { chant, phrase, vendor } from './creatures.ts';
 import { creak, splash } from './nature.ts';
 
@@ -760,4 +760,201 @@ export function gunfire(r: Rand): Float32Array[] {
   const one = report(r, 0.7);
   for (let i = 0; i < n; i++) add(out, one, i * gap, 0.45);
   return room(out, 1.4, 0.3, 0.55);
+}
+
+// ---------------------------------------------------------------- a town at war
+
+/** Nothing below this: many blows together would otherwise pile up into a rumble. */
+const lean = (buffer: Float32Array) => filter(buffer, 'high', 85);
+
+/** The great bell rung as fast as an arm can pull it. */
+export function alarmBell(r: Rand): Float32Array[] {
+  const out = silence(3.4);
+  const f = between(r, 560, 660);
+  for (let i = 0; i < 11; i++) {
+    const at = i * 0.24 + r() * 0.012;
+    add(out, struck(0.8, [[f, 0.28, 0.8], [f * 2.01, 0.16, 0.5], [f * 2.76, 0.1, 0.4], [f * 5.4, 0.04, 0.2]], r), at, i % 2 ? 0.75 : 1);
+    add(out, burst(r, 'band', 2600, 0.9, 0.0005, 0.006), at, 0.25);
+  }
+  return room(out, 1.4, 0.3, 0.4);
+}
+
+/** A siren winding up and down. */
+export function siren(r: Rand): Float32Array[] {
+  const long = 7;
+  const top = between(r, 560, 620);
+  const wail = (t: number) => 290 + (top - 290) * (0.5 - 0.5 * Math.cos((t / 3.4) * Math.PI * 2)) ** 0.6;
+  const out = tone(long, wail, swell(0.9, long - 2.2, 1.3), [1, 0.5, 0.28, 0.14, 0.07]);
+  add(out, tone(long, (t) => wail(t) * 1.19, swell(0.9, long - 2.2, 1.3), [0.5, 0.2]), 0, 0.5);
+  return room(filter(out, 'low', 2800), 1.6, 0.3, 0.4);
+}
+
+/** A flight of arrows: the strings together, the rush of them, and the patter where they land. */
+export function arrows(r: Rand): Float32Array[] {
+  const out = silence(2.4);
+  for (let i = 0; i < 7; i++) {
+    const f = between(r, 170, 260);
+    add(out, struck(0.2, [[f, 0.035, 0.7], [f * 2.3, 0.02, 0.4], [f * 3.9, 0.012, 0.25]], r), r() * 0.14, 0.5);
+  }
+  for (let i = 0; i < 12; i++) {
+    const long = between(r, 0.4, 0.65);
+    const from = between(r, 2600, 4200);
+    const s = sweep(white(long, r), 'band', (t) => from - (t / long) * from * 0.55, 3);
+    add(out, shape(s, swell(long * 0.45, 0.02, long * 0.5)), 0.08 + r() * 0.75, between(r, 0.18, 0.34));
+  }
+  for (let i = 0; i < 10; i++) {
+    const at = between(r, 1.3, 1.85);
+    add(out, struck(0.12, [[between(r, 320, 520), 0.016, 0.8], [between(r, 900, 1400), 0.008, 0.4]], r), at, between(r, 0.2, 0.55));
+    add(out, burst(r, 'band', 2200, 0.8, 0.0005, 0.006), at, 0.2);
+  }
+  return room(out, 0.9, 0.2, 0.4);
+}
+
+/** The arm of an engine coming up against its stop. */
+export function catapult(r: Rand): Float32Array[] {
+  const out = silence(1);
+  add(out, creak(r).subarray(0, Math.round(0.2 * RATE)), 0, 0.5);
+  add(out, struck(0.4, [[105, 0.07, 1], [233, 0.045, 0.7], [520, 0.02, 0.4]], r, 0.002), 0.16, 1);
+  add(out, burst(r, 'low', 700, 0.8, 0.002, 0.03), 0.16, 1.2);
+  return room(lean(out), 0.9, 0.25, 0.5);
+}
+
+/** Stone into masonry, and what it brings down. */
+export function stoneHit(r: Rand): Float32Array[] {
+  const out = silence(1.8);
+  add(out, burst(r, 'low', 900, 0.8, 0.001, 0.07), 0, 2);
+  add(out, drumHit(r, 98, 0.5), 0, 0.7);
+  for (let i = 0; i < 26; i++) add(out, burst(r, 'band', between(r, 700, 3200), 3, 0.0008, between(r, 0.004, 0.02)), 0.03 + r() ** 2 * 1.1, between(r, 0.1, 0.55));
+  return room(lean(out), 1.2, 0.3, 0.5);
+}
+
+/** The ram against the gate. */
+export function ramHit(r: Rand): Float32Array[] {
+  const out = silence(1.2);
+  const f = between(r, 92, 108);
+  add(out, struck(0.8, [[f, 0.16, 1], [f * 2.2, 0.09, 0.65], [f * 3.7, 0.05, 0.4], [f * 6.3, 0.025, 0.25]], r, 0.002), 0, 1);
+  add(out, burst(r, 'low', 1100, 0.8, 0.001, 0.04), 0, 1.4);
+  for (let i = 0; i < 6; i++) add(out, burst(r, 'band', between(r, 1500, 3500), 3, 0.0005, 0.006), 0.02 + r() * 0.2, r() * 0.4);
+  return room(lean(out), 1.4, 0.35, 0.45);
+}
+
+/** A rank firing on the word. */
+export function volley(r: Rand): Float32Array[] {
+  const out = silence(2.2);
+  for (let i = 0; i < 9; i++) add(out, report(r, between(r, 0.85, 1.15)), r() ** 2 * 0.22, between(r, 0.35, 0.8));
+  return room(lean(out), 1.6, 0.35, 0.55);
+}
+
+export function rifleShot(r: Rand): Float32Array[] {
+  const out = silence(1.7);
+  const n = 1 + Math.floor(r() * 3);
+  for (let i = 0; i < n; i++) {
+    const at = i * between(r, 0.14, 0.4);
+    add(out, report(r, 0.6), at, between(r, 0.45, 0.8));
+    add(out, burst(r, 'high', 2600, 0.7, 0.0004, 0.012), at, 0.8);
+  }
+  return room(lean(out), 1.5, 0.32, 0.5);
+}
+
+export function tankShot(r: Rand): Float32Array[] {
+  const out = report(r, between(r, 1.4, 1.8));
+  add(out, burst(r, 'band', 1900, 0.8, 0.0006, 0.03), 0, 1.4);
+  add(out, struck(0.5, [[310, 0.09, 0.4], [742, 0.05, 0.25]], r), 0.01, 0.5);
+  return room(lean(out), 1.6, 0.35, 0.55);
+}
+
+/** Something bursting where it fell. */
+export function blast(r: Rand): Float32Array[] {
+  const out = silence(2);
+  add(out, report(r, between(r, 1.5, 2)), 0, 1);
+  for (let i = 0; i < 18; i++) add(out, burst(r, 'band', between(r, 800, 3600), 2.5, 0.001, between(r, 0.004, 0.025)), 0.08 + r() * 0.9, between(r, 0.08, 0.35));
+  return room(lean(out), 1.8, 0.38, 0.55);
+}
+
+/** The shriek of a shell coming down, and then the shell. */
+export function shellFall(r: Rand): Float32Array[] {
+  const out = silence(3);
+  const high = between(r, 1700, 2300);
+  const fall = (t: number) => high - (high - 750) * (t / 0.9) ** 1.4;
+  add(out, tone(0.92, fall, (t) => smooth(0, 0.85, t) ** 1.5 * (t < 0.9 ? 1 : 0), [1, 0.12]), 0, 0.2);
+  add(out, shape(sweep(white(0.92, r), 'band', fall, 9), (t) => smooth(0, 0.85, t)), 0, 0.5);
+  add(out, report(r, between(r, 1.5, 2.1)), 0.9, 1);
+  for (let i = 0; i < 16; i++) add(out, burst(r, 'band', between(r, 800, 3600), 2.5, 0.001, between(r, 0.004, 0.025)), 1 + r() * 0.9, between(r, 0.08, 0.3));
+  return room(lean(out), 1.8, 0.36, 0.55);
+}
+
+/** A discharge from a weapon of an age to come. */
+export function zap(r: Rand): Float32Array[] {
+  const out = silence(0.5);
+  const from = between(r, 1500, 2400);
+  add(out, tone(0.22, (t) => from * Math.exp(-t / 0.07) + 180, pluck(0.002, 0.055), [1, 0.4, 0.2]), 0, 0.8);
+  add(out, burst(r, 'high', 3200, 0.8, 0.0005, 0.02), 0, 0.5);
+  add(out, burst(r, 'band', 900, 2, 0.002, 0.05), 0.12, 0.4);
+  return room(out, 0.8, 0.25, 0.4);
+}
+
+/** A column on the road: many boots coming down nearly together, and their gear. */
+export function marching(r: Rand): Float32Array {
+  const out = silence(4);
+  for (let step = 0; step < 8; step++) {
+    for (let man = 0; man < 9; man++) {
+      const at = step * 0.5 + r() * 0.05;
+      add(out, burst(r, 'low', between(r, 240, 520), 0.9, 0.006, 0.03), at, between(r, 0.5, 1.2), true);
+      add(out, burst(r, 'band', between(r, 1200, 2600), 0.8, 0.004, 0.018), at + 0.008, between(r, 0.1, 0.3), true);
+    }
+    for (let i = 0; i < 2; i++) add(out, struck(0.12, [[between(r, 1800, 3400), 0.018, 0.5]], r), step * 0.5 + 0.05 + r() * 0.3, between(r, 0.05, 0.14), true);
+  }
+  return lean(out);
+}
+
+/** The drum that keeps the step, with its rolls. */
+export function marchDrum(r: Rand): Float32Array[] {
+  const out = silence(4.2);
+  const hit = (at: number, force: number) => {
+    add(out, drumHit(r, 165, 0.3), at, 0.6 * force);
+    add(out, shape(filter(white(0.14, r), 'band', 2400, 0.8), pluck(0.001, 0.035)), at, 0.7 * force);
+  };
+  for (const [at, f] of [[0, 1], [0.5, 0.8], [1, 1], [1.25, 0.5], [1.375, 0.55], [1.5, 0.9], [2, 1], [2.5, 0.8], [3, 1], [3.125, 0.45], [3.25, 0.5], [3.375, 0.55], [3.5, 0.65], [3.75, 1]]) hit(at, f);
+  return room(out, 0.7, 0.18, 0.5);
+}
+
+/** Armour on the move: a diesel's growl and the clank of its tracks. */
+export function tracks(r: Rand): Float32Array {
+  const long = 3;
+  const saw = Array.from({ length: 12 }, (_, i) => 1 / (i + 1));
+  const out = filter(tone(long + 0.4, (t) => 94 + 6 * Math.sin(t * 2.1), (t) => 0.7 + 0.3 * Math.sin(t * 2 * Math.PI * 23.5), saw), 'low', 900);
+  const grind = filter(pink(long + 0.4, r), 'band', 700, 0.8);
+  add(out, grind, 0, 0.5);
+  const joined = seamless(out, 0.4);
+  for (let i = 0; i < 27; i++) add(joined, struck(0.1, [[between(r, 900, 1300), 0.014, 0.6], [between(r, 2100, 2900), 0.008, 0.35]], r), i * (long / 27) + r() * 0.015, between(r, 0.15, 0.4), true);
+  return lean(joined);
+}
+
+/** Many small rotors at once. */
+export function swarm(r: Rand): Float32Array {
+  const long = 4;
+  const out = silence(long + 0.5);
+  for (let i = 0; i < 7; i++) {
+    const f = between(r, 170, 330);
+    const wander = drift(r, 1.4);
+    const near = drift(r, 0.8);
+    add(out, tone(long + 0.5, (t) => f * (0.94 + 0.12 * wander(t)), (t) => 0.25 + near(t) ** 2, [1, 0.55, 0.35, 0.2, 0.12]), 0, 0.2);
+  }
+  return seamless(filter(out, 'high', 150), 0.5);
+}
+
+/** Guns a long way off: only the dull end of them gets here. */
+export function farGuns(r: Rand): Float32Array[] {
+  const out = silence(4.2);
+  const n = 3 + Math.floor(r() * 4);
+  for (let i = 0; i < n; i++) add(out, report(r, between(r, 1.6, 2.2)), r() * 2.6, between(r, 0.4, 1));
+  return room(lean(filter(filter(out, 'low', 320), 'low', 420)), 2.2, 0.55, 0.65);
+}
+
+/** The drums of an army still over the hill. */
+export function farDrums(r: Rand): Float32Array[] {
+  const out = silence(4);
+  const pitch = between(r, 92, 112);
+  for (const [at, f] of [[0, 1], [0.4, 0.6], [0.8, 1], [1.6, 1], [2, 0.6], [2.4, 1], [2.8, 0.7]]) add(out, drumHit(r, pitch, 0.6), at, f);
+  return room(lean(filter(out, 'low', 360)), 2, 0.55, 0.65);
 }

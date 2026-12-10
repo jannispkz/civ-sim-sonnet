@@ -9,8 +9,9 @@ import { Biome } from '../shared/earth.ts';
 import { recipe, type SoundName } from './bank.ts';
 import { clamp01, smooth } from './dsp.ts';
 import { type Followed, personSounds } from './person.ts';
-import type { Bed, Emitter, Scape, Spot } from './scape.ts';
+import type { Bed, Due, Emitter, Scape, Spot } from './scape.ts';
 import { type Clock, townSources } from './town.ts';
+import { warShots } from './war.ts';
 
 export interface TownInSight {
   stage: Stage;
@@ -47,6 +48,7 @@ export interface View extends Clock {
 
 const MOST_BEDS = 18;
 const MOST_EMITTERS = 26;
+const MOST_SHOTS = 10;
 
 /** How much of the ground can be heard from this height. */
 export const nearness = (px: number) => smooth(2400, 7600, px) * (0.62 + 0.38 * clamp01(Math.log(Math.max(1, px) / 7600) / Math.log(48000 / 7600)));
@@ -90,6 +92,7 @@ export function soundscape(view: View): Scape {
   };
 
   // The towns in view.
+  const shots: Due[] = [];
   let built = 0;
   let ruin = 0;
   if (loud > 0.001) {
@@ -101,6 +104,13 @@ export function soundscape(view: View): Scape {
       // A town far off the screen is not worth looking through.
       const span = town.stage.ground.apron * 32 * town.z;
       if (town.x + span < -view.width * 0.3 || town.x - span > view.width * 1.3 || town.y + span < -view.height * 0.3 || town.y - span > view.height * 1.3) continue;
+      if (town.stage.war) {
+        for (const shot of warShots(town.stage.war, view)) {
+          const at = heard(view, town.x + shot.at[0] * town.z, town.y + shot.at[1] * town.z, shot.carry);
+          const gain = at.gain * loud * shot.level;
+          if (gain > 0.012) shots.push({ key: shot.key, sound: shot.sound, in: shot.in, pan: at.pan, gain });
+        }
+      }
       for (const source of townSources(town.stage, view)) {
         const spots: Spot[] = [];
         for (const [ax, ay, weight] of source.at) {
@@ -186,6 +196,7 @@ export function soundscape(view: View): Scape {
   return {
     beds: ranked(bedList, (b) => b.gain * recipe(b.sound).gain, MOST_BEDS),
     emitters: ranked(emitterList, (e) => e.spots[0].gain * recipe(e.sound).gain, MOST_EMITTERS),
+    shots: ranked(shots, (s) => s.gain * recipe(s.sound).gain, MOST_SHOTS),
     person,
     under: person ? smooth(4200, 7600, view.px) : 0,
     hush,

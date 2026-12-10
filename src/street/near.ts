@@ -22,10 +22,14 @@ import { deadAt, Families, type Life, livesAt } from './lives.ts';
 import { LANDMARK_NAMES } from './monuments.ts';
 import { pastOf, townLine, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
+import { daylight as lightAt } from './moving.ts';
+import { Siege } from './siege.ts';
+import { SiegeArt } from './siegeArt.ts';
 import { TownArt, type Veil } from './renderer.ts';
 import { Stage } from './stage.ts';
 import { type Notice, Tidings } from './tidings.ts';
 import { canvas } from './terrain.ts';
+import { warAt, warLine } from './warfare.ts';
 import { nextTarget, SPEEDS, stepAt, yearsPerSecond } from './time.ts';
 
 /** Camera scales (screen pixels per degree): towns are got ready, begin to show, and have fully come. */
@@ -82,6 +86,9 @@ interface Town {
   job: Generator<void, void> | null;
   /** The frame it was last in view. */
   used: number;
+  /** Its war, and what was last read to find it. */
+  war: SiegeArt | null;
+  read: string;
 }
 
 export type { Notice };
@@ -156,6 +163,8 @@ export class NearView {
   private target: Target | null = null;
 
   private readonly towns = new Map<number, Town>();
+  /** Seconds that armies have been on the move: their own clock, which stops when time does. */
+  warClock = 0;
   /** The harm the user has just done, while it is being watched, and water that lies where it came. */
   readonly disasters = new Disasters();
   private readonly waters = new Waters();
@@ -268,12 +277,15 @@ export class NearView {
     const area = earth.features[earth.region[place.cell]]?.name;
     const river = earth.features[earth.riverName[place.cell]]?.name;
     const known = ground.camp || ground.ruined || ground.radius <= 0 ? [] : [PLAN_NAMES[ground.layout.kind], 'known for ' + LANDMARK_NAMES[ground.landmark]];
+    const war = stage.war?.war;
+    // History hands a town over in one step; while it is still seen holding out, it is its defenders'.
+    const holds = war?.mode === 'storm' && war.own.name && place.polity?.id === war.foe.id ? war.own.name : place.polity?.name;
     return {
       title: place.settlement?.name || area || 'Open country',
-      line: [...townLine(place, ground), place.polity?.name || place.culture.name, ...known].filter(Boolean).join(' · '),
+      line: [...townLine(place, ground), holds || place.culture.name, ...known].filter(Boolean).join(' · '),
       weather: `${weather.season} · ${weather.temperature}°C`,
       sky: [weather.sky, river || BIOME_NAMES[ground.biome]].join(' · '),
-      trouble: [place.strife.war ? 'War' : '', place.strife.famine ? 'Food shortage' : '', place.strife.plague ? 'Epidemic' : ''].filter(Boolean).join(' · '),
+      trouble: [war ? warLine(war) : place.strife.war ? 'War' : '', place.strife.famine ? 'Food shortage' : '', place.strife.plague ? 'Epidemic' : ''].filter(Boolean).join(' · '),
       peopled: stage.walkers.length > 0,
     };
   }
@@ -379,7 +391,10 @@ export class NearView {
       if (!town.art || !town.stage) continue;
       const [sx, sy] = this.at(town.spot);
       const lx = (x - sx) / z, ly = (y - sy) / z;
-      const w = town.art.pick(town.stage.walkers, lx, ly, z);
+      const siege = town.stage.war;
+      // Those who have taken shelter from a war are not there to be clicked.
+      const walkers = siege ? town.stage.walkers.filter((w) => !siege.shelters(w.p.key, w.u, w.v)) : town.stage.walkers;
+      const w = town.art.pick(walkers, lx, ly, z);
       if (!w) continue;
       const d = Math.hypot(lx - w.x, ly - w.y + 5);
       if (d < near) {
@@ -729,10 +744,28 @@ export class NearView {
   private town(cell: number, spot: Spot): Town {
     let town = this.towns.get(cell);
     if (!town) {
-      town = { cell, spot, stage: null, art: null, born: 0, said: '', seen: -1, asked: -1e9, waiting: false, job: null, used: 0 };
+      town = { cell, spot, stage: null, art: null, born: 0, said: '', seen: -1, asked: -1e9, waiting: false, job: null, used: 0, war: null, read: '' };
       this.towns.set(cell, town);
     }
     return town;
+  }
+
+  /** Reads what war a town is in whenever the world or the town has changed. */
+  private war(town: Town, world: WorldSnapshot): SiegeArt | null {
+    const stage = town.stage!;
+    const read = `${this.changes}:${world.year}:${world.acts?.length ?? 0}:${town.said}`;
+    if (town.read === read && stage.war === (town.war?.siege ?? null)) return town.war;
+    town.read = read;
+    const ground = stage.ground;
+    const info = ground.radius > 0 && !ground.ruined && stage.place.population > 0 ? warAt(world, town.cell, world.year, stage.place.techniques) : null;
+    if (!info) town.war = null;
+    else {
+      // The same war in the same streets is laid out the same way, so it need not be again.
+      const had = town.war?.siege;
+      if (!had || had.ground !== ground || JSON.stringify(had.war) !== JSON.stringify(info)) town.war = new SiegeArt(new Siege(info, ground));
+    }
+    stage.war = town.war?.siege ?? null;
+    return town.war;
   }
 
   /** Asks history about a town, and if what it says is new, starts painting it afresh. */
@@ -969,6 +1002,8 @@ export class NearView {
     }
     country.drawOutskirts(c, camera, towns.map((t) => this.sprawl(t, world.year)), now, dpr, 4);
     const moving = this.close ? this.speed.minutes > 0 || this.speed.years > 0 : true;
+    if (moving) this.warClock += dt;
+    const fought: { town: Town; art: SiegeArt }[] = [];
     const following = this.following;
     for (const town of towns) {
       const seen = place(town);
@@ -979,8 +1014,18 @@ export class NearView {
       stage.date = this.date;
       if (moving || following?.cell === town.cell) for (const w of walkers) position(w, this.minute, stage.ground);
       const selected = following && following.cell === town.cell ? stage.people.get(following.p.id) : undefined;
-      const veil: Veil | null = this.disasters.veil(town.cell) ?? this.waters.veil(stage.ground, (world.cells.flood?.[town.cell] ?? 0) / 255, now / 1000);
-      town.art!.draw(c, seen, walkers, this.minute, selected, dt, calm, stage.weather, veil ? [veil] : undefined);
+      const harm = this.disasters.veil(town.cell);
+      const veil: Veil | null = harm ?? this.waters.veil(stage.ground, (world.cells.flood?.[town.cell] ?? 0) / 255, now / 1000);
+      const veils: Veil[] = veil ? [veil] : [];
+      // A blow from the sky puts a stop to any other fighting while it is watched.
+      const war = this.war(town, world);
+      const reach = (stage.ground.radius + 20) * 23;
+      if (war && !harm && z >= 0.2 && seen.x0 < reach && seen.x1 > -reach && seen.y0 < reach / 2 && seen.y1 > -reach / 2) {
+        war.at(this.warClock, calm || !this.close ? 1 : lightAt(this.minute, stage.weather));
+        veils.push(war);
+        fought.push({ town, art: war });
+      }
+      town.art!.draw(c, seen, walkers, this.minute, selected, dt, calm, stage.weather, veils);
     }
     c.globalAlpha = 1;
 
@@ -999,6 +1044,10 @@ export class NearView {
       for (const town of towns) {
         place(town);
         town.art!.drawLights(c);
+      }
+      for (const { town, art } of fought) {
+        place(town);
+        art.lights(c);
       }
       c.globalAlpha = 1;
     }

@@ -32,10 +32,10 @@ function sprite(id: string, wide: number, high: number, x: number, y: number, pa
   return found;
 }
 
-type At = (t: number, w: number, h?: number) => [number, number];
+export type At = (t: number, w: number, h?: number) => [number, number];
 
 /** Points of something lying along one of the eight ways: `t` forward, `w` across, `h` up. */
-function lying(heading: number): At {
+export function lying(heading: number): At {
   const a = (heading * Math.PI) / 4, c = Math.cos(a), s = Math.sin(a);
   return (t, w, h = 0) => [t * (c - s) - w * (s + c), (t * (c + s) + w * (c - s)) / 2 - h];
 }
@@ -43,7 +43,7 @@ function lying(heading: number): At {
 const shape = (c: Brush, color: string, ...points: [number, number][]) => poly(c, color, ...points.flat());
 
 /** A box lying along the way, its far faces painted first. */
-function crate(c: Brush, at: At, t0: number, t1: number, w0: number, w1: number, h0: number, h1: number, side: string, end: string, top: string) {
+export function crate(c: Brush, at: At, t0: number, t1: number, w0: number, w1: number, h0: number, h1: number, side: string, end: string, top: string) {
   const corners: [number, number][] = [[t0, w0], [t1, w0], [t1, w1], [t0, w1]];
   const faces = corners.map((a, i) => ({ a, b: corners[(i + 1) % 4], color: i % 2 ? end : side }));
   faces.sort((p, q) => at(p.a[0], p.a[1])[1] + at(p.b[0], p.b[1])[1] - (at(q.a[0], q.a[1])[1] + at(q.b[0], q.b[1])[1]));
@@ -107,7 +107,7 @@ function wheel(c: Brush, at: At, t: number, w: number, r: number, frame: number)
 
 const LOADS = ['#cdb063', '#b4906a', '#8f6844'];
 
-function paintCart(c: Brush, rig: Pick<Rig, 'kind' | 'beast' | 'heading' | 'frame'>, load: number, coat: string) {
+export function paintCart(c: Brush, rig: Pick<Rig, 'kind' | 'beast' | 'heading' | 'frame'>, load: number, coat: string) {
   const at = lying(rig.heading);
   const { kind, beast, frame } = rig;
   const near = at(0, 1)[1] >= 0 ? 1 : -1;
