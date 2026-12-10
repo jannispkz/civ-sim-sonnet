@@ -19,6 +19,13 @@ export const FRONT_KM = 180;
 export const battlesNow = (battles: readonly Battle[] | undefined, year: number): Battle[] =>
   (battles ?? []).filter((b) => b.year <= year && b.year > year - FRESH_YEARS);
 
+/** The fight in the open, on land or at sea, that is still going on in this cell: the newest, or null. */
+export function meetingAt(battles: readonly Battle[] | undefined, cell: number, year: number): Battle | null {
+  const now = battlesNow(battles, year);
+  for (let i = now.length - 1; i >= 0; i--) if (now[i].met === cell) return now[i];
+  return null;
+}
+
 /** The skills that decide what an army looks like. */
 export const ARMS_TECHNIQUES = ['iron', 'gunpowder', 'factories', 'automobile', 'robotics'] as const satisfies readonly Technique[];
 

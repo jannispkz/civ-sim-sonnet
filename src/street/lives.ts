@@ -143,7 +143,7 @@ export class Families {
     this.reckoned.clear();
     for (const key of this.households.keys()) this.households.set(key, null);
     // Some flee when the armies come, whether or not the chronicle had room to say so.
-    const armies = battles.map((b) => ({ year: b.year, cell: b.cell, km: 0, why: 'war' as const }));
+    const armies = battles.filter((b) => !b.repelled).map((b) => ({ year: b.year, cell: b.cell, km: 0, why: 'war' as const }));
     this.exodus = new Exodus(this.earth, armies.length ? [...troubles, ...armies].sort((a, b) => a.year - b.year) : troubles);
     this.couples.clear();
     return true;

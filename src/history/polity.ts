@@ -4,10 +4,11 @@
  * house, or beaten. Nothing here knows any real country: geography, numbers and the traits of
  * each ruler decide.
  */
-import { Biome } from '../shared/earth.ts';
+import { Biome, Flag } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
+import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf } from '../shared/war.ts';
-import type { Government } from '../shared/world.ts';
+import type { Battle, Government, WarRecord } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
@@ -34,10 +35,14 @@ const SALT_REVOLT = 72;
 const SALT_JOIN = 73;
 const SALT_SACK = 74;
 const SALT_REFORM = 75;
+const SALT_FIELD = 77;
+const SALT_LEAD = 78;
 
 const worst = new Float32Array(65536);
 let great: number[] = [];
 const heap = new Heap(4096);
+/** Of the attacks that fail, how large a part were armies that came and were driven off. */
+const REPULSED = 0.6;
 
 const ELECTED: Government[] = ['republic', 'democracy', 'federation'];
 
@@ -251,6 +256,7 @@ function finish(w: World, pol: Polity): void {
     enemy.wars = enemy.wars.filter((x) => x !== pol.id);
   }
   pol.wars = [];
+  for (const war of s.wars) if (war.a === pol.id || war.b === pol.id) closeWar(w, war.id);
   s.wars = s.wars.filter((war) => war.a !== pol.id && war.b !== pol.id);
   if (pol.rulerId) s.notables[pol.rulerId - 1].dies = Math.min(s.notables[pol.rulerId - 1].dies, s.year + 10);
 }
@@ -369,7 +375,13 @@ function act(w: World, dt: number): void {
     const theirs = them.power * arrives(w.days[q], them.reach) * defence;
     if (atWar(pol, them)) {
       const odds = mine / (mine + theirs + 1e-9);
-      if (w.roll(SALT_ATTACK, p, q) >= dt * 1.5 * odds * odds) continue;
+      const luck = w.roll(SALT_ATTACK, p, q);
+      const takes = dt * 1.5 * odds * odds;
+      if (luck >= takes) {
+        // An army that set out and was driven off. It is only written down: nothing follows from it.
+        if (luck < takes + dt * 1.5 * odds * (1 - odds) * REPULSED) repulse(w, p, q, pol, them);
+        continue;
+      }
       const holder = overseas ? colonyOf(w, pol, q) : pol;
       if (holder) conquer(w, p, q, holder, pol, them, holder === pol ? journey : w.edgeDays[e]);
       continue;
@@ -478,16 +490,71 @@ function findWar(w: World, a: number, b: number): War | undefined {
   return w.s.wars.find((war) => (war.a === a && war.b === b) || (war.a === b && war.b === a));
 }
 
+/** Writes an attack on province q from province p into the record of battles. Reads the world and changes nothing else. */
+function record(w: World, p: number, q: number, attacker: Polity, defender: Polity, winner: number, share: number): Battle {
+  const s = w.s;
+  const city = w.cityOf(q);
+  const from = w.cellOfProvince(p);
+  const cell = city ? w.cityCell(city) : w.cellOfProvince(q);
+  const men = Math.max(30, Math.min(3e6, attacker.pop * 0.006 * arrives(w.days[p], attacker.reach)));
+  const foes = Math.max(20, Math.min(3e6, defender.pop * 0.004 * arrives(w.days[q], defender.reach) + (city ? city.pop * 0.04 : 0)));
+  const battle: Battle = { year: s.year, from, cell, winner, loser: defender.id, dead: share, arms: armsOf(ARMS_TECHNIQUES.filter((t) => w.uses(q, T[t]))), men: Math.round(men), foes: Math.round(foes) };
+  const met = meeting(w, from, cell, w.roll(SALT_FIELD, p, q) < (city?.walled ? 0.25 : 0.6));
+  if (met !== undefined) battle.met = met;
+  const war = findWar(w, attacker.id, defender.id);
+  if (war) battle.war = war.id;
+  // A ruler by birth may take the field in person; one whose capital is attacked is there anyway.
+  if (attacker.rulerId && !ELECTED.includes(attacker.government) && w.roll(SALT_LEAD, p, q) < 0.15 + 0.5 * attacker.martial) battle.leader = attacker.rulerId;
+  if (defender.rulerId && defender.capital === q) battle.lord = defender.rulerId;
+  (s.battles ??= []).push(battle);
+  return battle;
+}
+
+/**
+ * Where two armies met on the way: in the open water the attackers had to cross, or, if `inField`,
+ * in open country short of the town. Undefined if it came straight to the walls.
+ */
+function meeting(w: World, from: number, to: number, inField: boolean): number | undefined {
+  const east = ((((cellLon(to) - cellLon(from)) % 360) + 540) % 360) - 180;
+  const along = (t: number): number => cellAt(((cellLon(from) + east * t + 540) % 360) - 180, cellLat(from) + (cellLat(to) - cellLat(from)) * t);
+  const dry = (cell: number): boolean => (w.earth.flags[cell] & Flag.Land) !== 0;
+  for (const t of [0.5, 0.35, 0.65]) if (!dry(along(t))) return along(t);
+  const open = along(0.65);
+  return inField && open !== to && open !== from ? open : undefined;
+}
+
+/** An attack beaten off. History killed nobody and moved no border; it is written down to be watched. */
+function repulse(w: World, p: number, q: number, attacker: Polity, defender: Polity): void {
+  const s = w.s;
+  const city = w.cityOf(q);
+  const cell = city ? w.cityCell(city) : w.cellOfProvince(q);
+  // One account of a place for each step of history.
+  const battles = s.battles ?? [];
+  for (let i = battles.length - 1; i >= 0 && battles[i].year === s.year; i--) if (battles[i].cell === cell) return;
+  const battle = record(w, p, q, attacker, defender, attacker.id, 0);
+  battle.repelled = true;
+  const log = battle.war === undefined ? undefined : s.warLog?.find((entry) => entry.id === battle.war);
+  if (log) log.held[log.sides[0] === defender.id ? 0 : 1]++;
+}
+
 function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity, loser: Polity, days: number): void {
   const s = w.s;
   const industrial = uses(w, winner, T.factories);
   const war = findWar(w, winner.id, loser.id);
   const share = (industrial ? 0.07 : uses(w, winner, T.gunpowder) ? 0.045 : 0.03) * (war && war.conflict ? 1.5 : 1);
+  // Written before anything changes hands, so that the armies are counted as they marched.
+  const battle = record(w, p, q, winner, loser, holder.id, share);
   const dead = strike(w, q, share);
   w.warUntil[q] = s.year + 3;
   w.unrest[q] = 1;
   const city = w.cityOf(q);
-  (s.battles ??= []).push({ year: s.year, from: w.cellOfProvince(p), cell: city ? w.cityCell(city) : w.cellOfProvince(q), winner: holder.id, loser: loser.id, dead: share, arms: armsOf(ARMS_TECHNIQUES.filter((t) => w.uses(q, T[t]))) });
+  const log = war && s.warLog?.find((entry) => entry.id === war.id);
+  if (log) {
+    const side = log.sides[0] === winner.id ? 0 : 1;
+    log.taken[side]++;
+    log.dead[1 - side] += Math.round(dead);
+  }
+  if (battle.war === undefined && war) battle.war = war.id;
   if (city && w.roll(SALT_SACK, q) < 0.35) {
     const size = city.pop;
     sack(w, city, 0.35 + 0.35 * w.roll(SALT_SACK, q, 1));
@@ -535,12 +602,20 @@ function moveCapital(w: World, pol: Polity): void {
   if (best >= 0) pol.capital = best;
 }
 
-export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean): void {
+export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean, over?: number): void {
   if (atWar(a, b) || a === b) return;
   const s = w.s;
   a.wars.push(b.id);
   b.wars.push(a.id);
-  s.wars.push({ id: s.nextWar++, a: a.id, b: b.id, start: s.year, conflict, wearA: 0, wearB: 0, gainA: 0, gainB: 0, big, deaths: 0 });
+  const id = s.nextWar++;
+  s.wars.push({ id, a: a.id, b: b.id, start: s.year, conflict, wearA: 0, wearB: 0, gainA: 0, gainB: 0, big, deaths: 0 });
+  (s.warLog ??= []).push({ id, sides: [a.id, b.id], names: [a.name, b.name], hues: [a.hue, b.hue], began: s.year, cell: over ?? w.cellOfProvince(b.capital), ...(conflict ? { great: conflict } : null), taken: [0, 0], held: [0, 0], dead: [0, 0] });
+}
+
+/** Notes in the record of wars that one is over. */
+function closeWar(w: World, id: number): void {
+  const log = w.s.warLog?.find((entry) => entry.id === id);
+  if (log) log.ended = w.s.year;
 }
 
 function declare(w: World, pol: Polity, them: Polity, q: number): void {
@@ -549,14 +624,14 @@ function declare(w: World, pol: Polity, them: Polity, q: number): void {
   const cell = w.cellOfProvince(q);
   const world = uses(w, pol, T.factories) && great.includes(pol.id) && great.includes(them.id) && !s.wars.some((war) => war.conflict > 0);
   if (!world) {
-    startWar(w, pol, them, 0, big);
+    startWar(w, pol, them, 0, big, cell);
     w.log('war', big ? 2 : 1, `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`, cell);
     return;
   }
   // Two of the great industrial powers at war drag the others in.
   const conflict = s.nextConflict++;
   s.greatWars++;
-  startWar(w, pol, them, conflict, true);
+  startWar(w, pol, them, conflict, true, cell);
   let drawn = 2;
   for (const id of great) {
     if (id === pol.id || id === them.id) continue;
@@ -578,6 +653,7 @@ function endWar(w: World, war: War): void {
   a.wars = a.wars.filter((x) => x !== b.id);
   b.wars = b.wars.filter((x) => x !== a.id);
   s.wars = s.wars.filter((x) => x !== war);
+  closeWar(w, war.id);
   s.truces[truceKey(a.id, b.id)] = s.year + 15 + 20 * w.roll(SALT_DECLARE, war.id);
 }
 
@@ -648,6 +724,8 @@ function wars(w: World, dt: number): void {
     if (kept < 0) delete s.battles;
     else if (kept > 0) s.battles.splice(0, kept);
   }
+  const forgotten = (entry: WarRecord): boolean => entry.ended !== undefined && entry.ended <= s.year - BATTLE_MEMORY;
+  if (s.warLog?.some(forgotten)) s.warLog = s.warLog.filter((entry) => !forgotten(entry));
   for (const war of s.wars.slice()) {
     if (!s.wars.includes(war)) continue;
     const a = s.polities[war.a - 1];

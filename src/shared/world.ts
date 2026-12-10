@@ -445,20 +445,56 @@ export interface FutureInfo {
   mars: number;
 }
 
-/** A province taken in war, as the history fought it. */
+/**
+ * An attack on a province in war, as the history fought it: taken, or beaten off (`repelled`).
+ * The optional fields are absent in a record kept before they were.
+ */
 export interface Battle {
   year: number;
   /** The cell the army set out from. */
   from: number;
-  /** Where it was fought: the town of the province that was taken, if it has one. */
+  /** Where it was fought: the town of the province attacked, if it has one. */
   cell: number;
-  /** Ids of the state that took the province and the state that lost it. */
+  /** Ids of the attacking state and the state attacked. Of a repelled attack, the attacker went home beaten. */
   winner: number;
   loser: number;
-  /** The share of the province's people the history killed in taking it. */
+  /** The share of the province's people the history killed in taking it. 0 if it was held. */
   dead: number;
-  /** What the fighting there looked like. Absent in a record kept before this was. */
+  /** What the fighting there looked like. */
   arms?: Arms;
+  /** The attackers were driven off and the land did not change hands. */
+  repelled?: true;
+  /** The cell where the two armies met in the open on the way: open country, or open water (fleets). */
+  met?: number;
+  /** Soldiers who came, and soldiers who stood against them. */
+  men?: number;
+  foes?: number;
+  /** The war it belongs to (`WarRecord.id`). */
+  war?: number;
+  /** A ruler there in person, as a notable id: the attacker's, and the defender's. */
+  leader?: number;
+  lord?: number;
+}
+
+/** A war from its first day, for anyone who wants to know how it has gone. */
+export interface WarRecord {
+  id: number;
+  /** The state that began it and the state it was begun against. */
+  sides: [number, number];
+  /** Their names and map colours when it began: states do not always outlive their wars. */
+  names: [string, string];
+  hues: [number, number];
+  began: number;
+  /** The year it was over. Absent while it is fought. */
+  ended?: number;
+  /** The place it began over. */
+  cell: number;
+  /** Part of a great war, with this number. */
+  great?: number;
+  /** For each side: provinces it has taken, attacks it has beaten off, and its own people killed. */
+  taken: [number, number];
+  held: [number, number];
+  dead: [number, number];
 }
 
 export interface WorldSnapshot {
@@ -476,8 +512,10 @@ export interface WorldSnapshot {
   wild?: WildInfo;
   /** Everything the user has done to this world, oldest first. Absent if nothing. */
   acts?: ActRecord[];
-  /** The provinces taken in war in about the last lifetime, oldest first. Absent if none. */
+  /** The attacks made in war in about the last lifetime, oldest first. Absent if none. */
   battles?: Battle[];
+  /** The wars being fought and those over within about the last lifetime, oldest first. Absent if none. */
+  warLog?: WarRecord[];
 }
 
 /** Everything needed to build a street in one cell at one moment. */
