@@ -6,6 +6,7 @@ import { clock, illYear, needs } from './day.ts';
 import { ageAt, deadAt, type Life, livesAt } from './lives.ts';
 import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
+import { flightWords, heirsOf } from './tidings.ts';
 import { careerChange, occupation } from './work.ts';
 import './street.css';
 
@@ -31,8 +32,8 @@ export function Person(
     })), [p, stage, Math.floor(year), stage.families.signature]);
   const w = stage.people.get(p.id), work = w?.work ?? occupation(p, place);
   const current = w?.plan[w.index];
-  const child = family.find((k) => (k.relation === 'Son' || k.relation === 'Daughter') && !deadAt(k.person, year)) ??
-    family.find((k) => k.relation === 'Son' || k.relation === 'Daughter');
+  const heirs = heirsOf(family, year);
+  const fled = p.moves?.findLast((m) => m.year <= year && m.cell === livesAt(p, year));
   const portrait = (el: HTMLCanvasElement | null) => {
     if (!el) return;
     const c = el.getContext('2d');
@@ -57,7 +58,12 @@ export function Person(
   if (deed) events.push({ date: Math.max(p.born, Math.min(year, p.death ?? year)), text: deed[0].toUpperCase() + deed.slice(1) + '.' });
   if (family.some((k) => k.relation === 'Partner')) {
     events.push({ date: p.marriage, text: 'Married ' + family.find((k) => k.relation === 'Partner')!.person.name + '.' });
-    if (p.birthCell !== p.adultCell) events.push({ date: p.marriage, text: 'Moved to another district to share a home.' });
+    if (livesAt(p, p.marriage - .001) !== p.adultCell) events.push({ date: p.marriage, text: 'Moved to another district to share a home.' });
+  }
+  for (const m of p.moves ?? []) {
+    if (m.year > year) continue;
+    const words = flightWords(m.why, '', '');
+    events.push({ date: m.year, text: words[0].toUpperCase() + words.slice(1) + '.' });
   }
   for (const k of family) {
     if (k.relation === 'Son' || k.relation === 'Daughter') events.push({ date: k.person.born, text: 'Welcomed ' + k.person.name + ' to the family.' });
@@ -102,7 +108,23 @@ export function Person(
               <span class='hs-caption'>In memory</span>
               <h3>{formatYear(p.born)} to {formatYear(p.death!)}</h3>
               <p>This household remembers {p.name.split(' ')[0]}.</p>
-              {child && <button class='hs-main-action' onClick={() => choose(child.person)}>Follow {child.person.name}</button>}
+              {heirs.length
+                ? (
+                  <>
+                    <button class='hs-main-action' onClick={() => choose(heirs[0])}>Carry on with {heirs[0].name}</button>
+                    {heirs.length > 1 && <h4>Or with another child</h4>}
+                    {heirs.slice(1).map((c) => (
+                      <button class='hs-relative' key={c.id} onClick={() => choose(c)}>
+                        <span>
+                          <b>{c.name}</b>
+                          <small>{c.female ? 'Daughter' : 'Son'} · Age {ageAt(c, year)}</small>
+                        </span>
+                        <i>›</i>
+                      </button>
+                    ))}
+                  </>
+                )
+                : <p>No child of theirs is living to carry on with.</p>}
             </>
           )
           : away
@@ -110,7 +132,7 @@ export function Person(
             <>
               <span class='hs-caption'>Gone from here</span>
               <h3>{p.name.split(' ')[0]} lives elsewhere now</h3>
-              <p>Their life goes on in another district.</p>
+              <p>{fled ? 'They ' + flightWords(fled.why) + ', and live in another district now.' : 'Their life goes on in another district.'}</p>
               <button class='hs-main-action' onClick={() => choose(p)}>Go there</button>
             </>
           )
@@ -120,9 +142,7 @@ export function Person(
               <div class='hs-caption'>{formatYear(year)}</div>
               <h3>{age < 13 ? 'Growing up' : work.title}, aged {age}</h3>
               <p>The years are going by. Slow time down to follow {p.name.split(' ')[0]} through a day.</p>
-              {child && !deadAt(child.person, year) && child.person.born <= year && (
-                <button class='hs-main-action' onClick={() => choose(child.person)}>Follow {child.person.name}</button>
-              )}
+              {heirs.length > 0 && <button class='hs-main-action' onClick={() => choose(heirs[0])}>Follow {heirs[0].name}</button>}
             </>
           )
           : current && w

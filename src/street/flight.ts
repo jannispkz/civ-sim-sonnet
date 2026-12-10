@@ -1,0 +1,142 @@
+/**
+ * Flight. When war or destruction reaches a district, some households leave it for a safer one
+ * nearby and live on there. It follows only from who they are and from what the world's own
+ * history records with a place: the chronicle's wars, sackings and disasters, and the user's
+ * wrath. Nothing is stored and nothing changes history, so the same record always sends the same
+ * people to the same place, in a loaded world, a rewound one or a branch.
+ *
+ * The record only grows, and each flight is worked out from the entries up to its own, so a later
+ * entry can send people on again but never rewrites where they went before.
+ */
+import { EARTHQUAKE, METEOR, SUPERVOLCANO } from '../shared/acts.ts';
+import { Biome, type Earth, Flag } from '../shared/earth.ts';
+import { cellIndex, cellX, cellY, distanceKm } from '../shared/grid.ts';
+import { mix, roll } from '../shared/rng.ts';
+import type { ActRecord, ChronicleEvent } from '../shared/world.ts';
+
+export type Why = 'war' | 'sack' | 'ruin' | 'flood';
+
+/** Something the history records as having come to a place. */
+export interface Trouble {
+  year: number;
+  cell: number;
+  /** How far round the cell it reaches, 0 for the district alone. */
+  km: number;
+  why: Why;
+}
+
+/** One flight of a household: when, where to, and what they fled. */
+export interface Move {
+  year: number;
+  cell: number;
+  /** The place the trouble came to. */
+  of: number;
+  why: Why;
+}
+
+/** The share of households that leave. */
+const LEAVE: Record<Why, number> = { war: 0.25, sack: 0.5, flood: 0.6, ruin: 0.75 };
+/** The furthest anyone goes, in rings of districts. Where nothing safer is that near, they stay. */
+export const RINGS = 8;
+/** Years for which a place that trouble came to is no refuge. */
+const UNSAFE = 10;
+/** The heart of a flood: the history does not say which districts further along went under. */
+const FLOOD_KM = 30;
+/** The heart of a falling mountain of the history's own, which it kills far round. */
+const ROCK_KM = 100;
+
+/** What a chronicle entry says came to its place. The engine's words are the record of what happened. */
+function told(e: ChronicleEvent): Pick<Trouble, 'why' | 'km'> | null {
+  if (e.kind === 'war') {
+    if (/ is sacked by the armies of /.test(e.text)) return { why: 'sack', km: 0 };
+    if (/atomic weapons|The missiles fly/.test(e.text)) return { why: 'ruin', km: 0 };
+    // Not the annexing of what is left, nor a conqueror setting out from their own capital.
+    if (/ goes to war with .+ over |, capital of .+, falls to | conquers the last of | send whole nations to the front| marches into the dry uplands |The machines stop taking orders/.test(e.text)) return { why: 'war', km: 0 };
+  }
+  if (e.kind === 'disaster') {
+    if (/ levels half of /.test(e.text)) return { why: 'ruin', km: 0 };
+    if (/^The sea wall of .+ gives way/.test(e.text)) return { why: 'flood', km: 0 };
+    if (/^A falling mountain strikes near /.test(e.text)) return { why: 'ruin', km: ROCK_KM };
+  }
+  return null;
+}
+
+/** What one of the user's acts brought down on a place. A sea raised everywhere names no district. */
+function wrought(act: ActRecord['act']): Pick<Trouble, 'why' | 'km'> | null {
+  if (act.kind === 'smite') return { why: 'ruin', km: 0 };
+  if (act.kind === 'earthquake') return { why: 'ruin', km: EARTHQUAKE.core };
+  if (act.kind === 'meteor') return { why: 'ruin', km: METEOR[act.size].ruin };
+  if (act.kind === 'supervolcano') return { why: 'ruin', km: SUPERVOLCANO.ruin };
+  if (act.kind === 'deluge') return { why: 'flood', km: FLOOD_KM };
+  return null;
+}
+
+/** Every trouble the history has recorded with a place, in the order it happened. */
+export function troublesOf(events: readonly ChronicleEvent[], acts: readonly ActRecord[] = []): Trouble[] {
+  const done = new Map(acts.map((r) => [r.event, r.act]));
+  const found: Trouble[] = [];
+  for (const e of events) {
+    if (e.cell < 0) continue;
+    const act = done.get(e.id);
+    const what = e.act ? act && wrought(act) : told(e);
+    if (what) found.push({ year: e.year, cell: e.cell, ...what });
+  }
+  return found;
+}
+
+export class Exodus {
+  /** For each district asked about, which of the troubles reach it. */
+  private readonly reaching = new Map<number, number[]>();
+
+  constructor(private readonly earth: Earth, readonly troubles: readonly Trouble[]) {}
+
+  private at(cell: number): number[] {
+    let list = this.reaching.get(cell);
+    if (!list) {
+      list = [];
+      for (let i = 0; i < this.troubles.length; i++) {
+        const t = this.troubles[i];
+        if (t.cell === cell || (t.km > 0 && distanceKm(t.cell, cell) <= t.km)) list.push(i);
+      }
+      this.reaching.set(cell, list);
+    }
+    return list;
+  }
+
+  /** The flights of one household that makes its home at `home` from the year `from` to `until`. */
+  flights(key: number, home: number, from: number, until: number): Move[] {
+    const moves: Move[] = [];
+    let cell = home;
+    let last = -1;
+    for (;;) {
+      const next = this.at(cell).find((i) => i > last && this.troubles[i].year >= from && this.troubles[i].year <= until);
+      if (next === undefined) return moves;
+      last = next;
+      const t = this.troubles[next];
+      const stamp = Math.round(t.year * 16);
+      if (roll(key, t.cell, stamp, 61) >= LEAVE[t.why]) continue;
+      const refuge = this.refuge(next, cell, mix(key, t.cell, stamp, 62));
+      if (refuge < 0) continue;
+      cell = refuge;
+      moves.push({ year: t.year, cell, of: t.cell, why: t.why });
+    }
+  }
+
+  /** The nearest safe land: not reached by this trouble or by one of the last few years. */
+  private refuge(trouble: number, cell: number, key: number): number {
+    const year = this.troubles[trouble].year;
+    for (let ring = 1; ring <= RINGS; ring++) {
+      const safe: number[] = [];
+      for (let dy = -ring; dy <= ring; dy++) {
+        for (let dx = -ring; dx <= ring; dx += Math.abs(dy) === ring ? 1 : 2 * ring) {
+          const c = cellIndex(cellX(cell) + dx, cellY(cell) + dy);
+          if (c < 0 || !(this.earth.flags[c] & Flag.Land) || this.earth.biome[c] === Biome.Ice) continue;
+          if (this.at(c).some((i) => i <= trouble && this.troubles[i].year > year - UNSAFE)) continue;
+          safe.push(c);
+        }
+      }
+      if (safe.length) return safe[key % safe.length];
+    }
+    return -1;
+  }
+}

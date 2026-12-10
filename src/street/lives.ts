@@ -1,9 +1,10 @@
 import { type Earth, Flag } from '../shared/earth.ts';
-import { AROUND, cellIndex, cellX, cellY } from '../shared/grid.ts';
+import { AROUND, cellIndex, cellX, cellY, distanceKm } from '../shared/grid.ts';
 import { familyName, personName } from '../shared/names.ts';
 import { hashString, mix, Rng, roll } from '../shared/rng.ts';
 import { CHILDBEARING_LAST, EARLY_DEATH_SOONEST, EARLY_DEATH_WITHIN, EXTRA_CHILDREN, FATES, LONG_LIFE_CAP, LONG_LIFE_JITTER, LONG_LIFE_YEARS } from '../shared/acts.ts';
-import type { Act, ActRecord, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
+import type { Act, ActRecord, ChronicleEvent, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
+import { Exodus, type Move, RINGS, troublesOf } from './flight.ts';
 
 export interface Identity {
   origin: number;
@@ -26,6 +27,8 @@ export interface Life extends Identity {
   notable?: Notable;
   /** What the user has laid on this life, in the order they did it. Only the fates that took hold. */
   fates?: FateMark[];
+  /** The times they fled war or destruction (see `flight.ts`), oldest first. Absent if never. */
+  moves?: Move[];
 }
 
 /** What the user's fates do to the children of one household, worked out from both parents' lives. */
@@ -65,7 +68,17 @@ export const lifeKey = (seed: number, i: Identity) => mix(seed, i.origin, i.line
 export const isFemale = (member: number, key: number) => member === 1 || (member > 1 && (key & 1) === 0);
 export const ageAt = (p: Life, year: number) => Math.max(0, Math.floor(Math.min(p.death ?? Infinity, year) - p.born));
 export const deadAt = (p: Life, year: number) => p.death !== null && p.death <= year;
-export const livesAt = (p: Life, year: number) => p.notable?.cell ?? (Math.min(year, p.death ?? Infinity) >= p.marriage ? p.adultCell : p.birthCell);
+export function livesAt(p: Life, year: number): number {
+  if (p.notable) return p.notable.cell;
+  const until = Math.min(year, p.death ?? Infinity);
+  // A marriage moves a person to the couple's home, whatever they had fled before it.
+  const wed = p.member < 2 && until >= p.marriage;
+  let cell = wed ? p.adultCell : p.birthCell;
+  for (const m of p.moves ?? []) if (m.year <= until && (!wed || m.year >= p.marriage)) cell = m.cell;
+  return cell;
+}
+/** Where a life has been spent: born, married and fled to. */
+export const dwellings = (p: Life) => [p.birthCell, p.adultCell, ...(p.moves ?? []).map((m) => m.cell)];
 
 /** A reversible pairing lets a child find both parents without keeping a world-sized family tree. */
 export class Families {
@@ -76,10 +89,38 @@ export class Families {
   /** Households one of whose parents was given a fate, and what that does to their children, once worked out. */
   private households = new Map<string, Household | null>();
   /** Which acts the tables above were made from. */
-  signature = '';
+  private actsMark = '';
+  /** The troubles the history has recorded, and each couple's flights from them once worked out. */
+  private exodus: Exodus;
+  private couples = new Map<string, Move[]>();
+  private troubleMark = '';
+  private recalled: { events: readonly ChronicleEvent[]; count: number; acts: number } | null = null;
 
   constructor(seed: string, readonly earth: Earth) {
     this.seed = hashString(seed);
+    this.exodus = new Exodus(earth, []);
+  }
+
+  /** What the lives made here follow from: it changes when the acts or the recorded troubles do. */
+  get signature(): string {
+    return this.actsMark + this.troubleMark;
+  }
+
+  /**
+   * Takes the history's record (`history.events`, with `snapshot.acts` to read the user's own), from
+   * which flight follows. Gives back whether any lives may have changed.
+   */
+  recall(events: readonly ChronicleEvent[], acts: readonly ActRecord[] | undefined): boolean {
+    const last = this.recalled;
+    if (last && last.events === events && last.count === events.length && last.acts === (acts?.length ?? 0)) return false;
+    this.recalled = { events, count: events.length, acts: acts?.length ?? 0 };
+    const troubles = troublesOf(events, acts);
+    const mark = troubles.map((t) => '|' + t.why + t.cell + '.' + t.km + '@' + t.year).join('');
+    if (mark === this.troubleMark) return false;
+    this.troubleMark = mark;
+    this.exodus = new Exodus(this.earth, troubles);
+    this.couples.clear();
+    return true;
   }
 
   private phase(origin: number, line: number) {
@@ -104,6 +145,43 @@ export class Families {
     return land[key % land.length] ?? origin;
   }
 
+  /** The year the couple of a household (named by the husband's line) set up home. */
+  private wedding(origin: number, line: number, generation: number) {
+    return generation * 28 + this.phase(origin, line) + 19 + roll(this.seed, generation, line, origin) * 4;
+  }
+
+  /** The flights of a couple and those at home with them, from their marriage on. */
+  private couple(origin: number, line: number, generation: number): Move[] {
+    const key = this.householdKey(origin, line, generation);
+    let moves = this.couples.get(key);
+    if (!moves) {
+      const from = this.wedding(origin, line, generation);
+      moves = this.exodus.flights(mix(this.seed, origin, line, mix(generation, 77)), this.district(origin, generation, line), from, from + 110);
+      this.couples.set(key, moves);
+    }
+    return moves;
+  }
+
+  /**
+   * Where a life is spent: born where the parents then live, with them until marrying, and then in
+   * the couple's own home. A household flees together.
+   */
+  whereabouts(i: Identity, born: number, death: number): Pick<Life, 'birthCell' | 'adultCell' | 'moves'> {
+    const { origin, generation, line, member } = i;
+    const single = member >= 2;
+    let birthCell = this.district(origin, generation - 1, line);
+    const adult = single ? birthCell : this.district(origin, generation, this.household(i));
+    if (!this.exodus.troubles.length) return { birthCell, adultCell: adult };
+    const wed = single ? Infinity : this.wedding(origin, this.household(i), generation);
+    const moves: Move[] = [];
+    for (const m of this.couple(origin, line, generation - 1)) {
+      if (m.year <= born) birthCell = m.cell;
+      else if (m.year <= death && m.year < wed) moves.push(m);
+    }
+    if (!single) for (const m of this.couple(origin, this.household(i), generation)) if (m.year <= death) moves.push(m);
+    return { birthCell, adultCell: single ? birthCell : adult, ...(moves.length ? { moves } : null) };
+  }
+
   /**
    * Takes the acts of the world (`snapshot.acts`). Everything made after this is the life of the
    * identity under those acts, so the same identity and the same acts are always the same life,
@@ -112,8 +190,8 @@ export class Families {
   use(acts: readonly ActRecord[] | undefined): boolean {
     const list = (acts ?? []).flatMap((r, order) => (r.act.kind === 'fate' ? [{ act: r.act, year: r.year, order }] : []));
     const signature = list.map(({ act, year, order }) => order + ':' + year + ':' + act.fate + ':' + fatedId(act)).join(',');
-    if (signature === this.signature) return false;
-    this.signature = signature;
+    if (signature === this.actsMark) return false;
+    this.actsMark = signature;
     this.fated.clear();
     this.households.clear();
     for (const { act, year, order } of list) {
@@ -205,7 +283,7 @@ export class Families {
     const given = h?.extras[Math.floor(extra / EXTRA_CHILDREN)];
     // Children the user gave the household are born in the years after, never before.
     if (given) born = given.from + 0.75 + (extra % EXTRA_CHILDREN) * 1.5 + roll(key, start, 1) * 0.6;
-    const marriage = start + 19 + roll(this.seed, generation, this.household(i), origin) * 4;
+    const marriage = this.wedding(origin, this.household(i), generation);
     // The two connecting branches represent families with surviving offspring. Side branches
     // include infant deaths and people who never start a household.
     const stratum = (line >>> 8) % 4;
@@ -258,9 +336,7 @@ export class Families {
     const female = isFemale(member, key);
     const name = personName(new Rng(mix(key, 4)), culture, female) + ' ' +
       familyName(new Rng(mix(this.seed, origin, line, culture.id)), culture);
-    const birthCell = this.district(origin, generation - 1, line);
-    const adultCell = member < 2 ? this.district(origin, generation, this.household(i)) : birthCell;
-    const life: Life = { origin, line, generation, member, key, id: lifeId(i), name, female, born, death, marriage, birthCell, adultCell };
+    const life: Life = { origin, line, generation, member, key, id: lifeId(i), name, female, born, death, marriage, ...this.whereabouts(i, born, death) };
     if (held.length) life.fates = held.map(({ fate, year }) => ({ fate, year }));
     return life;
   }
@@ -282,6 +358,8 @@ export class Families {
       adultCell: n.cell,
       notable: n,
     };
+    // Where a notable lives is the engine's too.
+    delete life.moves;
     // Their death is the engine's, and what it says goes; the marks are for their story.
     const marks = this.notableMarks(n.id, n.born, n.died === -1 ? Infinity : n.died);
     if (marks.length) life.fates = marks;
@@ -341,10 +419,13 @@ export class Families {
     for (const n of place.notables) if (n.born <= place.year && (n.died === -1 || n.died > place.year)) people.push(this.notable(n, place.culture));
     const mortality = (80 - place.health.lifeExpectancy) / 17;
     const pressure = Math.max(0, Math.min(3, mortality * .6 + place.health.childMortality * 5 + (place.health.birthsPerWoman - 2) * .2));
+    const lineAt = (origin: number, lane: number) => ((lane >>> 8) * 4 + Math.min(3, Math.floor(pressure + roll(this.seed, origin, lane, 7)))) * 256 + lane % 256;
+    const arrived = this.arrivals(place, count, lineAt);
+    const listed = new Set(arrived.map((p) => p.id));
+    people.push(...arrived);
     for (let lane = 0; people.length < count; lane++) {
       const origin = origins[lane % 5 === 4 ? 1 + (lane % Math.max(1, origins.length - 1)) : 0] ?? place.cell;
-      const stratum = Math.min(3, Math.floor(pressure + roll(this.seed, origin, lane, 7)));
-      const line = ((lane >>> 8) * 4 + stratum) * 256 + lane % 256;
+      const line = lineAt(origin, lane);
       const newest = this.generation(origin, line, place.year);
       for (let generation = newest; generation >= newest - 4 && people.length < count; generation--) {
         const id = { origin, line, generation, member: 0 };
@@ -354,10 +435,47 @@ export class Families {
         if (roll(this.seed, origin, line, generation) < 1 - 1 / (1 + growth * generationsBack)) continue;
         for (let member = 0; member < this.members(id) && people.length < count; member++) {
           const p = this.make({ ...id, member }, place.culture);
-          if (p.born <= place.year && !deadAt(p, place.year) && livesAt(p, place.year) === place.cell && this.present(p) && this.fathered(p, place.culture)) people.push(p);
+          if (!listed.has(p.id) && p.born <= place.year && !deadAt(p, place.year) && livesAt(p, place.year) === place.cell && this.present(p) && this.fathered(p, place.culture)) people.push(p);
         }
       }
     }
     return people.slice(0, count);
+  }
+
+  /**
+   * Those who fled to a district from somewhere near. The usual round of households passes most of
+   * them by, so the households of the places trouble came to are looked through for them.
+   */
+  private arrivals(place: PlaceContext, count: number, lineAt: (origin: number, lane: number) => number): Life[] {
+    const { cell, year } = place;
+    const struck = new Set<number>();
+    for (let i = this.exodus.troubles.length - 1; i >= 0 && struck.size < 6; i--) {
+      const t = this.exodus.troubles[i];
+      if (t.year > year || t.year < year - 90 || t.cell === cell) continue;
+      // A district is at most about 30 km across.
+      if (distanceKm(t.cell, cell) <= t.km + RINGS * 30) struck.add(t.cell);
+    }
+    const found: Life[] = [];
+    const most = Math.ceil(count / 4);
+    for (const origin of struck) {
+      for (let lane = 0; lane < Math.min(count, 320) && found.length < most; lane++) {
+        const line = lineAt(origin, lane);
+        const newest = this.generation(origin, line, year);
+        for (let generation = newest; generation >= newest - 3; generation--) {
+          const id = { origin, line, generation, member: 0 };
+          for (let member = 0; member < this.members(id) && found.length < most; member++) {
+            const one = { ...id, member };
+            const { born, death } = this.numbers(one);
+            if (born > year || death <= year) continue;
+            const where = this.whereabouts(one, born, death);
+            // Only those who got here by fleeing: the rest are met in the usual round.
+            if (!where.moves && where.birthCell === this.district(origin, generation - 1, line)) continue;
+            const p = this.make(one, place.culture);
+            if (livesAt(p, year) === cell && this.present(p) && this.fathered(p, place.culture)) found.push(p);
+          }
+        }
+      }
+    }
+    return found;
   }
 }

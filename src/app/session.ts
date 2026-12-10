@@ -247,15 +247,19 @@ export class Session {
   /** How many acts the followed lives were last brought into line with. */
   private alignedActs = -1;
 
-  /** Brings the followed people into line with the acts of this world (a fate changes a life). */
+  /** Brings the followed people into line with this world: a fate changes a life, and war sends people from home. */
   private alignPeople(): void {
     this.alignedActs = this.live.acts?.length ?? 0;
-    alignRegister(this.register, this.shell.earth, this.live.acts);
+    alignRegister(this.register, this.shell.earth, this.live.acts, this.history.events);
   }
 
   /** Ages and deaths in the list of followed people go by the world's date, and a notable's by the engine's word. */
   private datePeople(): void {
     dateRegister(this.register, this.live.year);
+    this.askAfter();
+  }
+
+  private askAfter(): void {
     askAfterNotables(this.register, this.history).catch((error: unknown) => {
       if (!this.closed) console.error(error);
     });
@@ -267,7 +271,9 @@ export class Session {
       this.live = update.snapshot;
       if ((this.live.acts?.length ?? 0) !== this.alignedActs) this.alignPeople();
       if (this.keyframes.due(this.live.year)) this.keepFrame();
+      // A notable's death is news wherever the user is.
       if (this.sheet === 'people') this.datePeople();
+      else this.askAfter();
       if (!this.replay) {
         this.show(this.live);
         this.refreshPlace();
@@ -276,6 +282,7 @@ export class Session {
       this.world.emit();
     }
     if (update.events?.length) {
+      this.alignPeople();
       this.absorb(update.events, true);
       this.chronicle.emit();
     }
@@ -995,9 +1002,15 @@ export class Session {
   /** Flies to a person followed before, wherever their life has taken them. */
   seek(id: string): void {
     // Someone this world does not know cannot be visited, and nothing is held for it.
-    if (!this.register.followed().some((p) => p.id === id)) return;
+    if (!this.register.followed().some((p) => p.id === id) && this.near.following?.p.id !== id) return;
     this.setOut();
     void this.near.seek(id);
+  }
+
+  /** Follows the child of someone followed, wherever they live. */
+  carryOn(id: string): void {
+    this.setOut();
+    void this.near.carryOn(id);
   }
 
   /** Picks a peopled place anywhere, flies there and follows someone. */

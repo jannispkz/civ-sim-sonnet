@@ -61,14 +61,44 @@ export function NearBar({ session }: { session: Session }) {
 
 export function NearNews({ session }: { session: Session }) {
   useStore(session.near);
-  const notices = session.near.notices;
+  const near = session.near;
+  const notices = near.notices;
   if (!notices.length) return null;
+  const go = (id: number, there: () => void) => {
+    near.dismiss(id);
+    there();
+  };
   return (
-    <ol class="near-news" aria-live="polite" aria-label="News from near here">
+    <ol class="near-news" aria-live="polite" aria-label="News">
       {notices.map((n) => (
-        <li key={n.id} class="panel">
+        <li key={n.id} class={n.person || n.others ? 'panel followed-news' : 'panel'}>
           <time>{formatYear(n.year)}</time>
-          <span>{n.text}</span>
+          {n.person ? (
+            <button class="news-go" title="Go to them" onClick={() => go(n.id, () => session.seek(n.person!))}>
+              {n.text}
+            </button>
+          ) : n.others ? (
+            <button class="news-go" title="See the people you follow" onClick={() => go(n.id, () => session.sheet !== 'people' && session.openSheet('people'))}>
+              {n.text}
+            </button>
+          ) : (
+            <span>{n.text}</span>
+          )}
+          {(n.person || n.others) && (
+            <button class="quiet small news-close" aria-label="Dismiss" onClick={() => near.dismiss(n.id)}>
+              ×
+            </button>
+          )}
+          {n.heirs && (
+            <div class="news-heirs">
+              {n.heirs.map((heir, i) => (
+                <button key={heir.id} class={i ? 'quiet small' : 'primary small'} onClick={() => go(n.id, () => session.carryOn(heir.id))}>
+                  {i ? '' : 'Carry on with '}
+                  {heir.name.split(' ')[0]}, {heir.age}
+                </button>
+              ))}
+            </div>
+          )}
         </li>
       ))}
     </ol>

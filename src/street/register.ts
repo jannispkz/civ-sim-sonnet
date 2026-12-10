@@ -2,8 +2,8 @@ import type { Earth } from '../shared/earth.ts';
 import type { CreateRegister, FollowedPerson, Register } from '../shared/street.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
-import type { ActRecord, CultureInfo, FateMark, HistoryClient, Notable, PlaceContext } from '../shared/world.ts';
-import { ageAt, deadAt, Families, isFemale, type Life, lifeId, lifeKey, livesAt } from './lives.ts';
+import type { ActRecord, ChronicleEvent, CultureInfo, FateMark, HistoryClient, Notable, PlaceContext } from '../shared/world.ts';
+import { ageAt, deadAt, dwellings, Families, isFemale, type Life, lifeId, lifeKey, livesAt } from './lives.ts';
 import { occupation } from './work.ts';
 
 interface Entry {
@@ -45,6 +45,8 @@ interface Save {
   names: string[];
   people: Row[];
   cultures: CultureInfo[];
+  /** For each followed life, what of it the user has already been told or was past when they followed. */
+  told?: [id: string, moments: [key: string, year: number][]][];
 }
 export class StreetRegister implements Register {
   private people = new Map<string, Entry>();
@@ -52,6 +54,7 @@ export class StreetRegister implements Register {
   private districts = new Map<number, Set<Entry>>();
   private cultures = new Map<number, CultureInfo>();
   private marks = new Set<string>();
+  private told = new Map<string, Map<string, number>>();
   private listeners = new Set<() => void>();
   private year = -Infinity;
   /** The acts the lives here were last brought into line with, or null before the first time. */
@@ -81,6 +84,7 @@ export class StreetRegister implements Register {
     }
     for (const c of data.cultures) this.cultures.set(c.id, c);
     this.marks = new Set(data.following);
+    this.told = new Map((data.told ?? []).map(([id, moments]) => [id, new Map(moments)]));
   }
   get(id: string) {
     return this.people.get(this.aliases.get(id) ?? id)?.p;
@@ -88,16 +92,21 @@ export class StreetRegister implements Register {
   lastWork(p: Life) {
     return this.people.get(p.id)?.work;
   }
+  cultureOf(p: Life) {
+    return this.cultures.get(this.people.get(p.id)?.culture ?? -1);
+  }
   culture(p: Life, fallback: CultureInfo) {
-    return this.cultures.get(this.people.get(p.id)?.culture ?? -1) ?? fallback;
+    return this.cultureOf(p) ?? fallback;
   }
   followed(): FollowedPerson[] {
     return [...this.marks].map((id) => {
       const { p, work, place, namedCell } = this.people.get(id)!;
       const cell = livesAt(p, this.year);
+      const fled = p.moves?.some((m) => m.cell === cell && m.year <= this.year);
+      const where = cell === namedCell ? place : fled ? 'fled' : namedCell < 0 ? '' : 'moved away';
       const note = deadAt(p, this.year)
         ? 'Died in ' + formatYear(p.death!)
-        : [work, ageAt(p, this.year), cell === namedCell ? place : 'moved away'].filter((v) => v !== '').join(', ');
+        : [work, ageAt(p, this.year), where].filter((v) => v !== '').join(', ');
       return { id, name: p.name, born: p.born, died: deadAt(p, this.year) ? p.death! : -1, cell, note };
     });
   }
@@ -111,7 +120,45 @@ export class StreetRegister implements Register {
     for (const fn of this.listeners) fn();
   }
   forget(id: string) {
+    this.told.delete(id);
     if (this.marks.delete(id)) this.emit();
+  }
+  /** The lives of the people followed. */
+  watched(): Life[] {
+    return [...this.marks].map((id) => this.people.get(id)!.p);
+  }
+  /** Keeps someone met through their family, without following them, with the family's culture. */
+  know(p: Life, culture: CultureInfo): Life {
+    let entry = this.people.get(this.aliases.get(p.id) ?? p.id);
+    if (!entry) {
+      this.cultures.set(culture.id, culture);
+      entry = { p, culture: culture.id, work: '', place: '', namedCell: -1 };
+      this.people.set(p.id, entry);
+      this.index(entry);
+    }
+    return entry.p;
+  }
+  /** Follows someone already known here. */
+  follow(id: string) {
+    const known = this.aliases.get(id) ?? id;
+    if (!this.people.has(known) || this.marks.has(known)) return;
+    this.marks.add(known);
+    this.emit();
+  }
+  /**
+   * Of the moments of a followed life, those the user has not heard of, which are then heard of. The
+   * first time of asking, everything is what had happened before they were followed: none of it is news.
+   */
+  unheard<T extends { key: string; year: number }>(id: string, moments: readonly T[]): T[] {
+    let heard = this.told.get(id);
+    const first = !heard;
+    if (!heard) this.told.set(id, (heard = new Map()));
+    const fresh = moments.filter((m) => !heard.has(m.key));
+    // A person lives in one place at a time: moving back is news again.
+    if (fresh.some((m) => m.key.startsWith('g:'))) for (const key of [...heard.keys()]) if (key.startsWith('g:')) heard.delete(key);
+    for (const m of fresh) heard.set(m.key, m.year);
+    if (first || fresh.length) this.emit();
+    return first ? [] : fresh;
   }
   serialize() {
     const names: string[] = [], indices = new Map<string, number>();
@@ -155,11 +202,12 @@ export class StreetRegister implements Register {
         names,
         people,
         cultures: [...this.cultures.values()],
+        ...(this.told.size ? { told: Array.from(this.told, ([id, moments]) => [id, [...moments]]) as Save['told'] } : null),
       } satisfies Save,
     );
   }
   /**
-   * Brings the lives of the people kept here into line with the acts of the world (see `Families.use`),
+   * Brings the lives of the people kept here into line with the world (see `Families.use` and `recall`),
    * so that a followed person's death, children and story are what the acts say whatever the register
    * remembered: after the user has done something, after a world is loaded, or in a world that
    * branched from before an act. Does nothing again until the acts change.
@@ -185,24 +233,37 @@ export class StreetRegister implements Register {
       if (!families.exists(p)) {
         this.people.delete(id);
         this.marks.delete(id);
-        for (const cell of [p.birthCell, p.adultCell]) this.districts.get(cell)?.delete(entry);
+        this.told.delete(id);
+        for (const cell of dwellings(p)) this.districts.get(cell)?.delete(entry);
         changed = true;
         continue;
       }
-      if (!p.fates && !families.touches(p)) continue;
-      const fresh = families.make(p, culture);
-      if (fresh.death !== p.death || fresh.born !== p.born || JSON.stringify(fresh.fates ?? []) !== JSON.stringify(p.fates ?? [])) {
-        p.death = fresh.death;
-        p.born = fresh.born;
-        if (fresh.fates) p.fates = fresh.fates;
-        else delete p.fates;
+      if (p.fates || families.touches(p)) {
+        const fresh = families.make(p, culture);
+        if (fresh.death !== p.death || fresh.born !== p.born || JSON.stringify(fresh.fates ?? []) !== JSON.stringify(p.fates ?? [])) {
+          p.death = fresh.death;
+          p.born = fresh.born;
+          if (fresh.fates) p.fates = fresh.fates;
+          else delete p.fates;
+          changed = true;
+        }
+      }
+      // And where it was spent, which follows from the troubles the world has recorded.
+      const where = families.whereabouts(p, p.born, p.death ?? Infinity);
+      if (where.birthCell !== p.birthCell || where.adultCell !== p.adultCell || JSON.stringify(where.moves ?? []) !== JSON.stringify(p.moves ?? [])) {
+        for (const cell of dwellings(p)) this.districts.get(cell)?.delete(entry);
+        p.birthCell = where.birthCell;
+        p.adultCell = where.adultCell;
+        if (where.moves) p.moves = where.moves;
+        else delete p.moves;
+        this.index(entry);
         changed = true;
       }
     }
     if (changed) this.emit();
   }
   private index(entry: Entry) {
-    for (const cell of [entry.p.birthCell, entry.p.adultCell]) {
+    for (const cell of dwellings(entry.p)) {
       let set = this.districts.get(cell);
       if (!set) {
         set = new Set();
@@ -282,15 +343,27 @@ export class StreetRegister implements Register {
 export const createRegister: CreateRegister = (seed, saved) => new StreetRegister(seed, saved);
 
 /**
- * Brings the lives a register keeps into line with the acts of the world it belongs to, so that the
- * list of followed people shows what that world holds: a branch from before a fate has the life as
+ * Brings the lives a register keeps into line with the world it belongs to, so that the list of
+ * followed people shows what that world holds: a branch from before a fate or a war has the life as
  * it was, and one from after has it changed. Cheap when nothing has changed since the last time.
  */
-export function alignRegister(register: Register, earth: Earth, acts: readonly ActRecord[] | undefined) {
+export function alignRegister(register: Register, earth: Earth, acts: readonly ActRecord[] | undefined, events: readonly ChronicleEvent[] = []) {
   if (!(register instanceof StreetRegister)) return;
   const families = new Families(register.seed, earth);
   families.use(acts);
+  families.recall(events, acts);
   register.reconcile(families);
+}
+
+/**
+ * A register for a branch made at a year: what was told of the followed from that year on has not
+ * happened there yet, and is news again when it does.
+ */
+export function branchRegister(saved: string, year: number): string {
+  const data: Save = JSON.parse(saved);
+  if (!data.told) return saved;
+  data.told = data.told.map(([id, moments]) => [id, moments.filter(([, at]) => at < year)]);
+  return JSON.stringify(data);
 }
 
 /** Updates the age and whereabouts shown in the map's followed list while history runs outside the street. */

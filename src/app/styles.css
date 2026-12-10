@@ -587,6 +587,36 @@ button.link:hover:not(:disabled) {
   color: var(--gold);
   white-space: nowrap;
 }
+.near-news li.followed-news {
+  flex-wrap: wrap;
+  border-color: var(--gold);
+}
+.near-news .news-go {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.near-news .news-go:hover {
+  text-decoration: underline;
+}
+.near-news .news-close {
+  align-self: flex-start;
+  min-height: 0;
+  padding: 0 4px;
+  line-height: 1.2;
+}
+.news-heirs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex-basis: 100%;
+}
 
 @keyframes arrive {
   from {

@@ -38,6 +38,9 @@ Keep zooming into a peopled place and little houses and people appear on the map
 you come closer. Drag from town to town across the country. Click anyone and follow them through the
 day: sleep, meals, the walk or the train to work, the market, the evening at home.
 
+Stay with them for years. Wherever you are, Hearth tells you when someone you follow marries, has a
+child, flees a war or a disaster, or dies, and then you can carry on with their child.
+
 <table>
   <tr>
     <td width="50%"><img src="docs/images/street-medieval.webp" alt="Domed houses and market stalls, following a potter at work"></td>
