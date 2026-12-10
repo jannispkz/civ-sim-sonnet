@@ -131,7 +131,7 @@ export class Session {
   private lastPace: Pace = 'watch';
   private paceBeforeReplay: Pace = 'paused';
   private savedYear = NaN;
-  private saveRun: Promise<void> | null = null;
+  private saveRun: Promise<boolean> | null = null;
   /** The latest year of the checkpoints handed over so far. */
   private handedUpTo = -Infinity;
   private placeAskedAt = 0;
@@ -957,15 +957,15 @@ export class Session {
     return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now(), ...(this.parent ? { parent: this.parent } : null) };
   }
 
-  /** Everything about the world as it is now is in the vault. */
-  get stored(): boolean {
-    return this.savedYear === this.live.year;
-  }
-
-  /** Writes the world to the vault if anything changed since the last time. Waits for a save already under way. */
-  async save(force = false): Promise<void> {
+  /**
+   * Writes the world to the vault if anything changed since the last time. Waits for a save already
+   * under way. Gives back whether the vault holds it, though the world may have moved on a little
+   * while it was being written.
+   */
+  async save(force = false): Promise<boolean> {
     while (this.saveRun) await this.saveRun;
-    if (this.closed || (!force && this.savedYear === this.live.year)) return;
+    if (this.closed) return false;
+    if (!force && this.savedYear === this.live.year) return true;
     this.saving = true;
     this.ui.emit();
     this.saveRun = this.write().finally(() => {
@@ -973,10 +973,10 @@ export class Session {
       this.saveRun = null;
       this.ui.emit();
     });
-    await this.saveRun;
+    return this.saveRun;
   }
 
-  private async write(): Promise<void> {
+  private async write(): Promise<boolean> {
     try {
       const year = this.live.year;
       const history = await this.history.save();
@@ -1003,8 +1003,10 @@ export class Session {
       }
       this.savedYear = year;
       this.savedAt = meta.savedAt;
+      return true;
     } catch (error) {
       console.warn('The world could not be saved.', error);
+      return false;
     }
   }
 

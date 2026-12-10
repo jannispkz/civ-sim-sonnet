@@ -379,6 +379,17 @@ describe('the atlas interface', () => {
     expect(session().live.year).toBe(year + 20);
     await session().save();
     expect((await vault.list())[0].year).toBe(year + 20);
+
+    // The world can move on a little while it is being written. That is still a save, so a branch can be made from it.
+    const history = session().history;
+    const write = history.save.bind(history);
+    history.save = async () => {
+      const bytes = await write();
+      await history.advanceTo(session().live.year + 5);
+      return bytes;
+    };
+    expect(await session().save(true)).toBe(true);
+    history.save = write;
   }, 60_000);
 
   test('shows the card about today once, and never over a street', () => {

@@ -129,8 +129,7 @@ async function makeBranch(shell: Shell, parent: Session, year: number, exact: Ch
     if (!from) throw new Error('This world has no moment saved that early.');
     report(shell, `Going back to ${formatYear(year)}`);
     // The world it comes from is kept as it is before anything is made from it.
-    await parent.save(true);
-    if (!parent.stored) throw new Error('The world could not be saved first, so nothing has been made from it.');
+    if (!(await parent.save(true))) throw new Error('The world could not be saved first, so nothing has been made from it.');
     client = await shell.sources.createHistoryClient({ seed: parent.seed, saved: await unpack(shell, from) });
     const running = client;
     const stop = running.subscribe((update) => report(shell, `Going back to ${formatYear(year)}`, Math.min(1, Math.max(0, (update.status.year - from.year) / Math.max(1, year - from.year)))));
