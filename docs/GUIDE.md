@@ -104,6 +104,15 @@ hand) until there are motors, boats are of their age and stay in while the water
 graze by the pens and fields, and the smoke from hearths, kilns, forges and works follows the season
 and the hour.
 
+War can be watched. A town an army has just taken or reached shows the fight for it: the camp on the
+side the army really marched from, ranks coming up, defenders on the walls or behind barricades,
+volleys of arrows, muskets, shells or whatever the age fires, houses burning, people indoors or
+leaving by the far roads with what they can carry. Later the army is seen in the streets, and for
+some years its new masters keep patrols and banners there. A town of a country at war that is not
+yet in it has a watch posted, drill in the square and, where the front is near, columns marching
+towards it. Soldiers wear their state's colour (the town's own go in slate where the two colours are
+alike). All of it follows the history's record of wars and battles and changes nothing in it.
+
 ### What you hear
 
 Sound starts with your first click or key. `M` or the speaker button turns it off, the slider beside
@@ -116,6 +125,9 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
   and rain, thunder and snow with the weather.
 - Following someone, you hear their footsteps (earth, stone, paving, snow, planks) and what they are
   doing. Everything else is muffled as if under water, and comes back when you drag away.
+- A town under attack rings its bell or winds its siren, the market falls silent, and each volley is
+  heard where and when it is seen. A front that is only near is a dull thudding (or distant drums)
+  from the side it lies on.
 - Higher up the town fades out until only a soft wind is left. Paused, nobody walks or works. While
   the years race, nobody is followed by ear.
 - Each god power has a sound of its own.

@@ -9,7 +9,7 @@
 import { recipe, type SoundName } from './bank.ts';
 import type { Buffers } from './buffers.ts';
 import { type Rand, seeded } from './dsp.ts';
-import type { Bed, Emitter, Scape, Steps } from './scape.ts';
+import type { Bed, Due, Emitter, Scape, Steps } from './scape.ts';
 
 /** Seconds ahead that single sounds are booked, to ride over a late frame. */
 const AHEAD = 0.3;
@@ -61,6 +61,8 @@ export class Engine {
   private readonly echoes: Record<Bus, AudioNode>;
   private readonly beds = new Map<string, Playing>();
   private readonly timers = new Map<string, number>();
+  /** Volleys already booked, and when each may be forgotten. */
+  private readonly booked = new Map<number, number>();
   private busy: Record<Bus, number[]> = { world: [], person: [] };
   private readonly random = seeded(4271);
   private under = 0;
@@ -175,6 +177,9 @@ export class Engine {
     for (const e of scape.person?.emitters ?? []) this.schedule('person', e, now, live);
     for (const key of this.timers.keys()) if (!live.has(key)) this.timers.delete(key);
 
+    for (const [key, until] of this.booked) if (until < now) this.booked.delete(key);
+    for (const due of scape.shots ?? []) this.volley(due, now);
+
     this.walk(scape.person?.steps ?? null, now);
   }
 
@@ -266,6 +271,23 @@ export class Engine {
     if (end === null) return;
     voices.push(end);
     this.played[bus]++;
+  }
+
+  /** A sound with a moment of its own: played once, however often it is asked for. */
+  private volley(due: Due, now: number): void {
+    if (this.booked.has(due.key)) return;
+    const voices = (this.busy.world = this.busy.world.filter((end) => end > now));
+    if (voices.length >= MOST_WORLD) {
+      this.played.dropped++;
+      return;
+    }
+    const what = recipe(due.sound);
+    const pitch = 1 + (this.random() - 0.5) * 2 * (what.jitter ?? 0);
+    const end = this.start('world', due.sound, now + due.in, what.gain * due.gain * (0.8 + this.random() * 0.2), due.pan, pitch, due.gain);
+    if (end === null) return;
+    this.booked.set(due.key, now + due.in + 2);
+    voices.push(end);
+    this.played.world++;
   }
 
   /** Plays one sound once. Returns when it will be over, or null if it is not made yet. */

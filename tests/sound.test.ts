@@ -15,6 +15,10 @@ import { position } from '../src/street/day.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { createRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
+import { Siege } from '../src/street/siege.ts';
+import type { WarAt } from '../src/street/warfare.ts';
+import { armsOf } from '../src/shared/war.ts';
+import { warShots } from '../src/sound/war.ts';
 
 const earth = readEarth();
 
@@ -94,12 +98,21 @@ describe('what a town sounds like', () => {
 
   test('war sounds like the weapons of its age', () => {
     const war = { strife: { war: true, plague: false, famine: false } };
-    const old = overADay(medieval(war));
+    /** The town with an army before it. */
+    const besieged = (stage: Stage) => {
+      const info: WarAt = { mode: 'storm', arms: armsOf(stage.place.techniques), bearing: 1, foe: { id: 2, name: 'Foe', hue: 10 }, own: { id: 1, name: 'Own', hue: 200 }, enemies: 1, frontKm: 20, key: 7 };
+      stage.war = new Siege(info, stage.ground);
+      const sounds = overADay(stage);
+      for (let t = 0; t < 40; t += 0.25) for (const shot of warShots(stage.war, { minute: 600, paused: false, lapse: false, warTime: t })) sounds.add(shot.sound);
+      return sounds;
+    };
+    const old = besieged(medieval(war));
     expect(old).toContain('warDrum');
     expect(old).toContain('clash');
     expect(old.has('cannon')).toBe(false);
-    expect(overADay(medieval({ ...war, techniques: upTo('printing') }))).toContain('musket');
-    const modern = overADay(stageOf(5, war));
+    expect(besieged(medieval({ ...war, techniques: upTo('printing') }))).toContain('volley');
+    const modern = besieged(stageOf(5, war));
+    expect(modern).toContain('siren');
     expect(modern).toContain('gunfire');
     expect(modern.has('clash')).toBe(false);
   });

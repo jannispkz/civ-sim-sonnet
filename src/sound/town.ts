@@ -10,6 +10,7 @@ import type { Stage } from '../street/stage.ts';
 import type { Technique } from '../shared/world.ts';
 import type { SoundName } from './bank.ts';
 import { clamp01, smooth } from './dsp.ts';
+import { fighting, warSources } from './war.ts';
 
 /** Art pixels from the town's anchor, and how much of the sound is there. */
 export type Place = readonly [x: number, y: number, weight: number];
@@ -30,6 +31,8 @@ export interface Clock {
   paused: boolean;
   /** Years are racing by. */
   lapse: boolean;
+  /** Seconds on the clock the town's war is drawn by. */
+  warTime?: number;
 }
 
 /** What stands in a town that can be heard, found once for each time it is built. */
@@ -155,6 +158,9 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   const night = 1 - day;
   const dawn = clock.lapse ? 0 : smooth(weather.dawn - 60, weather.dawn - 10, m) * (1 - smooth(weather.dawn + 60, weather.dawn + 160, m));
   const { plague, famine, war } = place.strife;
+  // The war as it is drawn, if it is: and whether it is being fought here and now.
+  const siege = stage.war;
+  const battle = fighting(siege);
   const ruined = ground.ruined;
   const alive = !ruined && place.population > 0;
   const metal = has('copper') || has('bronze') || has('iron');
@@ -171,7 +177,8 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   const props = here.props;
 
   // People: as many voices as there are people about.
-  const people = bustle(stage.walkers);
+  // Those who have taken shelter are not heard in the street.
+  const people = bustle(battle ? stage.walkers.filter((w) => !siege!.shelters(w.p.key, w.u, w.v)) : stage.walkers);
   const spirit = (plague || famine ? 0.55 : 1) * (ruined ? 0.2 : 1) * (clock.paused ? 0.35 : 1) * (weather.sky === 'Rain' || weather.sky === 'Snow' ? 0.65 : 1);
   if (people.out > 0) {
     for (const knot of people.knots) {
@@ -181,14 +188,14 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     const every = Math.max(0.55, 11 / Math.sqrt(people.out));
     if (moving) {
       now('talk', spots, every / spirit, ruined ? 0.4 : 1);
-      now('laugh', spots, (every * 12) / spirit, alive && !war && !plague && !famine ? 0.8 : 0);
+      now('laugh', spots, (every * 12) / spirit, alive && !war && !siege && !plague && !famine ? 0.8 : 0);
       const young = people.knots.filter((k) => k.children > 0).map((k) => [k.x, k.y, k.children] as Place);
       now('childTalk', young, every * 4, 0.9);
       // Feet on the street, from those passing near.
       now(ground.paved || ground.modern ? 'stepStone' : 'stepEarth', spots, Math.max(0.22, 5 / Math.sqrt(people.out)), 0.45);
     }
   }
-  if (moving) {
+  if (moving && !battle) {
     for (const [sound, at] of people.working) {
       const n = at.reduce((sum, p) => sum + p[2], 0);
       now(sound, at, Math.max(1.4, 12 / Math.sqrt(n)), 0.8 * hours);
@@ -201,8 +208,8 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     const markets = few(props.get('market'), 3);
     const trade = hours * spirit * clamp01(0.35 + Math.sqrt(people.out / 150));
     // Where there are motors the stalls are only one noise among many.
-    loop('market', markets, ground.modern ? trade * 0.65 : trade);
-    if (moving) {
+    loop('market', markets, battle ? 0 : ground.modern ? trade * 0.65 : trade);
+    if (moving && !battle) {
       now('vendor', markets, 7, war || plague ? 0.2 : trade);
       now('coins', markets, 6, trade * 0.8);
     }
@@ -210,9 +217,9 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     const works = few(props.get('factory'), 5);
     loop(electric ? 'machines' : 'steamWorks', works, (0.25 + 0.65 * hours) * (clock.paused ? 0 : 1));
     // The smith, where there is metal and no factory has taken the work.
-    if (moving && metal && !ground.industrial && !ground.camp) now('anvil', here.workshops.slice(0, 2), 4.5, hours);
+    if (moving && !battle && metal && !ground.industrial && !ground.camp) now('anvil', here.workshops.slice(0, 2), 4.5, hours);
     if (has('watermill') && ground.water && !ground.industrial && moving) loop('watermill', here.water.slice(0, 1), 0.85);
-    if (moving) {
+    if (moving && !battle) {
       now('well', few(props.get('well'), 2), 13, 0.9 * day + 0.1);
       now('childTalk', few(props.get('school'), 3), 6, hours);
       now('pick', few(props.get('mine'), 3), 2.6, hours);
@@ -223,7 +230,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   // Temples and shrines.
   const temples = few(props.get('temple'), 2);
   const shrines = few(props.get('shrine'), 2);
-  if (alive && moving) {
+  if (alive && moving && !battle) {
     // Morning, noon and evening are rung; between them now and then.
     const hour = clock.lapse ? 60 : Math.min(Math.abs(m - weather.dawn - 30), Math.abs(m - 720), Math.abs(m - weather.dusk));
     const rung = hour < 40 ? 12 : 42;
@@ -252,7 +259,8 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   }
 
   // On the roads: hooves and wheels until there are motors, each heard from where it has got to.
-  if (alive && moving) {
+  // Nobody drives or rows through a battle.
+  if (alive && moving && !battle) {
     const out = new Map<SoundName, Place[]>();
     for (const rig of rigs(ground, weather, m)) {
       const sound: SoundName = rig.kind !== 'cart' ? rig.kind : rig.beast === 'horse' || rig.beast === 'donkey' ? 'cartHorse' : 'cartOx';
@@ -265,7 +273,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   }
 
   // Motors, only where they exist.
-  if (alive && place.has.car > 0 && place.transport.road) {
+  if (alive && !battle && place.has.car > 0 && place.transport.road) {
     const cars = place.has.car;
     const busy = (0.3 + 0.7 * day) * (clock.paused ? 0 : 1);
     loop('traffic', here.streets.slice(0, 6), Math.min(1, cars * 1.3) * busy);
@@ -276,7 +284,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
       if (!quiet && cars > 0.15) now('carHorn', here.streets, 26, day);
     }
   }
-  if (alive && place.transport.rail && moving) {
+  if (alive && !battle && place.transport.rail && moving) {
     const steam = !electric;
     const sound: SoundName = steam ? 'railSteam' : 'railElectric';
     // The trains drawn on the map, heard where they are.
@@ -295,7 +303,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     const station = few(props.get('station'), 1);
     now(steam ? 'whistle' : 'stationChime', station.length ? station : [here.centre], 24, 0.8, 2);
   }
-  if (alive && moving) {
+  if (alive && moving && !battle) {
     if (place.transport.airport && has('flight')) now('plane', [here.centre], 26, 0.8, 3);
     const robots = ground.future.has('robotics');
     if (robots || has('ai')) now('drone', here.streets, robots ? 4 : 16, 0.9);
@@ -306,7 +314,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   // The waterside.
   const docks = few(props.get('dock'), 4);
   if (!ruined) loop('harbour', docks, 0.8);
-  if (alive && moving) {
+  if (alive && moving && !battle) {
     // Those moored by the docks, and those under way.
     const under = boats(ground, weather, m);
     const where = (...kinds: string[]): Place[] => under.filter((b) => kinds.includes(b.craft) && b.alpha > 0.5).map((b) => [b.x, b.y, 1]);
@@ -320,26 +328,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   }
 
   // Trouble.
-  if (war && alive) {
-    const edge = ground.radius * 14 + 120;
-    const around: Place[] = [[edge, -edge / 3, 1], [-edge, edge / 4, 1], [edge / 5, -edge / 2, 1]];
-    loop('unrest', [around[0], around[1]], 0.7 * (clock.paused ? 0.3 : 1), 2);
-    if (moving) {
-      if (has('flight')) {
-        now('cannon', around, 6, 0.8, 4);
-        now('gunfire', around, 5, 0.9, 3);
-      } else if (has('gunpowder')) {
-        now('cannon', around, 11, 0.9, 4);
-        now('musket', around, 4, 0.9, 3);
-        now('warDrum', around, 13, 0.7, 3);
-      } else {
-        if (metal) now('clash', around, 3.5, 1, 2);
-        now('warDrum', around, 8, 0.9, 3);
-        now('warHorn', around, 19, 0.8, 3);
-      }
-      now('shout', around, 5, 0.8, 2);
-    }
-  }
+  if (siege && alive) found.push(...warSources(siege, clock, { centre: here.centre, temples, electric: place.has.electricity > 0.1, metal, day }));
   if (plague && alive && moving) {
     now('cough', here.streets, 3.2, 1);
     if (metal) now('toll', temples.length ? temples : [here.centre], 17, 0.8, 2.4);
