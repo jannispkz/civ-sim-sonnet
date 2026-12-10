@@ -17,12 +17,13 @@ import type { ActResult, CityInfo, FateKind, HistoryClient, PlaceContext, WorldS
 import { Countryside, type Sprawl } from './countryside.ts';
 import { planDay, position, type Walker } from './day.ts';
 import { PLAN_NAMES } from './layout.ts';
-import { ageAt, deadAt, Families, type Life, livesAt } from './lives.ts';
+import { deadAt, Families, type Life, livesAt } from './lives.ts';
 import { LANDMARK_NAMES } from './monuments.ts';
 import { pastOf, townLine, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
 import { TownArt } from './renderer.ts';
 import { Stage } from './stage.ts';
+import { type Notice, Tidings } from './tidings.ts';
 import { canvas } from './terrain.ts';
 import { nextTarget, SPEEDS, stepAt, yearsPerSecond } from './time.ts';
 
@@ -82,12 +83,7 @@ interface Town {
   used: number;
 }
 
-export interface Notice {
-  id: number;
-  year: number;
-  text: string;
-  until: number;
-}
+export type { Notice };
 
 export interface Caption {
   title: string;
@@ -167,7 +163,8 @@ export class NearView {
   private spoke = 0;
   private advancing = false;
   private read: number;
-  private fate = '';
+  /** News of the people followed (see `tidings.ts`). */
+  private readonly tidings = new Tidings((cell) => this.host.cityAt(cell)?.name ?? '');
   private serial = 0;
   private alive = true;
   private z = 0;
@@ -375,7 +372,9 @@ export class NearView {
       if (!this.alive) return;
       if (record) register.updateNotable(record);
     }
-    this.go(livesAt(register.get(id) ?? saved, history.status.year), { follow: id });
+    // Down among the people the date on show may be a little ahead of the history.
+    const year = this.close ? Math.max(this.date, history.status.year) : history.status.year;
+    this.go(livesAt(register.get(id) ?? saved, year), { follow: id });
   }
 
   choose(p: Life, cell = this.following?.cell ?? this.focus?.cell): void {
@@ -398,6 +397,8 @@ export class NearView {
     stage.select(p);
     this.following = { cell: town.cell, stage, p: stage.selected! };
     this.target = null;
+    // On screen now, so an offer to carry on with them has been taken up.
+    this.notices = this.notices.filter((n) => !n.heirs?.some((h) => h.id === p.id));
     const w = stage.people.get(p.id);
     if (w) position(w, this.minute, stage.ground);
     this.tracking = true;
@@ -580,7 +581,9 @@ export class NearView {
     const events = history.events;
     const cell = this.focus?.cell;
     const tell = (year: number, text: string) => {
-      this.notices = [...this.notices.slice(-2), { id: ++this.serial, year, text, until: now + 7000 }];
+      const followed = this.notices.filter((n) => n.person || n.others);
+      const local = this.notices.filter((n) => !n.person && !n.others);
+      this.notices = [...followed, ...local.slice(-2), { id: ++this.serial, year, text, until: now + 7000 }];
     };
     if (!this.close || cell === undefined) this.read = events.length;
     for (; this.read < events.length; this.read++) {
@@ -590,14 +593,32 @@ export class NearView {
       const near = e.cell >= 0 ? distanceKm(cell!, e.cell) : Infinity;
       if (near < 150 || (e.importance >= 2 && near < 600) || (e.cell < 0 && e.importance === 3)) tell(e.year, e.text);
     }
-    const following = this.following;
-    const state = !following ? '' : following.p.id + (deadAt(following.p, this.date) ? ':dead' : livesAt(following.p, this.date) !== following.cell ? ':away' : ':here');
-    if (following && this.fate === following.p.id + ':here') {
-      if (state.endsWith(':dead')) tell(this.date, `${following.p.name} has died, aged ${ageAt(following.p, this.date)}.`);
-      else if (state.endsWith(':away')) tell(this.date, `${following.p.name} has moved away.`);
+    // The followed are heard of from anywhere, as time passes; looking back is not time passing.
+    const before = this.notices;
+    if (!this.host.past()) {
+      this.families.use(history.snapshot.acts);
+      this.families.recall(events, history.snapshot.acts);
+      const year = this.close ? this.date : history.status.year;
+      this.notices = this.tidings.hear(this.notices, this.register, this.families, year, now, this.following?.p);
     }
-    this.fate = state;
-    this.notices = this.notices.filter((n) => n.until > now);
+    const heard = this.notices !== before;
+    const standing = this.notices.filter((n) => n.until > now);
+    const gone = standing.length < this.notices.length;
+    this.notices = standing;
+    // Close up the panels are told several times a second anyway; from higher up only here.
+    if (heard || gone) this.emit();
+  }
+
+  /** Takes a line of news down. */
+  dismiss(id: number): void {
+    this.notices = this.notices.filter((n) => n.id !== id);
+    this.emit();
+  }
+
+  /** Follows a child of someone followed, and goes to wherever they live. */
+  carryOn(id: string): Promise<void> {
+    this.register.follow(id);
+    return this.seek(id);
   }
 
   // ---------------------------------------------------------------- the towns in view
@@ -688,6 +709,7 @@ export class NearView {
       past: pastOf(history.events, place.cell, place.year),
       families: this.families,
       acts: history.snapshot.acts ?? [],
+      events: history.events,
       spot,
       unpeopled: true,
     });
@@ -769,7 +791,7 @@ export class NearView {
       if (close) {
         this.date = this.arrived = this.host.history.status.year;
         this.read = this.host.history.events.length;
-      } else this.notices = [];
+      } else this.notices = this.notices.filter((n) => n.person || n.others);
       this.host.closeChanged(close);
       this.emit();
     }
@@ -778,6 +800,7 @@ export class NearView {
     if (this.target && past) this.target = null;
     if (px < PREPARE && !this.target) {
       this.visible = [];
+      this.news(now);
       return null;
     }
 

@@ -1,7 +1,7 @@
 import type { Earth } from '../shared/earth.ts';
 import type { Spot } from '../shared/geography.ts';
 import { mix } from '../shared/rng.ts';
-import type { ActRecord, PlaceContext } from '../shared/world.ts';
+import type { ActRecord, ChronicleEvent, PlaceContext } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
 import { deadAt, Families, type Life, livesAt } from './lives.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
@@ -25,11 +25,12 @@ export class Stage {
     readonly register: StreetRegister,
     private readonly follow?: string,
     /** `unpeopled` leaves the residents for `populate`, which can be run a few at a time. */
-    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[]; spot?: Spot; unpeopled?: boolean } = {},
+    kept: { past?: Past; families?: Families; acts?: readonly ActRecord[]; events?: readonly ChronicleEvent[]; spot?: Spot; unpeopled?: boolean } = {},
   ) {
     this.ground = new Ground(place, earth, kept.past, kept.spot);
     this.families = kept.families ?? new Families(place.seed, earth);
     if (kept.acts) this.families.use(kept.acts);
+    if (kept.events) this.families.recall(kept.events, kept.acts);
     this.weather = conditions(place, earth);
     register.observe(place);
     // The acts of the world decide what people's lives are, and the register is brought into line with them.
@@ -74,7 +75,9 @@ export class Stage {
   select(p: Life) {
     this.selected = this.register.get(p.id) ?? p;
     p = this.selected;
-    if (!p.notable && !deadAt(p, this.place.year) && livesAt(p, this.place.year) === this.place.cell && !this.people.has(p.id) && this.walkers.length) {
+    // Whoever lives here by the date on show, which can run a little ahead of the town as it was asked about.
+    const year = Math.max(this.place.year, this.date);
+    if (!p.notable && !deadAt(p, year) && livesAt(p, year) === this.place.cell && !this.people.has(p.id) && this.walkers.length) {
       const w = resident(p, this.families, this.ground, this.weather), i = this.walkers.length - 1;
       this.people.delete(this.walkers[i].p.id);
       this.walkers[i] = w;

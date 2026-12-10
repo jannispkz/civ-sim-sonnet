@@ -83,6 +83,12 @@ timeline into the past brings the view back up to the map, which is all that is 
 Looking never changes history: where you point the camera cannot decide who lives or dies.
 Acting does, and says so (see the next section).
 
+Those you follow, on screen or in the **People** list, are heard of from the map as well as close in:
+a marriage, a child, a flight or a death. Click the line to go to them. When one dies, the line and
+their panel offer to carry on with their children, the eldest first. A household flees when the
+chronicle records war, a sacking or destruction at its district, your own strikes included: some
+leave for safer land nearby and live on there. War the chronicle gives no place moves nobody.
+
 ### What you hear
 
 Sound starts with your first click or key. `M` or the speaker button turns it off, the slider beside

@@ -11,6 +11,7 @@ import type { Keyframe } from './keyframes.ts';
 import { Series, type SeriesData } from './series.ts';
 import { Session, type Shell } from './session.ts';
 import { noRoom, type CheckpointRef, type SavedWorld } from './storage.ts';
+import { branchRegister } from './wiring.ts';
 
 /** The year a branch is made at: the first moment of the year on show. */
 export const branchYear = (session: Session): number | null => (session.replay ? Math.max(START_YEAR, Math.floor(session.replay.year)) : null);
@@ -171,7 +172,7 @@ async function describe(shell: Shell, parent: Session, client: HistoryClient, at
   client.samples?.((sample) => series.put(sample.year, sample.stats))?.();
   return {
     meta: { id, seed: parent.seed, mode, year: at, population: stats.population, states: stats.states, finished: client.status.finished, savedAt: Date.now(), parent: { id: parent.id, year: at, ...(line.length > 0 ? { line } : null) } },
-    data: { id, history: await client.save(), register: parent.register.serialize(), series: series.data, view: { ...view }, layer: parent.layer, sawToday: client.status.finished },
+    data: { id, history: await client.save(), register: branchRegister(parent.register.serialize(), at), series: series.data, view: { ...view }, layer: parent.layer, sawToday: client.status.finished },
     frames: past.frames,
     routes: past.routes,
     checkpoints: parent.checkpoints.upTo(at),

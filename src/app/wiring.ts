@@ -3,7 +3,7 @@ import { fetchEarth } from '../earth/fetch.ts';
 import type { Earth } from '../shared/earth.ts';
 
 export { createHistoryClient } from '../history/client.ts';
-export { APPEAR, CLOSE, NearView, Person, SPEEDS, alignRegister, askAfterNotables, clock, createRegister, dateRegister } from '../street/index.ts';
+export { APPEAR, CLOSE, NearView, Person, SPEEDS, alignRegister, askAfterNotables, branchRegister, clock, createRegister, dateRegister } from '../street/index.ts';
 
 let planet: Promise<Earth> | undefined;
 
