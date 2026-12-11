@@ -315,7 +315,7 @@ export class Teller {
       const [why] = reasons(tie).split(', ');
       if (tie.kind === 'alliance') {
         const extra = event(other.name);
-        if (this.rested(`ally:${other.id}`, 60)) this.say('tie', (great ? 3 : 2) + heft, 'good', `${us} and ${other.name} swear to stand together${why ? `: ${why}` : ''}.${how}`, extra);
+        if (this.rested(`ally:${other.id}`, 60)) this.say('tie', (great ? 3 : other.population >= 0.1 * lead.people ? 2 : 1) + heft, 'good', `${us} and ${other.name} swear to stand together${why ? `: ${why}` : ''}.${how}`, extra);
       } else if (tie.kind === 'tribute' && tie.b === lead.id) this.say('tie', 4 + heft, 'bad', tie.why & Cause.Beaten ? `Beaten, ${us} keeps its own house and sends tribute to ${other.name}.` : `${us} sends tribute to ${other.name} rather than meet its armies.${how}`, event(other.name));
       else if (tie.kind === 'tribute') this.say('tie', (great ? 4 : 2) + heft, 'good', `${other.name} sends tribute to ${us}.${how}`, event(other.name));
       else if (great && this.rested('rival', 40)) this.say('tie', 2 + heft, 'bad', `${us} and ${other.name} are sworn rivals now${why ? `: ${why}` : ''}.${how}`, event(other.name));
