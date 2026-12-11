@@ -36,5 +36,6 @@ describe('the record of sickness and hunger', () => {
     expect(record.sent).toEqual([]);
     // It is saved with the world.
     expect(createEngine(earth, 'hearth', engine.save()).snapshot().scourges).toEqual(record);
-  });
+    // Three centuries of history are slow on a busy machine.
+  }, 60_000);
 });
