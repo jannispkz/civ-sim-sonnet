@@ -76,7 +76,10 @@ export interface StraitInfo {
 /** How goods and money stand: a good (its place in `GOODS`) and dollars a year. */
 export type Flow = [good: number, value: number];
 
-/** One stretch that goods travel, between two markets or a market and a place that supplies it. */
+/** Where most of a good comes from: the town or land, and how far off it is in kilometres. */
+export type Origin = [good: number, place: string, km: number];
+
+/** One stretch that goods travel between two markets. */
 export interface Lane {
   /** Longitude, latitude pairs. */
   points: number[];
@@ -87,8 +90,8 @@ export interface Lane {
 
 export interface Purse {
   kind: MoneyKind;
-  /** The year this kind of money came into use. */
-  since: number;
+  /** The year this kind of money came into use there. Absent where nothing is known of it. */
+  since?: number;
   /** Prices against what its people are used to: 1 is steady, 2 is twice as dear. */
   prices: number;
   /** Share of the metal, or of the worth, left in its money: below 1 the ruler has watered it down. */
@@ -105,6 +108,8 @@ export interface TradeInfo {
   buys: Flow[];
   /** Value of what only passes through. */
   passing: number;
+  /** Where what it buys comes from, in the order of `buys`. */
+  origins?: Origin[];
   /** Share of income that comes from trade. */
   share: number;
   /** The good, or 'passing' trade, that earns it the most, if it can be said to live by it. */
@@ -113,6 +118,9 @@ export interface TradeInfo {
   partners?: number[];
   /** A strait it depends on that is shut or taxed. */
   strait?: StraitId;
+  /** A town's only: everything its market has, and the greater market it looks to if it is not one itself. */
+  sold?: Good[];
+  mart?: string;
   money?: Purse;
 }
 

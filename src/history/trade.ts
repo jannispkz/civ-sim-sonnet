@@ -85,6 +85,8 @@ export interface Reckoning {
   earned: Float64Array;
   /** Per good and mart: hands that make it. */
   supply: Float32Array;
+  /** Per province: the goods it brings to market. */
+  offers: Uint32Array;
   /** Per good: what goes between marts in all, and how much of it far. */
   total: Float64Array;
   far: Float64Array;
@@ -321,6 +323,7 @@ export function reckon(w: World): Reckoning {
     carriage: new Float64Array(M),
     earned,
     supply,
+    offers: offers.slice(),
     total: new Float64Array(GOOD_COUNT),
     far: new Float64Array(GOOD_COUNT),
     gates: STRAITS.map(() => ({ trade: 0, users: new Map() })),
