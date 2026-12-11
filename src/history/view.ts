@@ -3,6 +3,7 @@
  * in. Everything here only reads, so looking can never change history.
  */
 import { BEASTS, CROPS, Flag } from '../shared/earth.ts';
+import { stepLength } from '../shared/time.ts';
 import { CELLS, cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { roll } from '../shared/rng.ts';
 import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Technique, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
@@ -296,7 +297,11 @@ export function snapshot(w: World): WorldSnapshot {
   };
 }
 
-/** What is killing in a province now. */
+/**
+ * What is killing in a province, or has only just stopped. A strike is written down a step after it
+ * comes, and someone watching may be a step further on still, so it stays here until its time is
+ * behind the history: otherwise the streets would never be seen living through it.
+ */
 function scourgesHere(w: World, p: number): { scourges?: Scourge[] } {
   const record = w.s.scourges;
   if (!record) return {};
@@ -305,7 +310,7 @@ function scourgesHere(w: World, p: number): { scourges?: Scourge[] } {
   for (let i = 0; i < record.strikes.length; i += STRIDE) {
     if (record.strikes[i + 1] !== cell) continue;
     const scourge = scourgeAt(record, i);
-    if (scourge.year + scourge.lasts > w.s.year) here.push(scourge);
+    if (scourge.year + Math.max(scourge.lasts, stepLength(scourge.year)) >= w.s.year) here.push(scourge);
   }
   return here.length ? { scourges: here } : {};
 }

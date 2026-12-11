@@ -577,7 +577,7 @@ export interface PlaceContext {
   /** Shares of households, 0 to 1. */
   has: { electricity: number; car: number; phone: number; internet: number };
   strife: { war: boolean; plague: boolean; famine: boolean };
-  /** The sicknesses and hunger killing here now, oldest first. Absent if none, or if the world was saved before they were kept. */
+  /** The sicknesses and hunger killing here, or only just over, oldest first. Absent if none, or if the world was saved before they were kept. */
   scourges?: Scourge[];
   /** Crops grown and animals kept here (names from earth.ts). Empty for foragers. */
   grows: string[];

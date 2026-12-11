@@ -8,7 +8,7 @@
  */
 import type { Earth } from '../shared/earth.ts';
 import { Flag } from '../shared/earth.ts';
-import { TODAY } from '../shared/time.ts';
+import { stepLength, TODAY } from '../shared/time.ts';
 import type { Act, ActPreview, ActRecord, ActResult, ChronicleEvent, Mode, Notable, PlaceContext, TeachOption, WorldSnapshot, WorldStats } from '../shared/world.ts';
 import { colour } from './chronicle.ts';
 import { faiths, firstPeoples, peoples } from './culture.ts';
@@ -62,14 +62,6 @@ export interface Engine {
   /** A fingerprint of the whole state: two runs of one seed agree on it at every year. */
   hash(): number;
   save(): Uint8Array;
-}
-
-export function stepLength(year: number): number {
-  if (year < -4000) return 5;
-  if (year < 1) return 2;
-  if (year < 1800) return 1;
-  // Past today the world is watched at years a second, and half a year is fine enough.
-  return year < TODAY ? 0.25 : 0.5;
 }
 
 /** Local colour allowed into the chronicle, in events a year. */

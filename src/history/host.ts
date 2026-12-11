@@ -4,10 +4,10 @@
  * way to load the Earth and a way to post), so the same code runs in the browser and in tests.
  */
 import type { Earth } from '../shared/earth.ts';
-import { TODAY, watchYearsPerSecond } from '../shared/time.ts';
+import { stepLength, TODAY, watchYearsPerSecond } from '../shared/time.ts';
 import type { HistoryStatus, Pace, StatsSample, WorldSnapshot } from '../shared/world.ts';
 import { nextCheckpoint } from './checkpoints.ts';
-import { createEngine, stepLength, type Engine } from './engine.ts';
+import { createEngine, type Engine } from './engine.ts';
 import { wildPace } from './wild.ts';
 import type { Reply, Request } from './protocol.ts';
 

@@ -6,6 +6,15 @@ export const START_YEAR = -9999;
 /** Where history pauses. A constant, so that a seed always gives the same world. */
 export const TODAY = 2026.94;
 
+/** Years one step of history covers, from a year. */
+export function stepLength(year: number): number {
+  if (year < -4000) return 5;
+  if (year < 1) return 2;
+  if (year < 1800) return 1;
+  // Past today the world is watched at years a second, and half a year is fine enough.
+  return year < TODAY ? 0.25 : 0.5;
+}
+
 export function formatYear(year: number): string {
   const y = Math.floor(year);
   if (y <= 0) return `${(1 - y).toLocaleString('en-US')} BCE`;

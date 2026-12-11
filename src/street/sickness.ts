@@ -64,11 +64,12 @@ export class Sickness {
   }
 
   /**
-   * What has struck the people of a district, oldest first, one strike for each outbreak. As with
-   * `scourgesNear`, anything within a province's reach is struck with it. But a sickness is still
-   * spreading while we look, so for it the first province to reach the district counts, not the
-   * nearest: what has happened to someone is then never changed by what happens next. A failed harvest
-   * comes everywhere at once, and the nearest counts.
+   * What has struck the people of a district, oldest first, one strike for each outbreak, so that
+   * nobody is struck twice. Provinces are told apart by their middles, and anything within a
+   * province's reach is struck with it. A sickness is still spreading while we look, so for it the
+   * first province to reach the district counts, not the nearest: what has happened to someone is then
+   * never changed by what happens next. A failed harvest comes everywhere at once, and the nearest
+   * counts.
    */
   near(cell: number): Scourge[] {
     let found = this.here.get(cell);
