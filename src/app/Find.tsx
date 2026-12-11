@@ -35,8 +35,8 @@ function Box({ session }: { session: Session }) {
             setChosen(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder="A town, state, river or a year like 500 BCE"
-          aria-label="A town, state, region or year"
+          placeholder="A town, state, people, river or a year like 500 BCE"
+          aria-label="A town, state, people, region or year"
           spellcheck={false}
           autocomplete="off"
         />

@@ -12,10 +12,12 @@ import { NearBar, NearNews, NearPerson } from './Near.tsx';
 import { OtherwiseSheet } from './Otherwise.tsx';
 import { PowerBar } from './Powers.tsx';
 import { SidePanel } from './Panels.tsx';
+import { Choices, FollowStrip, WarQuestion } from './Rooting.tsx';
 import { SpacePanel, SpaceView, TravelBar } from './Space.tsx';
 import { StartScreen, Today, Tour } from './Screens.tsx';
 import type { Session, Shell } from './session.ts';
 import { HelpSheet, MenuSheet, PeopleSheet, StatsSheet } from './Sheets.tsx';
+import { TaleSheet } from './TaleSheet.tsx';
 import { Timeline } from './Timeline.tsx';
 import { WarsSheet } from './Wars.tsx';
 
@@ -150,6 +152,9 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
         <div class="top-middle">
           {!away && <LayerBar session={session} />}
           {(away || session.outThere) && <TravelBar session={session} />}
+          {!away && <FollowStrip session={session} />}
+          {!away && <Choices session={session} />}
+          <WarQuestion session={session} />
           <Herald session={session} />
           {!away && <NearNews session={session} />}
           <BranchBanner session={session} />
@@ -173,6 +178,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
       {session.sheet === 'wars' && <WarsSheet session={session} />}
       {session.sheet === 'stats' && <StatsSheet session={session} />}
       {session.sheet === 'people' && <PeopleSheet session={session} />}
+      {session.sheet === 'tale' && <TaleSheet session={session} />}
       {session.sheet === 'help' && <HelpSheet session={session} />}
       {session.sheet === 'compare' && <CompareSheet session={session} shell={shell} />}
       {session.sheet === 'otherwise' && <OtherwiseSheet session={session} />}

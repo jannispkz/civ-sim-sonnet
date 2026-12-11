@@ -11,6 +11,7 @@ import type { Keyframe } from './keyframes.ts';
 import { Series, type SeriesData } from './series.ts';
 import { Session, type Shell } from './session.ts';
 import { noRoom, type CheckpointRef, type SavedWorld } from './storage.ts';
+import { cutRooting, type RootingData } from './tale.ts';
 import { branchRegister } from './wiring.ts';
 
 /** The year a branch is made at: the first moment of the year on show. */
@@ -80,7 +81,7 @@ async function unpack(shell: Shell, ref: CheckpointRef): Promise<Uint8Array> {
 const ofParent = (session: Session): ActRecord[] => session.acts.slice();
 
 /** The shared past of a branch: what the parent had of the timeline up to the year. */
-function sharedPast(parent: Session, year: number): { frames: Keyframe[]; routes: Map<string, Uint8Array>; series: SeriesData } {
+function sharedPast(parent: Session, year: number): { frames: Keyframe[]; routes: Map<string, Uint8Array>; series: SeriesData; rooting: RootingData } {
   // An act made in the very year the branch stops at is not done in the branch (see `runForward`),
   // and a picture or a sample taken in that year may show it, so that year is left out of the copy.
   const undone = parent.acts.some((a) => a.year === year);
@@ -92,7 +93,8 @@ function sharedPast(parent: Session, year: number): { frames: Keyframe[]; routes
   const n = years.findIndex((y) => !shared(y));
   const keep = n < 0 ? years.length : n;
   const series = { years: years.slice(0, keep), values: Object.fromEntries(Object.entries(values).map(([key, list]) => [key, list.slice(0, keep)])) } as SeriesData;
-  return { frames, routes, series };
+  // Whom the viewer follows, as their tale stood then, and the wagers made by then.
+  return { frames, routes, series, rooting: cutRooting(parent.rooting.data(), shared) };
 }
 
 const report = (shell: Shell, text: string, share = 0, failed = false): void => {
@@ -175,7 +177,7 @@ async function describe(shell: Shell, parent: Session, client: HistoryClient, at
   client.samples?.((sample) => series.put(sample.year, sample.stats))?.();
   return {
     meta: { id, seed: parent.seed, mode, year: at, population: stats.population, states: stats.states, finished: client.status.finished, savedAt: Date.now(), parent: { id: parent.id, year: at, ...(line.length > 0 ? { line } : null) } },
-    data: { id, history: await client.save(), register: branchRegister(parent.register.serialize(), at), series: series.data, view: { ...view }, layer: parent.layer, sawToday: client.status.finished },
+    data: { id, history: await client.save(), register: branchRegister(parent.register.serialize(), at), series: series.data, view: { ...view }, layer: parent.layer, sawToday: client.status.finished, rooting: past.rooting },
     frames: past.frames,
     routes: past.routes,
     checkpoints: parent.checkpoints.upTo(at),

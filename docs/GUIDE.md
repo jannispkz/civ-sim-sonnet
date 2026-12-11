@@ -326,6 +326,37 @@ card lead back to the war. Looking back, only the wars then being fought are sho
 latest battles. A war already being fought when an older saved world last stopped has its two sides
 and nothing more (`src/app/wars.ts`).
 
+### Someone to follow
+
+A new world offers a few peoples to follow, each with a line about where and how they live. Take
+one, let chance pick, or choose **Nobody**: the offer also leaves by itself. Later, **Follow**
+stands on the card of every people, state and town, and the search finds peoples by name. One is
+followed at a time.
+
+A strip then stays in view. It says how many they are, their place in the world and which way both
+are going, who leads them, whom they fight and who is ahead; click the name to go there. Under it
+comes their news: a war on them, a town lost, a new ruler, a plague, an invention that reaches them,
+a rival passed. What matters most is told first, small things only when it has been quiet, and
+nothing before the last piece could be read, so it keeps the same pace at any speed. News told there
+is not told again by the world's own line.
+
+When a state falls, the strip says how and offers who carries it on: the state that took it, those
+that rose from it, or its people under new masters. When a state breaks apart and lives on smaller,
+the offer leaves by itself and you stay with it. A people that is absorbed passes on in the same
+way, and a ruined town is still followed, as people may come back to it. **Their story** shows all
+of it: people and rank over time with the turning points marked (click one for its story), who
+became whom, and their height. Years before you began to follow are filled in from the pictures kept
+of the past, so they are coarser.
+
+When a war that could go either way breaks out, you are asked once who will win. Let it go by and
+you are asked less often. The answer comes when the war is over, and the count is kept in their
+story.
+
+Following only looks: it changes nothing in the history. Whom you follow, their course and your
+guesses are saved with the world and pass on to a branch, cut back to the year it begins in. Looking
+back, the strip shows them as they were then (`src/app/rooting.ts`; what is told is decided in
+`src/app/tidings.ts`).
+
 ### Why things happen
 
 A state's card says who rules and what they are like, how steady the state is, which way it is
