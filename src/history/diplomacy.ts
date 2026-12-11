@@ -2,7 +2,8 @@
  * How states stand to one another. Nothing is drawn by lot out of thin air: two states warm or
  * cool to each other by what they have in common and what lies between them (a border, an enemy,
  * a neighbour both fear, marriages between their rulers, faith, speech, ways of government, old
- * wars and broken words), and out of that come alliances, tribute and rivalries.
+ * wars and broken words), and out of that come alliances, tribute and rivalries. Between states
+ * that hold the bomb a rivalry is a cold war.
  *
  * All of it is plain data in the world (`ties`, `marriages`, `grudges`), absent until there is
  * something to keep, and absent from worlds saved before there was any.
@@ -100,10 +101,11 @@ export function faithless(w: World, a: number, b: number): void {
   (w.s.grudges ??= {})[pairKey(a, b)] = w.s.year + REMEMBERED;
 }
 
-/** Takes a state that is gone out of every treaty. */
+/** Takes a state that is gone out of every treaty and body. */
 export function forgetState(w: World, id: number): void {
   const s = w.s;
   if (s.ties?.some((tie) => tie.a === id || tie.b === id)) s.ties = s.ties.filter((tie) => tie.a !== id && tie.b !== id);
+  for (const body of s.bodies ?? []) if (body.ended === undefined && body.members.includes(id)) body.members = body.members.filter((member) => member !== id);
 }
 
 /** The strongest sovereign states, strongest first. Reckoned from what the world holds, so it is the same after a load. */
@@ -253,12 +255,14 @@ const BINDING = Cause.SharedEnemy | Cause.SharedThreat | Cause.Marriage | Cause.
 /** What a rivalry can rest on. */
 const HOSTILE = Cause.Neighbours | Cause.OtherFaith | Cause.OtherGovernment | Cause.Betrayal | Cause.OldWar | Cause.Contest | Cause.Bomb;
 /** Marks that stay with a tie however things stand later. */
-const KEPT = Cause.Might | Cause.Beaten | Cause.Comrades;
+const KEPT = Cause.Might | Cause.Beaten | Cause.Comrades | Cause.ColdWar;
+/** A power with the bomb faces at most this many others in a cold war. */
+const FRONTS = 2;
 
-/** How much a pact between two states matters to the chronicle: 2 for the large ones, 1 otherwise. */
+/** How much a pact between two states matters to the chronicle: 2 between the giants of their day, 1 otherwise. */
 function weight(w: World, court: Court, a: Polity, b: Polity): 1 | 2 {
-  const large = (pol: Polity) => pol.pop >= 0.03 * w.s.worldPop;
-  return (large(a) && large(b)) || (court.isGreat(a.id) && court.isGreat(b.id) && w.uses(a.capital, T.printing)) ? 2 : 1;
+  const large = (pol: Polity) => pol.pop >= 0.08 * w.s.worldPop;
+  return (large(a) && large(b)) || (court.isGreat(a.id) && court.isGreat(b.id) && w.uses(a.capital, T.electricity)) ? 2 : 1;
 }
 
 const seat = (w: World, pol: Polity): number => w.cellOfProvince(pol.capital);
@@ -277,15 +281,15 @@ export function mayBow(w: World, weak: Polity, lord: Polity): boolean {
 
 /**
  * Looks every state over, once in a few years: old pacts are kept, let lapse or thrown off, and new
- * ones sworn. `dt` is the length of one step.
+ * ones sworn. `dt` is the length of one step. Says how many years it saw to, or 0 if its turn has not come.
  */
-export function diplomacy(w: World, dt: number): void {
+export function diplomacy(w: World, dt: number): number {
   const s = w.s;
   const every = dt >= 5 ? 1 : dt >= 2 ? 2 : dt >= 1 ? 4 : 8;
-  if (s.step % every !== 0) return;
+  if (s.step % every !== 0) return 0;
   const span = dt * every;
   const alive = s.alive.map((id) => s.polities[id - 1]).filter((pol) => sovereign(pol) && pol.provinces > 0);
-  if (alive.length < 2 && !s.ties?.length) return;
+  if (alive.length < 2 && !s.ties?.length) return 0;
   for (const book of [s.marriages, s.grudges]) {
     if (!book) continue;
     for (const key of Object.keys(book)) if (book[key] <= s.year) delete book[key];
@@ -313,7 +317,7 @@ export function diplomacy(w: World, dt: number): void {
       if (w.roll(SALT_TIE, tie.a, tie.b) >= span / (feeble ? 20 : 60)) continue;
       faithless(w, tie.a, tie.b);
       w.log('treaty', b.pop >= 0.02 * s.worldPop ? 2 : 1, `${b.name} sends ${a.name} no more tribute.`, seat(w, b));
-    } else if (!(a.nuclear && b.nuclear)) {
+    } else if (!(tie.why & Cause.ColdWar) && !(a.nuclear && b.nuclear)) {
       const apart = court.touching(a.id, b.id) || (court.isGreat(a.id) && court.isGreat(b.id));
       // With nothing left to quarrel over it is simply gone.
       if (!(now.why & HOSTILE) || ((!apart || now.score > THAWED) && w.roll(SALT_TIE, tie.a, tie.b) < span / 15)) untie(w, tie);
@@ -380,4 +384,116 @@ export function diplomacy(w: World, dt: number): void {
       if (powers) w.log('treaty', 1, `${a.name} and ${b.name} arm against one another.`, seat(w, strong));
     }
   }
+  coldWars(w, court, span);
+  return span;
+}
+
+/** Between two great powers that hold the bomb there is either a real friendship or a cold war. `span` is the years since the last look. */
+function coldWars(w: World, court: Court, span: number): void {
+  const s = w.s;
+  const armed = court.great.filter((pol) => pol.nuclear);
+  for (const tie of (s.ties ?? []).slice()) {
+    if (tie.kind !== 'rivalry' || !(tie.why & Cause.ColdWar)) continue;
+    const a = s.polities[tie.a - 1];
+    const b = s.polities[tie.b - 1];
+    const now = court.standing(a, b);
+    const fallen = !armed.includes(a) && !armed.includes(b);
+    // A thaw takes years: one friendly ruler does not undo a cold war.
+    if (!fallen && (now.score <= 0.2 || s.year - tie.since < 10 || w.roll(SALT_TIE, tie.a, tie.b) >= span / 10)) continue;
+    untie(w, tie);
+    const front = court.great.indexOf(a);
+    const other = court.great.indexOf(b);
+    if (s.year - tie.since >= 5) w.log('treaty', front >= 0 && front < 3 && other >= 0 && other < 3 ? 3 : 2, `The cold war between ${a.name} and ${b.name} is over, ${Math.round(s.year - tie.since)} years after it began.`, seat(w, a));
+  }
+  for (let i = 0; i < armed.length; i++) {
+    for (let j = i + 1; j < armed.length; j++) {
+      const [a, b] = armed[i].id < armed[j].id ? [armed[i], armed[j]] : [armed[j], armed[i]];
+      const tie = tieBetween(w, a.id, b.id);
+      if (tie && (tie.kind !== 'rivalry' || tie.why & Cause.ColdWar)) continue;
+      const now = court.standing(a, b);
+      const fronts = (id: number) => (s.ties ?? []).filter((other) => other.why & Cause.ColdWar && (other.a === id || other.b === id)).length;
+      if (now.score > -0.15 || fronts(a.id) >= FRONTS || fronts(b.id) >= FRONTS) continue;
+      bind(w, 'rivalry', a.id, b.id, now.why | Cause.Bomb | Cause.ColdWar);
+      // The news is of the first, and of each between the two strongest of those that have the bomb.
+      const first = s.firsts.coldWar === undefined;
+      if (first) s.firsts.coldWar = s.year;
+      w.log('treaty', first || (i === 0 && j === 1) ? 3 : 2, `A cold war sets in between ${a.name} and ${b.name}: both hold the bomb, and neither dares to strike.`, seat(w, a));
+    }
+  }
+}
+
+/**
+ * The camps of the day, as each state that is in one and the state that leads it. The great
+ * powers sworn to one another make one camp under the strongest of them; then come their friends;
+ * then the alliances no great power belongs to. A colony is in its mother country's camp.
+ */
+export function blocsOf(w: World): Map<number, number> {
+  const out = new Map<number, number>();
+  const s = w.s;
+  if (!s.ties?.some((tie) => tie.kind !== 'rivalry')) return out;
+  const friends = new Map<number, number[]>();
+  const foes = new Set<string>();
+  for (const tie of s.ties) {
+    if (s.polities[tie.a - 1].ended || s.polities[tie.b - 1].ended) continue;
+    if (tie.kind === 'rivalry') {
+      foes.add(pairKey(tie.a, tie.b));
+      continue;
+    }
+    for (const [from, to] of [
+      [tie.a, tie.b],
+      [tie.b, tie.a],
+    ]) {
+      const list = friends.get(from);
+      if (list) list.push(to);
+      else friends.set(from, [to]);
+    }
+  }
+  const great = greatPowers(w);
+  const isGreat = new Set(great.map((pol) => pol.id));
+  const gather = (lead: number, through: (id: number) => boolean) => {
+    const queue = [lead];
+    out.set(lead, lead);
+    for (let i = 0; i < queue.length; i++) {
+      for (const other of friends.get(queue[i]) ?? []) {
+        if (out.has(other) || !through(other) || foes.has(pairKey(other, lead))) continue;
+        out.set(other, lead);
+        queue.push(other);
+      }
+    }
+    return queue;
+  };
+  const camps: number[][] = [];
+  for (const pol of great) if (!out.has(pol.id) && friends.has(pol.id)) camps.push(gather(pol.id, (id) => isGreat.has(id)));
+  for (const members of camps) {
+    const lead = members[0];
+    for (const member of members.slice()) {
+      for (const other of friends.get(member) ?? []) {
+        if (out.has(other) || foes.has(pairKey(other, lead))) continue;
+        out.set(other, lead);
+        members.push(other);
+      }
+    }
+  }
+  const rest = [...friends.keys()].map((id) => s.polities[id - 1]).sort((a, b) => b.power - a.power || a.id - b.id);
+  for (const pol of rest) if (!out.has(pol.id)) gather(pol.id, () => true);
+  // A camp of one is no camp.
+  const size = new Map<number, number>();
+  for (const lead of out.values()) size.set(lead, (size.get(lead) ?? 0) + 1);
+  for (const [id, lead] of out) if (size.get(lead)! < 2) out.delete(id);
+  for (const id of s.alive) {
+    const pol = s.polities[id - 1];
+    const lead = pol.government === 'colony' ? out.get(pol.overlord) : undefined;
+    if (lead !== undefined) out.set(id, lead);
+  }
+  return out;
+}
+
+/** Whether two states stand in camps whose leaders are in a cold war, without being those leaders: what they fight, they fight by proxy. */
+export function patronsOf(w: World, camps: Map<number, number>, a: number, b: number): [Polity, Polity] | undefined {
+  const x = camps.get(a);
+  const y = camps.get(b);
+  if (x === undefined || y === undefined || x === y || x === a || y === b) return undefined;
+  const tie = tieBetween(w, x, y);
+  if (!tie || !(tie.why & Cause.ColdWar)) return undefined;
+  return [w.s.polities[x - 1], w.s.polities[y - 1]];
 }

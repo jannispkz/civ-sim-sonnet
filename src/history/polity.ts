@@ -10,8 +10,8 @@ import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
 import { Cause, type Battle, type Government, type WarRecord } from '../shared/world.ts';
-import { answered, callAllies } from './coalitions.ts';
-import { diplomacy, faithless, forgetState, mayBow, submit, tieBetween, tributariesOf } from './diplomacy.ts';
+import { answered, breakBody, callAllies, congress, councils, greatCamps, names, openGreatWar, sameBody, settle } from './coalitions.ts';
+import { blocsOf, diplomacy, faithless, forgetState, mayBow, patronsOf, submit, tieBetween, tributariesOf } from './diplomacy.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
@@ -35,7 +35,6 @@ const SALT_UNITE = 76;
 const SALT_SECEDE = 70;
 const SALT_FREE = 71;
 const SALT_REVOLT = 72;
-const SALT_JOIN = 73;
 const SALT_SACK = 74;
 const SALT_REFORM = 75;
 const SALT_FIELD = 77;
@@ -47,6 +46,8 @@ const worst = new Float32Array(65536);
 // For each state, worked out afresh every step: the strength of those who would stand by it, and of those who are doing so.
 const guard = new Float64Array(65536);
 const backing = new Float64Array(65536);
+/** The camps as they stand this step, kept only while there is a cold war for them to be camps of. */
+let camps: Map<number, number> | undefined;
 let great: number[] = [];
 const heap = new Heap(4096);
 /** Of the attacks that fail, how large a part were armies that came and were driven off. */
@@ -58,7 +59,8 @@ export function politics(w: World, dt: number): void {
   tally(w);
   succession(w);
   found(w, dt);
-  diplomacy(w, dt);
+  const span = diplomacy(w, dt);
+  if (span) councils(w, span);
   muster(w);
   act(w, dt);
   wars(w, dt);
@@ -274,7 +276,14 @@ function muster(w: World): void {
     guard[b.id] += 0.3 * a.power;
     if (tie.kind === 'alliance') guard[a.id] += 0.3 * b.power;
   }
+  camps = s.ties?.some((tie) => tie.why & Cause.ColdWar) ? blocsOf(w) : undefined;
   for (const war of s.wars) {
+    // In a quarrel between the clients of a cold war each patron sends arms to its own.
+    const patrons = camps && patronsOf(w, camps, war.a, war.b);
+    if (patrons) {
+      backing[war.a] += 0.2 * patrons[0].power;
+      backing[war.b] += 0.2 * patrons[1].power;
+    }
     if (war.aid === undefined) continue;
     const first = s.wars.find((other) => other.id === war.aid);
     if (first) backing[first.a === war.b ? first.b : first.a] += 0.2 * s.polities[war.a - 1].power;
@@ -448,6 +457,9 @@ function act(w: World, dt: number): void {
     if (pol.government === 'colony') hazard *= 6;
     if (bond?.kind === 'alliance') hazard *= 0.5;
     if (bond?.kind === 'rivalry' && !(pol.nuclear && them.nuclear)) hazard *= 1.8;
+    if (sameBody(w, id, other)) hazard *= 0.4;
+    // The camps of a cold war fight each other where their patrons are not.
+    if (camps && patronsOf(w, camps, id, other)) hazard *= 3;
     if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
     const until = s.truces[truceKey(id, other)];
     if (until !== undefined && until > s.year) continue;
@@ -764,35 +776,33 @@ function declare(w: World, pol: Polity, them: Polity, q: number): void {
   const big = pol.pop >= 0.03 * s.worldPop && them.pop >= 0.03 * s.worldPop;
   const cell = w.cellOfProvince(q);
   // A war of whole nations takes the industry of a late age, and a generation that did not fight the last one.
-  const world = uses(w, pol, T.electricity) && uses(w, them, T.factories) && great.includes(pol.id) && great.includes(them.id) && !s.wars.some((war) => war.conflict > 0) && s.year >= (s.greatWarAt ?? -Infinity) + 20;
-  if (!world) {
-    const broken = tieBetween(w, pol.id, them.id)?.kind === 'alliance';
+  // Two that both hold the bomb keep whatever they fight about between themselves.
+  const world = uses(w, pol, T.electricity) && uses(w, them, T.factories) && great.includes(pol.id) && great.includes(them.id) && !(pol.nuclear && them.nuclear) && !s.wars.some((war) => war.conflict > 0) && s.year >= (s.greatWarAt ?? -Infinity) + 20;
+  const broken = tieBetween(w, pol.id, them.id)?.kind === 'alliance';
+  // Two of the great industrial powers at war drag the others in: their friends, and whoever must take a side.
+  const sides = world ? greatCamps(w, pol, them) : undefined;
+  if (!sides || sides[0].length + sides[1].length < 3) {
+    const proxy = s.ties?.some((tie) => tie.why & Cause.ColdWar) ? patronsOf(w, blocsOf(w), pol.id, them.id) : undefined;
     const war = startWar(w, pol, them, 0, big, cell);
     if (!war) return;
     if (broken) betrayal(w, pol);
     const answer = callAllies(w, war, pol, them);
     const wide = answer.defenders.length + answer.attackers.length >= 2 && great.includes(them.id);
     const news = broken ? `${pol.name} breaks its word and falls on ${them.name}, its ally, over ${w.placeName(q)}.` : `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`;
-    w.log('war', big || wide || broken ? 2 : 1, news + answered(answer, pol, them), cell);
+    const behind = proxy ? ` Behind them stand ${proxy[0].name} and ${proxy[1].name}, who dare not fight each other.` : '';
+    w.log('war', big || wide || broken || proxy ? 2 : 1, news + answered(answer, pol, them) + behind, cell);
     return;
   }
-  // Two of the great industrial powers at war drag the others in.
   const conflict = s.nextConflict++;
   s.greatWars++;
   s.greatWarAt = s.year;
-  startWar(w, pol, them, conflict, true, cell);
-  let drawn = 2;
-  for (const id of great) {
-    if (id === pol.id || id === them.id) continue;
-    const power = s.polities[id - 1];
-    const r = w.fixed(SALT_JOIN, id, conflict);
-    if (r < 0.4) startWar(w, power, pol, conflict, true);
-    else if (r < 0.75) startWar(w, power, them, conflict, true);
-    else continue;
-    drawn++;
-  }
+  openGreatWar(w, sides, conflict, cell);
+  if (broken) betrayal(w, pol);
   const title = s.greatWars === 1 ? 'The Great War' : s.greatWars === 2 ? 'The Second Great War' : `Great War number ${s.greatWars}`;
-  w.log('war', 3, `${title} begins: ${pol.name} attacks ${them.name}, and ${drawn} of the great powers send whole nations to the front.`, cell);
+  const [ours, theirs] = sides.map((side) => side.slice(1));
+  const beside = (list: Polity[], leader: Polity) => (list.length ? `With ${leader.name} ${list.length === 1 ? 'stands' : 'stand'} ${names(list, 4)}.` : `${leader.name} stands alone.`);
+  w.log('war', 3, `${title} begins: ${pol.name} attacks ${them.name}. ${beside(ours, pol)} ${beside(theirs, them)}`, cell);
+  breakBody(w, sides);
 }
 
 function endWar(w: World, war: War): void {
@@ -885,7 +895,8 @@ function wars(w: World, dt: number): void {
       endWar(w, war);
       continue;
     }
-    const tired = dt * 0.04 * (1 + (s.year - war.start) / 20);
+    // Members of one body are pressed by the others to stop.
+    const tired = dt * 0.04 * (1 + (s.year - war.start) / 20) * (sameBody(w, war.a, war.b) ? 1.6 : 1);
     war.wearA += tired;
     war.wearB += tired;
     a.exhaustion = Math.max(a.exhaustion, Math.min(1, war.wearA * 0.8));
@@ -898,18 +909,26 @@ function wars(w: World, dt: number): void {
     loser.stability = Math.max(0.02, loser.stability - 0.12 - (war.conflict ? 0.2 : 0));
     winner.stability = Math.min(1, winner.stability + 0.04);
     if (war.conflict) {
-      // The great war ends for everyone at once.
-      let dead = 0;
-      for (const other of s.wars.slice()) {
-        if (other.conflict !== war.conflict) continue;
-        const lost = s.warLog?.find((entry) => entry.id === other.id)?.lost;
-        dead += other.deaths + (lost ? lost[0] + lost[1] : 0);
-        if (other !== war) endWar(w, other);
+      const parts = s.wars.filter((other) => other.conflict === war.conflict);
+      // The great war lasts as long as the war of the two who began it. Anyone else who tires drops out alone.
+      if (parts[0] !== war) {
+        endWar(w, war);
+        if (great.includes(loser.id) && !loser.wars.some((id) => parts.some((other) => (other.a === id && other.b === loser.id) || (other.b === id && other.a === loser.id)))) w.log('peace', 2, `${loser.name} can bear no more of the great war and makes its own peace.`, w.cellOfProvince(loser.capital));
+        continue;
       }
-      endWar(w, war);
+      const side = (of: 'a' | 'b') => [...new Set(parts.map((other) => other[of]))].map((id) => s.polities[id - 1]);
+      const winners = side(winner === a ? 'a' : 'b');
+      const losers = side(winner === a ? 'b' : 'a');
+      let dead = 0;
+      for (const entry of s.warLog ?? []) if (entry.great === war.conflict) dead += entry.dead[0] + entry.dead[1] + (entry.lost ? entry.lost[0] + entry.lost[1] : 0);
+      for (const other of parts) if (s.wars.includes(other)) endWar(w, other);
       w.log('peace', 3, `The great war ends after ${years} years with ${loser.name} beaten. About ${round(dead)} are dead, and borders across the world have moved.`, w.cellOfProvince(loser.capital));
+      congress(w, winner, loser, winners, losers);
       continue;
     }
+    // Those who fought beside either, before they go home.
+    const helpers = s.wars.filter((other) => other.aid === war.id).map((other) => s.polities[other.a - 1]);
+    if (helpers.length >= 2) settle(w, winner, loser, [winner, loser, ...helpers]);
     endWar(w, war);
     const small = loser.provinces <= Math.max(3, 0.4 * winner.provinces);
     if (war.aid === undefined && gains >= 1 && (small || gains >= 4) && mayBow(w, loser, winner) && tributariesOf(w, loser.id).length === 0 && w.roll(SALT_BOW, war.id) < 0.35) {
@@ -1091,7 +1110,7 @@ function free(w: World, colony: Polity, lord: Polity | undefined): void {
 }
 
 /** A far or foreign corner of a state breaks away, taking its own people with it. */
-function secede(w: World, pol: Polity, seed: number): void {
+export function secede(w: World, pol: Polity, seed: number): boolean {
   const geo = w.geo;
   const s = w.s;
   const people = w.culture[seed];
@@ -1109,17 +1128,18 @@ function secede(w: World, pol: Polity, seed: number): void {
     }
   }
   // A country of the age of print needs more than one valley to stand on.
-  if (w.uses(seed, T.printing) && set.length < Math.min(4, limit)) return;
+  if (w.uses(seed, T.printing) && set.length < Math.min(4, limit)) return false;
   let capital = seed;
   for (const p of set) if (w.cityShare[p] * w.pPop[p] > w.cityShare[capital] * w.pPop[capital]) capital = p;
   const government: Government = w.uses(capital, T.printing) ? modernGovernment(w, capital, 0, seed) : pol.government === 'empire' || pol.government === 'kingdom' ? 'kingdom' : 'chiefdom';
   const born = createPolity(w, capital, government, people || pol.culture, w.faith[capital] || pol.faith);
-  if (!born) return;
+  if (!born) return false;
   for (const p of set) take(w, p, born, 0);
   pol.stability = Math.max(0.02, pol.stability - 0.05);
   s.truces[truceKey(pol.id, born.id)] = s.year + 10;
   const folk = s.cultures[born.culture - 1].name;
   w.log('state', born.pop >= 0.01 * s.worldPop ? 2 : 1, `The ${folk} of ${w.placeName(capital)} throw off the rule of ${pol.name}; ${born.ruler} founds ${born.name}.`, w.cellOfProvince(capital));
+  return true;
 }
 
 /** The towns a state would fall apart around: its capital first, then the largest far enough from the others. */

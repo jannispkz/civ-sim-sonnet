@@ -129,6 +129,19 @@ export interface Tie {
   why: number;
 }
 
+/** A lasting gathering of states, where quarrels are talked over before they are fought. */
+export interface Body {
+  id: number;
+  name: string;
+  founded: number;
+  /** The year it was wound up or fell apart. Absent while it stands. */
+  ended?: number;
+  /** Where it sits. */
+  cell: number;
+  /** Ids of the states that belong to it. */
+  members: number[];
+}
+
 export interface PolityInfo {
   /** Ids start at 1 and are never reused; 0 in a cell means no state. */
   id: number;
@@ -587,6 +600,8 @@ export interface WorldSnapshot {
   scourges?: Scourges;
   /** The alliances, tribute and rivalries of the states that stand. Absent if there are none. */
   ties?: Tie[];
+  /** The body of nations that stands, if one does. */
+  bodies?: Body[];
 }
 
 /** Everything needed to build a street in one cell at one moment. */

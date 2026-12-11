@@ -107,7 +107,7 @@ export class Keyframes {
   /** Packs the cells of a snapshot, a slice at a time. */
   async pack(snapshot: WorldSnapshot): Promise<Uint8Array> {
     const { cells } = snapshot;
-    const meta = text.encode(JSON.stringify(toColumns({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts, battles: battlesNow(snapshot.battles, snapshot.year), warLog: snapshot.warLog?.filter((war) => war.ended === undefined), ties: snapshot.ties })));
+    const meta = text.encode(JSON.stringify(toColumns({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts, battles: battlesNow(snapshot.battles, snapshot.year), warLog: snapshot.warLog?.filter((war) => war.ended === undefined), ties: snapshot.ties, bodies: snapshot.bodies })));
     const land = this.land;
     const n = land.length;
     const { flood, advanced, ash } = cells;

@@ -1,8 +1,8 @@
 /** How states stand to one another: alliances, tribute and rivalries, and what comes of them in war. */
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
-import { callAllies } from '../src/history/coalitions.ts';
-import { Court, allied, bind, faithless, neighbours, pairKey, sovereign, submit, tieBetween } from '../src/history/diplomacy.ts';
+import { callAllies, greatCamps, openGreatWar, sameBody, standingBody } from '../src/history/coalitions.ts';
+import { Court, allied, bind, blocsOf, faithless, neighbours, pairKey, patronsOf, sovereign, submit, tieBetween } from '../src/history/diplomacy.ts';
 import { createEngine, type Engine } from '../src/history/engine.ts';
 import { fighting, kin, makePeace, startWar } from '../src/history/polity.ts';
 import type { Polity, World } from '../src/history/world.ts';
@@ -133,6 +133,111 @@ describe('war among friends', () => {
     const notes = engine.preview({ kind: 'war', cell: at(a), other: at(b) }).notes.join(' ');
     expect(notes).toContain('are allies');
     expect(notes).toContain(c.name);
+  });
+});
+
+describe('great wars and camps', () => {
+  /** Two states that quarrel, each with one sworn friend. */
+  function quarrel(w: World): [Polity, Polity, Polity, Polity] {
+    const [a, b, c] = three(w);
+    const d = w.s.alive.map((id) => w.s.polities[id - 1]).find((pol) => ![a, b, c].includes(pol) && sovereign(pol) && pol.wars.length === 0 && ![a, b].some((other) => kin(pol, other) || tieBetween(w, pol.id, other.id)))!;
+    for (const tie of w.s.ties!.slice()) if ([a.id, b.id].includes(tie.a) || [a.id, b.id].includes(tie.b)) w.s.ties!.splice(w.s.ties!.indexOf(tie), 1);
+    bind(w, 'alliance', a.id, c.id, Cause.Marriage);
+    bind(w, 'alliance', b.id, d.id, Cause.Marriage);
+    return [a, b, c, d];
+  }
+
+  test('the sides of a great war are the friends of the two who began it', () => {
+    const w = copy().world;
+    const [a, b, c, d] = quarrel(w);
+    const camps = greatCamps(w, a, b);
+    expect(camps[0][0]).toBe(a);
+    expect(camps[1][0]).toBe(b);
+    expect(camps[0]).toContain(c);
+    expect(camps[1]).toContain(d);
+    expect(camps[0].filter((pol) => camps[1].includes(pol))).toEqual([]);
+    openGreatWar(w, camps, 1, w.cellOfProvince(b.capital));
+    const wars = w.s.wars.filter((war) => war.conflict === 1);
+    expect([wars[0].a, wars[0].b]).toEqual([a.id, b.id]);
+    const ours = new Set(camps[0].map((pol) => pol.id));
+    for (const war of wars) expect([ours.has(war.a), ours.has(war.b)]).toEqual([true, false]);
+    expect(fighting(c, b)).toBe(true);
+    expect(fighting(d, a)).toBe(true);
+  });
+
+  test('two states that hold the bomb are never set against each other by their friends', () => {
+    const w = copy().world;
+    const [a, b, c, d] = quarrel(w);
+    c.nuclear = true;
+    d.nuclear = true;
+    const camps = greatCamps(w, a, b);
+    expect(camps[0].includes(c) && camps[1].includes(d)).toBe(false);
+  });
+
+  test('when the patrons of two camps are in a cold war, their friends fight by proxy', () => {
+    const w = copy().world;
+    const [a, b, c, d] = quarrel(w);
+    bind(w, 'rivalry', c.id, d.id, Cause.Bomb | Cause.ColdWar);
+    const camps = new Map([
+      [c.id, c.id],
+      [a.id, c.id],
+      [d.id, d.id],
+      [b.id, d.id],
+    ]);
+    expect(patronsOf(w, camps, a.id, b.id)).toEqual([c, d]);
+    expect(patronsOf(w, camps, c.id, b.id)).toBeUndefined();
+    expect(blocsOf(w).get(c.id)).not.toBe(blocsOf(w).get(d.id));
+  });
+});
+
+describe('the late age', () => {
+  let engine: Engine;
+  let reloaded: Engine;
+
+  beforeAll(() => {
+    engine = createEngine(earth, 'hearth');
+    // Saved in the middle of the first great war.
+    engine.advanceTo(1928);
+    reloaded = createEngine(earth, 'hearth', engine.save());
+    engine.advanceTo(1990);
+    reloaded.advanceTo(1990);
+  }, 600_000);
+
+  test('goes on the same from a save made in the middle of a great war', () => {
+    expect(reloaded.hash()).toBe(engine.hash());
+    expect(reloaded.world.s.bodies).toEqual(engine.world.s.bodies!);
+    expect(reloaded.world.s.ties).toEqual(engine.world.s.ties!);
+  });
+
+  test('has fought great wars, sat in congress and founded a body of nations', () => {
+    const s = engine.world.s;
+    expect(s.greatWars).toBeGreaterThan(0);
+    expect(s.events.some((event) => event.kind === 'peace' && event.text.startsWith('The Congress of'))).toBe(true);
+    const body = standingBody(engine.world)!;
+    expect(body.members.length).toBeGreaterThan(10);
+    expect(sameBody(engine.world, body.members[0], body.members[1])).toBe(true);
+    expect(engine.snapshot().bodies![0].name).toBe(body.name);
+  });
+
+  test('holds cold wars between powers with the bomb, who do not fight each other', () => {
+    const s = engine.world.s;
+    const cold = s.ties!.filter((tie) => tie.why & Cause.ColdWar);
+    expect(cold.length).toBeGreaterThan(0);
+    for (const tie of cold) {
+      expect(tie.kind).toBe('rivalry');
+      expect(fighting(s.polities[tie.a - 1], s.polities[tie.b - 1])).toBe(false);
+    }
+    for (const id of s.alive) expect(cold.filter((tie) => tie.a === id || tie.b === id).length).toBeLessThanOrEqual(2);
+    // It is news when it begins, not every few years after.
+    const begun = s.events.filter((event) => event.text.startsWith('A cold war sets in between'));
+    expect(begun.length).toBeLessThan(30);
+  });
+
+  test('shows which camp each state is in', () => {
+    const polities = engine.snapshot().polities;
+    const camps = new Set(polities.map((pol) => pol.bloc).filter((bloc) => bloc !== undefined));
+    expect(camps.size).toBeGreaterThan(1);
+    for (const lead of camps) expect(polities.filter((pol) => pol.bloc === lead).length).toBeGreaterThan(1);
   });
 });
 
