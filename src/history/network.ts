@@ -82,7 +82,10 @@ function markets(w: World, years: number): void {
     w.flow[p] = own;
     w.hub[p] = p;
     w.parent[p] = -1;
-    if (own > 0) heap.push(-own, p);
+    // `access` holds less precision than the heap's keys, so only what it holds goes in as a key.
+    // Otherwise every province whose reach was rounded up would look out of date when its turn
+    // came, and be dropped: no trade would pass through it, and what lay behind would be cut off.
+    if (own > 0) heap.push(-w.access[p], p);
   }
   let count = 0;
   while (heap.size) {
@@ -94,7 +97,7 @@ function markets(w: World, years: number): void {
       const days = w.edgeDays[e];
       if (days > 1e8) continue;
       const x = days / 25;
-      const offer = at / (1 + x + 0.5 * x * x);
+      const offer = Math.fround(at / (1 + x + 0.5 * x * x));
       const q = geo.edgeTo[e];
       if (offer > w.access[q]) {
         w.access[q] = offer;
