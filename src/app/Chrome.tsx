@@ -56,8 +56,16 @@ export function Masthead({ session }: { session: Session }) {
             {stats.warming >= 0 ? '+' : ''}
             {stats.warming.toFixed(1)} °C
           </span>
-          {beyond.moon > 0 && <span>Moon {count(beyond.moon)}</span>}
-          {beyond.mars > 0 && <span>Mars {count(beyond.mars)}</span>}
+          {beyond.moon > 0 && (
+            <button class="link" onClick={() => session.travel('moon')} title="Go to the Moon">
+              Moon {count(beyond.moon)}
+            </button>
+          )}
+          {beyond.mars > 0 && (
+            <button class="link" onClick={() => session.travel('mars')} title="Go to Mars">
+              Mars {count(beyond.mars)}
+            </button>
+          )}
         </div>
       )}
       {past ? (

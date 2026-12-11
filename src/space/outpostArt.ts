@@ -501,7 +501,7 @@ function drawGround(pen: Pen, outpost: Outpost): void {
   for (let i = Math.floor(left / patch) - 1; i <= Math.ceil(right / patch); i++) {
     for (let j = Math.floor(top / patch) - 1; j <= Math.ceil(bottom / patch); j++) {
       const t = roll(i, j, 3);
-      ellipse(pen, (i + roll(i, j, 1)) * patch, (j + roll(i, j, 2)) * patch, 0, patch * (0.35 + t * 0.5), patch * (0.25 + roll(i, j, 4) * 0.35), t > 0.5 ? 'rgba(255, 240, 220, 0.045)' : 'rgba(0, 0, 0, 0.06)');
+      ellipse(pen, (i + roll(i, j, 1)) * patch, (j + roll(i, j, 2)) * patch, 0, patch * (0.35 + t * 0.5), patch * (0.25 + roll(i, j, 4) * 0.35), t > 0.5 ? 'rgba(255, 240, 220, 0.022)' : 'rgba(0, 0, 0, 0.028)');
     }
   }
   // Craters: the wall towards the sun lies in shade and the far wall catches the light.
@@ -571,7 +571,10 @@ export function drawOutpost(g: CanvasRenderingContext2D, view: GroundView, outpo
       const w = part.kind === 'mast' ? 2 : part.kind === 'ship' ? 4 : part.kind === 'antenna' ? 0.3 : part.r * 0.75;
       const reach = h * sky.long;
       g.globalAlpha = 0.36 * sky.day;
-      polygon(pen, [[part.x - sin * w, part.y + cos * w], [part.x + cos * reach - sin * w * 0.6, part.y + sin * reach + cos * w * 0.6], [part.x + cos * reach + sin * w * 0.6, part.y + sin * reach - cos * w * 0.6], [part.x + sin * w, part.y - cos * w]], '#000');
+      // A long low house throws the shadow of its whole length; round things throw one of their width.
+      const [ax, ay] = part.kind === 'greenhouse' || part.kind === 'array' ? [part.r, 0] : [-sin * w, cos * w];
+      const narrow = part.kind === 'greenhouse' || part.kind === 'array' ? 1 : 0.6;
+      polygon(pen, [[part.x + ax, part.y + ay], [part.x + cos * reach + ax * narrow, part.y + sin * reach + ay * narrow], [part.x + cos * reach - ax * narrow, part.y + sin * reach - ay * narrow], [part.x - ax, part.y - ay]], '#000');
       g.globalAlpha = 1;
     }
   }

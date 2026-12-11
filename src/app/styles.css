@@ -2565,7 +2565,7 @@ kbd {
   .app:has(.near-bar) .side {
     bottom: 232px;
   }
-  .app:has(.side.right) .top-middle > :not(.layers) {
+  .app:has(.side.right) .top-middle > :not(.layers, .travel) {
     display: none;
   }
 }
@@ -2656,7 +2656,7 @@ kbd {
     padding: 6px 8px 3px;
   }
   /* Panels come up from the bottom, below the tools that open and close them, and cover the news. */
-  .app:has(.side) .top-middle > :not(.layers) {
+  .app:has(.side) .top-middle > :not(.layers, .travel) {
     display: none;
   }
   .side.left,
@@ -2747,4 +2747,71 @@ kbd {
     left: 50%;
     translate: -50% 0;
   }
+}
+
+/* The Moon and Mars: the globe underneath, names and the ground of a settlement over it. */
+.space {
+  background: #03040a;
+}
+.space canvas {
+  position: absolute;
+  inset: 0;
+}
+.travel {
+  padding: 4px;
+}
+.travel .segmented {
+  background: none;
+  padding: 0;
+}
+.travel .segmented.text button {
+  padding: 4px 14px;
+  white-space: nowrap;
+}
+.travel small {
+  margin-left: 5px;
+  color: var(--dim);
+  font-size: 11px;
+}
+.beyond button.link {
+  color: inherit;
+  font-size: inherit;
+}
+.away-panel .focus {
+  margin-bottom: 12px;
+  padding: 8px 11px;
+  border-left: 2px solid var(--gold);
+  background: rgba(255, 214, 107, 0.08);
+}
+.away-panel .focus strong {
+  color: var(--gold);
+  font-weight: 500;
+  font-size: 15px;
+}
+.away-panel .focus p {
+  margin: 3px 0 0;
+}
+.settlements {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settlements li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 10px;
+  align-items: baseline;
+  padding: 4px 0;
+}
+.settlements li > button {
+  justify-self: start;
+  text-align: left;
+}
+.settlements li > span {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.settlements small {
+  grid-column: 1 / -1;
+  color: var(--dim);
+  font-size: 11.5px;
 }

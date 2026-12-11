@@ -12,6 +12,7 @@ import { NearBar, NearNews, NearPerson } from './Near.tsx';
 import { OtherwiseSheet } from './Otherwise.tsx';
 import { PowerBar } from './Powers.tsx';
 import { SidePanel } from './Panels.tsx';
+import { SpacePanel, SpaceView, TravelBar } from './Space.tsx';
 import { StartScreen, Today, Tour } from './Screens.tsx';
 import type { Session, Shell } from './session.ts';
 import { HelpSheet, MenuSheet, PeopleSheet, StatsSheet } from './Sheets.tsx';
@@ -28,6 +29,20 @@ export function pressKey(shell: Shell, key: string): boolean {
   if (!session || shell.progress) return false;
   const camera = shell.camera;
   const near = session.near;
+  // On another world the arrows turn it, and what belongs to the Earth's map does nothing.
+  if (session.away) {
+    const there = session.spaceView;
+    const arrows: Record<string, [number, number]> = { ArrowLeft: [-140, 0], ArrowRight: [140, 0], ArrowUp: [0, -110], ArrowDown: [0, 110] };
+    if (arrows[key]) there?.pan(...arrows[key]);
+    else if (key === '+' || key === '=') there?.zoom(1.7);
+    else if (key === '-' || key === '_') there?.zoom(1 / 1.7);
+    else if (key === '0') {
+      session.land(null);
+      there?.camera.flyTo(there.camera.lat, there.camera.lon, there.camera.whole);
+    }
+    if (arrows[key] || '+=-_0'.includes(key)) return true;
+    if (key >= '1' && key <= '9') return false;
+  }
   const layer = Number(key);
   if (layer >= 1 && layer <= LAYERS.length) {
     session.setLayer(LAYERS[layer - 1]);
@@ -125,27 +140,34 @@ export function pressKey(shell: Shell, key: string): boolean {
 
 function World({ session, shell }: { session: Session; shell: Shell }) {
   useStore(session.ui);
+  const away = session.away;
   return (
     <>
+      {away && <SpaceView key={away.body} session={session} />}
       <JourneyView session={session} />
       <div class="top">
         <Masthead session={session} />
         <div class="top-middle">
-          <LayerBar session={session} />
+          {!away && <LayerBar session={session} />}
+          {(away || session.outThere) && <TravelBar session={session} />}
           <Herald session={session} />
-          <NearNews session={session} />
+          {!away && <NearNews session={session} />}
           <BranchBanner session={session} />
         </div>
         <Toolbar session={session} sound={shell.sound} />
       </div>
       {session.chronicleOpen && <Chronicle session={session} />}
-      <SidePanel session={session} />
-      <NearPerson session={session} />
+      {away ? <SpacePanel session={session} /> : <SidePanel session={session} />}
+      {!away && <NearPerson session={session} />}
       <div class="foot">
-        <Legend session={session} />
-        <PowerBar session={session} />
-        <JourneyBar session={session} />
-        <NearBar session={session} />
+        {!away && (
+          <>
+            <Legend session={session} />
+            <PowerBar session={session} />
+            <JourneyBar session={session} />
+            <NearBar session={session} />
+          </>
+        )}
         <Timeline session={session} />
       </div>
       {session.sheet === 'wars' && <WarsSheet session={session} />}
