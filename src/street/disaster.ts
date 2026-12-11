@@ -761,7 +761,8 @@ export class Disasters {
       if (now - show.braced > 8000) this.end();
       return;
     }
-    show.t = (now - show.struck) / 1000;
+    // A frame is stamped as it begins, so its time can be a little earlier than that of a strike just made.
+    show.t = Math.max(0, (now - show.struck) / 1000);
     const record = show.record;
     const undone = acts && !acts.some((a) => a.step === record.step && a.year === record.year && a.title === record.title);
     // Over, or the world has moved on from the day it happened.
