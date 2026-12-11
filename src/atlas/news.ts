@@ -65,8 +65,10 @@ export function newsKind(event: Pick<ChronicleEvent, 'kind' | 'text' | 'act' | '
       return 'fall';
     case 'war':
       return 'war';
-    case 'peace':
     case 'treaty':
+      if (/cold war sets in| arm against /.test(text)) return 'war';
+      return / falls apart/.test(text) ? 'fall' : 'treaty';
+    case 'peace':
       return 'treaty';
     case 'plague':
       return 'plague';
