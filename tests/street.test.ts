@@ -3,15 +3,15 @@ import { readEarth } from '../src/earth/node.ts';
 import { createEngine } from '../src/history/engine.ts';
 import { Flag } from '../src/shared/earth.ts';
 import { cellAt } from '../src/shared/grid.ts';
-import type { HistoryClient, PlaceContext } from '../src/shared/world.ts';
-import { position } from '../src/street/day.ts';
+import { type HistoryClient, type PlaceContext, TECHNIQUES } from '../src/shared/world.ts';
+import { planDay, position, type Walker } from '../src/street/day.ts';
 import { exampleHistory, examplePlace, examples } from '../src/street/examples.ts';
 import { ageAt, deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
 import { conditions, Ground, townLine } from '../src/street/place.ts';
 import { askAfterNotables, createRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
 import { nextTarget, SPEEDS, yearsPerSecond } from '../src/street/time.ts';
-import { occupation } from '../src/street/work.ts';
+import { occupation, whereabout } from '../src/street/work.ts';
 
 const earth = readEarth();
 
@@ -234,6 +234,106 @@ describe('the place and its day', () => {
     expect(offered[0].notable).toBeUndefined();
     expect(offered.slice(1, 4).map((o) => o.name)).toEqual([first.name, 'Deyala', 'Vechun']);
     expect(offered[4].notable).toBeUndefined();
+  });
+});
+
+describe('work and days that fit the era and the age', () => {
+  const town = (place: PlaceContext) => new Stage(place, earth, new StreetRegister(place.seed));
+  const camp = town(examplePlace(0));
+  const ancient = town(examplePlace(2));
+  /** A walled town with the learning of around 1200. */
+  const medieval = town({ ...examplePlace(2), techniques: TECHNIQUES.slice(0, TECHNIQUES.indexOf('gunpowder') + 1), health: { ...examplePlace(2).health, literacy: .06 } });
+  const modern = town(examplePlace(5));
+  const later = town({ ...examplePlace(5, 2200.39), techniques: [...TECHNIQUES] });
+  const count = (stage: Stage, title: string) => stage.walkers.filter((w) => w.work.title === title).length;
+  const share = (stage: Stage, title: string) => count(stage, title) / stage.walkers.length;
+
+  test('teachers go by pupils, scribes by who can read, and soldiers are those war calls up', () => {
+    for (const stage of [camp, ancient, medieval, modern, later]) {
+      expect(count(stage, 'Teacher')).toBeLessThanOrEqual(count(stage, 'Pupil') / 8 + 2);
+      // One in ten of those who can read at most, with some room for chance in a small town.
+      expect(count(stage, 'Scribe')).toBeLessThanOrEqual(stage.walkers.length * stage.place.health.literacy * .1 + 3);
+      for (const w of stage.walkers.filter((w) => w.work.title === 'Soldier' && !w.p.served)) {
+        expect(w.p.female).toBe(false);
+        expect(ageAt(w.p, stage.place.year)).toBeGreaterThanOrEqual(17);
+        expect(ageAt(w.p, stage.place.year)).toBeLessThan(40);
+      }
+    }
+    expect(count(ancient, 'Soldier')).toBeGreaterThan(0);
+    expect(count(medieval, 'Scribe')).toBeGreaterThan(0);
+    expect(count(modern, 'Teacher')).toBeGreaterThan(count(modern, 'Pupil') / 40);
+    expect(count(modern, 'Scribe') + count(later, 'Scribe')).toBe(0);
+  });
+
+  test('a replaced craft grows rare and then is gone', () => {
+    for (const craft of ['Potter', 'Weaver']) {
+      expect(share(medieval, craft)).toBeGreaterThan(.03);
+      expect(share(modern, craft)).toBeLessThan(.01);
+      expect(count(later, craft)).toBe(0);
+    }
+    expect(share(modern, 'Miner')).toBeLessThan(.03);
+    expect(count(later, 'Miner')).toBe(0);
+    expect(share(modern, 'Mill hand')).toBeGreaterThan(share(later, 'Mill hand'));
+  });
+
+  test('captions and thoughts fit the age, and nobody is at a market that is not there', () => {
+    expect(camp.ground.market).toBe(false);
+    expect(ancient.ground.market).toBe(true);
+    const infant = new Set(['Warm and still.', 'A familiar voice is close by.', 'That tastes good.', 'Somebody is carrying me.', 'All the faces I know are here.', 'I want to be held.']);
+    const seen = new Set<string>();
+    const wrong: string[] = [];
+    const read = (w: Walker, stage: Stage) => {
+      const age = ageAt(w.p, stage.place.year);
+      const idle = ['Child', 'Small child', 'Pupil', 'Elder'].includes(w.work.title);
+      for (const h of w.plan) {
+        seen.add(h.title);
+        const bad = (idle && /to work$/.test(h.title)) ||
+          (w.work.title === 'Pupil' && h.title === 'Running a morning errand') ||
+          (age < 5 && !infant.has(h.thought)) ||
+          (age < 16 && h.thought.includes('as a child')) ||
+          (age < 13 && h.thought.includes('little ones')) ||
+          (!stage.ground.market && h.title === 'At the market');
+        if (bad) wrong.push(`${w.work.title}, ${age}: ${h.title}, "${h.thought}"`);
+      }
+    };
+    for (const stage of [camp, ancient, modern]) {
+      for (let day = 0; day < 8; day++) {
+        const weather = conditions(stage.place, earth, day);
+        for (const w of stage.walkers) {
+          planDay(w, stage.ground, weather);
+          read(w, stage);
+        }
+      }
+    }
+    expect(wrong.slice(0, 5)).toEqual([]);
+    for (const title of ['Walking to school', 'Going out to play', 'Seeing to the house', 'Going back to play', 'Heading back home', 'Sharing the gathering', 'At the market']) {
+      expect(seen).toContain(title);
+    }
+    const everyone = [...modern.walkers, ...ancient.walkers];
+    expect(['Pupil', 'Child', 'Elder', 'Merchant'].map((t) => whereabout(everyone.find((w) => w.work.title === t)!.work))).toEqual(['At school', 'At play', 'At home', 'At work']);
+  });
+
+  test('someone followed in a world saved before keeps their work, unless nobody could have it', () => {
+    const place = ancient.place;
+    const grown = ancient.walkers.filter((w) => !w.p.notable && !w.p.served && ageAt(w.p, place.year) >= 18 && ageAt(w.p, place.year) < 30);
+    const trader = grown.find((w) => w.work.title === 'Merchant')!.p;
+    const woman = grown.find((w) => w.p.female && w.work.title === 'Merchant' && w.p.id !== trader.id)!.p;
+    const book = new StreetRegister(place.seed);
+    book.remember(trader, ancient.families, place);
+    book.remember(woman, ancient.families, place);
+    const old = JSON.parse(book.serialize());
+    delete old.trades;
+    const work = (id: string, title: string) => {
+      old.people.find((row: number[]) => row.slice(0, 4).join('.') === id)[11] = old.names.push(title) - 1;
+    };
+    // As the even pick of old had it.
+    work(trader.id, 'Scribe');
+    work(woman.id, 'Soldier');
+    let loaded = new StreetRegister(place.seed, JSON.stringify(old));
+    expect(occupation(loaded.get(trader.id)!, place).title).toBe('Scribe');
+    expect(occupation(loaded.get(woman.id)!, place).title).not.toBe('Soldier');
+    loaded = new StreetRegister(place.seed, loaded.serialize());
+    expect(occupation(loaded.get(trader.id)!, place).title).toBe('Scribe');
   });
 });
 

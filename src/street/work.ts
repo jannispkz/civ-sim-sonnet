@@ -1,5 +1,6 @@
 import { roll } from '../shared/rng.ts';
-import type { NotableRole, PlaceContext } from '../shared/world.ts';
+import type { NotableRole, PlaceContext, Technique } from '../shared/world.ts';
+import { CALL_AGES } from '../shared/war.ts';
 import { ageAt, type Life } from './lives.ts';
 
 export type Site =
@@ -171,6 +172,32 @@ const jobs = {
   healer: job('Healer', 'home', 'Dressing a sore foot', 'A neighbour has come for care.', 'Clean cloth first, then the binding.', 'bag'),
 };
 /**
+ * How common a trade is beside the others of its sector, 1 if not listed: at first, and then as each
+ * technique takes more of it over (the latest that is known counts).
+ */
+type Share = [first: number, ...later: [Technique, number][]];
+const byHand: Share = [1, ['factories', 0.15], ['electricity', 0.06], ['computing', 0.02], ['robotics', 0]];
+const SHARES = new Map<Work, Share>([
+  [jobs.potter, byHand],
+  [jobs.weaver, byHand],
+  [jobs.miner, [0.4, ['factories', 0.6], ['automobile', 0.25], ['computing', 0.08], ['robotics', 0]]],
+  [jobs.mill, [1, ['ai', 0.6], ['robotics', 0.1]]],
+  [jobs.builder, [1, ['factories', 0.7], ['robotics', 0.3]]],
+  [jobs.porter, [1, ['automobile', 0.4], ['containers', 0.1], ['robotics', 0]]],
+  [jobs.driver, [1, ['robotics', 0.1]]],
+  [jobs.soldier, [1, ['factories', 0.6], ['computing', 0.25]]],
+  [jobs.clerk, [1, ['ai', 0.5]]],
+  [jobs.priest, [0.3]],
+]);
+/** Teachers go by the pupils: of the grown, this share of the share who can read, which is about one to twenty pupils. */
+const TEACHERS = 0.018;
+/** Scribes go by how many can read, and there are fewer as print, offices and then machines write instead. */
+const SCRIBES: Share = [0.1, ['printing', 0.025], ['banking', 0.015], ['factories', 0.005], ['computing', 0]];
+const latest = ([first, ...later]: Share, place: PlaceContext) => later.findLast(([t]) => place.techniques.includes(t))?.[1] ?? first;
+/** What the hours of someone's work are called, which for some is no work. */
+export const whereabout = (work: Work) =>
+  work === jobs.pupil ? 'At school' : work === jobs.child ? 'At play' : work === jobs.elder || work === jobs.infant ? 'At home' : 'At work';
+/**
  * What someone history remembers does on an ordinary day. Their deed belongs to their life story,
  * not to this morning.
  */
@@ -217,6 +244,7 @@ export function occupation(p: Life, place: PlaceContext): Work {
   const change = careerChange(p);
   const period = Math.min(place.year, p.death ?? Infinity) >= change ? change : Math.floor(p.born);
   const sector = roll(p.key, period, 205);
+  const grown = age >= 16;
   const options: Work[] = [];
   if (sector < place.economy.farmShare) {
     options.push(has('farming') && place.grows.length ? jobs.farmer : jobs.forager);
@@ -229,7 +257,8 @@ export function occupation(p: Life, place: PlaceContext): Work {
     if (has('iron') || has('copper')) options.push(jobs.miner);
     if (has('factories')) options.push(jobs.mill, jobs.mill);
   } else {
-    options.push(place.settlement?.kind === 'camp' ? jobs.healer : jobs.merchant);
+    // A band of foragers has nobody to sell to.
+    options.push(place.settlement?.kind === 'camp' || (!place.settlement && !has('farming')) ? jobs.healer : jobs.merchant);
     if (place.transport.port) options.push(jobs.porter, jobs.porter);
     if (place.polity) options.push(jobs.soldier);
     if (place.faith && place.faith.kind !== 'secular') options.push(jobs.priest);
@@ -239,5 +268,24 @@ export function occupation(p: Life, place: PlaceContext): Work {
     if (has('automobile') && place.transport.road) options.push(jobs.driver);
     if (has('computing') && place.has.electricity > 0) options.push(jobs.programmer);
   }
-  return options[Math.floor(roll(p.key, period, 206) * options.length)];
+  // Those who bear arms are those war calls up (see `calledTo`).
+  const fights = !p.female && age >= CALL_AGES[0] && age < CALL_AGES[1];
+  const share = (work: Work) => {
+    // Teachers and scribes are not a matter of sector: they are drawn from all the grown, below.
+    if (work === jobs.teacher || work === jobs.scribe || (work === jobs.soldier && !fights)) return 0;
+    return latest(SHARES.get(work) ?? [1], place);
+  };
+  // Whoever was followed before trades were weighed keeps theirs, if anyone could still have it.
+  const kept = p.trade?.period === period ? options.find((o) => o.title === p.trade!.title) : undefined;
+  if (kept && (kept === jobs.teacher ? grown : kept === jobs.scribe ? grown && latest(SCRIBES, place) > 0 : share(kept) > 0)) return kept;
+  if (grown && has('writing')) {
+    if (roll(p.key, period, 207) < place.health.literacy * TEACHERS) return jobs.teacher;
+    if (roll(p.key, period, 208) < place.health.literacy * latest(SCRIBES, place)) return jobs.scribe;
+  }
+  // An even pick, held to as often as the trade is still common and made again by share if not:
+  // so each trade comes out at its share, and most keep their work as the years change the shares.
+  const pick = options[Math.floor(roll(p.key, period, 206) * options.length)];
+  if (roll(p.key, period, 209) < share(pick)) return pick;
+  let left = roll(p.key, period, 210) * options.reduce((sum, o) => sum + share(o), 0);
+  return options.find((o) => (left -= share(o)) < 0)!;
 }
