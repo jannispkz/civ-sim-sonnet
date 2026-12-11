@@ -23,7 +23,8 @@ const seen = {
   france: 0,
   britain: 0,
   southAmerica: 0,
-  northAfrica: 0,
+  /** North Africa west of Egypt, which the valley of the Nile would otherwise speak for. */
+  westOfEgypt: 0,
   australianFarms: 0,
   /** The share of the people of the Americas who answer to a colony or to a capital across the ocean in 1500. */
   ruledFromAfar: 0,
@@ -68,7 +69,7 @@ beforeAll(() => {
   seen.france = farmedBy(43, 51, -5, 8);
   seen.britain = farmedBy(50, 57, -8, 2);
   seen.southAmerica = people(-56, 12, -82, -34);
-  seen.northAfrica = people(18, 37.5, -17, 34);
+  seen.westOfEgypt = people(28, 37.5, -12, 12);
   for (let p = 0; p < geo.P; p++) if (within(p, -39, -11, 112, 154) && w.uses(p, T.farming)) seen.australianFarms++;
   engine.advanceTo(1500);
   lookAbroad();
@@ -95,7 +96,7 @@ describe('the first farmers', () => {
 
   test('leave people roughly where they were at 1 CE', () => {
     expect(seen.southAmerica).toBeLessThan(18e6);
-    expect(seen.northAfrica).toBeGreaterThan(5e6);
+    expect(seen.westOfEgypt).toBeGreaterThan(1e6);
   });
 });
 
