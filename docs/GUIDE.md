@@ -11,6 +11,21 @@ move inland or are lost; states join, split and fight; there are plagues, rare d
 people on the Moon and Mars. Watching speed is two years a second there. History up to today is
 the same as before, and the future has been run to the year 2500.
 
+### The Moon and Mars
+
+Both are globes with their great features named and in their places, drawn by the program with no
+pictures or measured heights. The chronicle records the first landing on each, the first people to
+stay and the first child born there, and clicking such news takes you to it.
+
+Nothing is there until history gets there. First comes a station by the ice at the Moon's south
+pole, or a dome on a northern plain of Mars where ice lies shallow. As numbers grow, more places are
+taken up (polar rims, lava tubes, canyons, a listening post on the far side), in an order that
+differs from world to world. Each lives by what is there: sunlight or a reactor, ice, soil or rock
+overhead, and ships that reach the Moon in days but leave for Mars only every 26 months. Come down
+on one to see it built up close, and click a person or a machine to ask about it. Time stands still
+there, as it does among people on Earth, until you press a speed button. Settlements are a picture
+of what the history counts: they send nothing back into it.
+
 ## Two kinds of history
 
 A new world is begun as one of two. **Like real history** is steered towards the real calendar:

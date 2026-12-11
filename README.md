@@ -93,7 +93,8 @@ with the one it came from.
 ## Past today
 
 History halts once at today. Let it run on for machines, fusion, rising seas, new plagues and people
-on the Moon and Mars. Or begin an **Anything can happen** world with no steering towards the real
+on the Moon and Mars, and go and see them: zoom out to the planet, travel there, and come down on a
+settlement among its habitats, rovers and people at work. Or begin an **Anything can happen** world with no steering towards the real
 calendar at all, where some peoples are still riding horses in 2026.
 
 ## Controls
@@ -103,6 +104,7 @@ calendar at all, where some peoples are still riding horses in 2026.
 | Pause, watch, fast, flat out | The buttons by the date, or `Space`, `,` and `.` |
 | Move and zoom the map | Drag, scroll, arrows, `+`, `-`, `0` for the whole world |
 | See the planet | Zoom out past the whole world; drag to spin it, zoom in to unroll the map again |
+| Visit the Moon or Mars | The buttons over the planet, or the Moon and Mars counts under the date; `Esc` comes back |
 | Change what the map shows | `1` to `7`: natural, political, population, faith, culture, wealth, night |
 | See houses and people | Keep zooming into a peopled place; zoom out to leave them |
 | Follow someone | Click them, "Follow someone here" on a place, or `F` for anyone on Earth |

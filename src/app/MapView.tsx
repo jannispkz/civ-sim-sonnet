@@ -80,8 +80,10 @@ export function MapView({ shell }: { shell: Shell }) {
       // Behind the start screen the Earth turns slowly, unless this machine finds that hard work.
       if (!shell.session && !shell.busy && !press.current && last && map?.stats.quality === 1) camera.panBy(Math.min(50, dt) * 0.004, 0);
       last = now;
+      // While another world is on screen the Earth is not painted, and costs nothing.
+      const away = Boolean(shell.session?.away);
       try {
-        if (map) map.frame(now);
+        if (map && !away) map.frame(now);
         else {
           const box = element.getBoundingClientRect();
           camera.resize(box.width, box.height);
@@ -97,12 +99,13 @@ export function MapView({ shell }: { shell: Shell }) {
       }
       const session = shell.session;
       const at = resting.current;
-      if (at && tip.current && now - read > REREAD_MS) {
+      if (away) onPointerLeave();
+      else if (at && tip.current && now - read > REREAD_MS) {
         read = now;
         tell(tip.current, under(shell, at.x, at.y), at.x, at.y);
       }
       session?.tick();
-      shell.sound.frame(now, session && { earth: shell.earth, camera, near: session.near, shown: session.shown });
+      shell.sound.frame(now, session && !away ? { earth: shell.earth, camera, near: session.near, shown: session.shown } : null);
     });
     return () => {
       cancelAnimationFrame(frame);

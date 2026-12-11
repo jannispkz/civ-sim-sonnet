@@ -36,7 +36,12 @@ export function StoryCard({ session }: { session: Session }) {
       <div class="side-body">
         <p class="story-text">{event.text}</p>
         <p class="story-where">
-          {!placed && 'It touched the whole world.'}
+          {!placed && !event.body && 'It touched the whole world.'}
+          {event.body && (session.away?.body === event.body ? (event.body === 'moon' ? 'On the Moon.' : 'On Mars.') : (
+            <button class="link" onClick={() => session.visit(event)} title="Go there">
+              {event.body === 'moon' ? 'On the Moon' : 'On Mars'}
+            </button>
+          ))}
           {placed && (
             <button class="link" onClick={() => session.visit(event)} title="Go there">
               {where || 'Go there'}

@@ -216,7 +216,12 @@ export interface ChronicleEvent {
   act?: boolean;
   /** Which kind of act it was, for acts. */
   group?: ActGroup;
+  /** It happened beyond the Earth. Absent from the chronicles of old saves. */
+  body?: Body;
 }
+
+/** The worlds beyond this one that people can reach. */
+export type Body = 'moon' | 'mars';
 
 /** The families of what the user can do: harm, gifts, meddling in states, and the fate of one person. */
 export type ActGroup = 'wrath' | 'gifts' | 'meddling' | 'fate';
@@ -464,6 +469,33 @@ export interface FutureInfo {
   orbit: number;
   moon: number;
   mars: number;
+  /** Present once anyone has set foot beyond the Earth. */
+  space?: SpaceInfo;
+}
+
+/** What the history says of the Moon and Mars, and of what ties them to the Earth. */
+export interface SpaceInfo {
+  /** Spaceports on Earth that can send ships. */
+  ports: number;
+  /** Someone has learned to build homes beyond the Earth where children can be born. */
+  colonies: boolean;
+  /** Share of people who use fusion. */
+  fusion: number;
+  /** Wreckage in orbit has shut the way up. */
+  closed?: boolean;
+  moon?: BodyHistory;
+  mars?: BodyHistory;
+}
+
+export interface BodyHistory {
+  /** The first settlement's name; empty if there is none now. */
+  name: string;
+  /** Years of the first landing, of the founding of the settlement, and of the first birth. Absent from old saves. */
+  landed?: number;
+  since?: number;
+  child?: number;
+  /** It rules itself. */
+  free?: boolean;
 }
 
 /**
