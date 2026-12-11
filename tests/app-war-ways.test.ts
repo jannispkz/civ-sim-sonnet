@@ -103,6 +103,22 @@ describe('a long journey', () => {
     expect(voyage.find((p) => p.wet)!.lon).toBeLessThan(3);
   });
 
+  test('goes by sea as far as the sea goes, rather than marching across the middle of the world', () => {
+    for (const from of [london, place(12.3, 45.4)]) {
+      const round = go([from, bombay], 'rifle');
+      expect(wetShare(round)).toBeGreaterThan(0.9);
+      expect(Math.min(...points(round).map((p) => p.lat))).toBeLessThan(-30);
+    }
+    // Round the Horn to Peru, not over the neck of land from the Caribbean.
+    expect(Math.min(...points(go([london, place(-77, -12)], 'rifle')).map((p) => p.lat))).toBeLessThan(-50);
+    // Round Africa even to the far side of the Red Sea.
+    expect(Math.min(...points(go([london, place(45, 12.8)], 'rifle')).map((p) => p.lat))).toBeLessThan(-30);
+    // But a port beside the isthmus is walked to, and an army far from any coast marches.
+    expect(points(go([place(29.9, 31.2), bombay], 'rifle')).some((p) => p.lat > 29 && p.lat < 32 && !p.wet)).toBe(true);
+    expect(Math.min(...points(go([place(29.9, 31.2), bombay], 'rifle')).map((p) => p.lat))).toBeGreaterThan(0);
+    expect(wetShare(go([place(37.6, 55.7), place(131.9, 43.1)], 'rifle'))).toBeLessThan(0.1);
+  });
+
   test('goes through Suez once a canal is dug there, and stays on the water in it', () => {
     router.setCanals(['suez']);
     const voyage = points(go([london, colombo], 'rifle'));

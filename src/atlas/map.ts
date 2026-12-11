@@ -597,7 +597,9 @@ export class AtlasMap {
     const maxRows = Math.min(8192, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
     const scene = buildRoutes(world.routes, { samples: PATH_SAMPLES, maxRows, maxMarkers: MAX_MARKERS, exact: this.crowd });
     for (const kind of ROUTE_KINDS) this.setLines(this.routes[kind], scene.segments[kind]);
-    this.setLines(this.canals, canalSegments(openCanals(world.routes)));
+    const dug = openCanals(world.routes);
+    this.setLines(this.canals, canalSegments(dug));
+    this.labels.setCanals(dug);
     this.tex.paths?.dispose();
     this.tex.paths = new Texture(gl, { width: PATH_SAMPLES, height: Math.max(1, scene.rows), internal: gl.RG32F, format: gl.RG, type: gl.FLOAT, filter: gl.NEAREST }, scene.paths);
     this.markerBuffer.set(scene.markers, scene.markerCount);
@@ -786,8 +788,9 @@ export class AtlasMap {
     this.drawLines(this.rivers, Math.min(1.7, 0.45 + zoom * 0.12), Math.min(2.6, 0.5 + zoom * 0.28), px < 7 ? 0.9 : px < 26 ? 0.4 : 0, riverColor);
     // A canal is cut straight between banks of spoil, so that it is not taken for a river.
     const spoil = night ? [0.02, 0.03, 0.05, 0.9] : [0.93, 0.87, 0.68, 0.95];
-    this.drawLines(this.canals, Math.min(3, 1.6 + zoom * 0.2), Math.min(4, 1.2 + zoom * 0.3), 0, spoil);
-    this.drawLines(this.canals, Math.min(1.6, 0.9 + zoom * 0.08), Math.min(2.4, 0.5 + zoom * 0.2), 0, night ? [0.2, 0.34, 0.5, 1] : [0.17, 0.4, 0.56, 1]);
+    // Wider than a river at every zoom: from far off it is only a few pixels long.
+    this.drawLines(this.canals, 5 + Math.min(2, zoom * 0.3), 0, 0, spoil);
+    this.drawLines(this.canals, 2.6 + Math.min(1.4, zoom * 0.2), 0, 0, night ? [0.2, 0.34, 0.5, 1] : [0.17, 0.4, 0.56, 1]);
     const r = this.routes;
     const sea = night ? [0.5, 0.62, 0.78, 0.22] : [0.86, 0.93, 0.95, (0.2 + 0.16 * fade(5, 16)) * quiet];
     this.drawLines(r.sea, 0.8, 0.4, px < 6 ? 0.55 : px < 14 ? 0.3 : 0, sea, [sea[0], sea[1], sea[2], 0], [7, 0.55]);

@@ -9,22 +9,25 @@ export type CanalId = 'suez' | 'panama';
 
 export interface Canal {
   id: CanalId;
+  name: string;
   /** Longitude, latitude pairs from open water to open water. */
   line: readonly number[];
-  /** The land between the two seas: west, south, east, north. A long voyage does not hop over it. */
+  /** The lands a voyage might be carried across instead: west, south, east, north. */
   neck: readonly [number, number, number, number];
 }
 
 export const CANALS: readonly Canal[] = [
   {
     id: 'suez',
+    name: 'Suez Canal',
     line: [32.36, 31.4, 32.31, 31.26, 32.31, 30.84, 32.28, 30.6, 32.37, 30.36, 32.52, 30.16, 32.56, 29.95, 32.58, 29.74, 32.62, 29.62],
-    neck: [20, 12, 52, 38],
+    neck: [20, 12, 62, 38],
   },
   {
     id: 'panama',
+    name: 'Panama Canal',
     line: [-79.9, 9.58, -79.92, 9.37, -79.91, 9.26, -79.8, 9.19, -79.67, 9.12, -79.62, 9.04, -79.55, 8.95, -79.4, 8.86],
-    neck: [-100, 6, -76, 22],
+    neck: [-115, 1, -73, 26],
   },
 ];
 

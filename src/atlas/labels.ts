@@ -4,6 +4,7 @@
  */
 import type { Earth, Feature, FeatureKind } from '../shared/earth.ts';
 import type { Camera } from './camera.ts';
+import { CANALS, type CanalId } from './canal.ts';
 import { hsl } from './layers.ts';
 import type { PlacedCity, StateShape } from './scene.ts';
 
@@ -106,6 +107,7 @@ export class Labels {
   private features: Candidate[] = [];
   private cities: Candidate[] = [];
   private states: Candidate[] = [];
+  private canals: Candidate[] = [];
   private readonly shown = new Map<string, Shown>();
   private readonly metrics = new Map<string, Metrics>();
   private readonly slots = new Map<string, Slot>();
@@ -186,6 +188,29 @@ export class Labels {
         minPx: (s.polity.name.length * 12 + 20) / Math.max(0.5, s.width * 0.9),
         maxPx: 2600 / Math.max(1, s.width),
         point: 0,
+        angle: 0,
+        lift: 0,
+      };
+    });
+    this.stale = true;
+  }
+
+  /** The canals dug by now. A cut a few pixels long is found by its name. */
+  setCanals(open: readonly CanalId[]): void {
+    const dug = CANALS.filter((canal) => open.includes(canal.id));
+    if (dug.length === this.canals.length) return;
+    this.canals = dug.map(({ id, name, line }) => {
+      const middle = 2 * Math.floor(line.length / 4);
+      return {
+        key: `n${id}`,
+        text: name,
+        style: featureStyle('river', 1),
+        lon: line[middle],
+        lat: line[middle + 1],
+        priority: 100,
+        minPx: 0,
+        maxPx: FEATURE_LAST_PX,
+        point: 6,
         angle: 0,
         lift: 0,
       };
@@ -283,6 +308,7 @@ export class Labels {
     };
     gather(this.features);
     gather(this.cities);
+    gather(this.canals);
     if (showStates) gather(this.states);
     // A name already on screen keeps its place against a slightly better newcomer: no flicker.
     const rank = (c: Candidate) => c.priority + ((this.shown.get(c.key)?.target ?? 0) > 0 ? 4 : 0);

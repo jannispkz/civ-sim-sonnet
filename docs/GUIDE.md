@@ -188,11 +188,15 @@ column of large ones.
 
 The two great ship canals are on the map once the world has the works to dig them, whatever the
 calendar says: Suez once a railway reaches its isthmus, and Panama once people fly (which brings
-Suez with it, wherever the rails run). Each shows as a small waterway and ships pass through it.
-Before that, a long voyage that would have gone through goes round Africa or South America instead,
-or the army marches the long way overland; one that starts or ends near the isthmus lands, marches
-across it and takes ship again. History does not know of the canals, and its trade lanes are drawn
-as before (`src/atlas/canal.ts`).
+Suez with it, wherever the rails run). Each shows as a short cut with its name beside it, from the
+whole globe down, and ships pass through it. Before that, a long voyage goes round Africa or South
+America. Only those who set out from near an isthmus walk across it and take ship on the far side, as
+people did, and a trip ending on the near side of the far sea may land and march. History does not
+know of the canals, and its trade lanes are drawn as before (`src/atlas/canal.ts`).
+
+An army that sets out from near a coast on a long journey keeps to the sea as far as the sea goes,
+and does not march across the middle of a continent to save distance, unless its own roads and
+railways make that easier. One that starts far inland marches.
 
 Where fights crowd together not all of that is drawn at once. From far off some show nothing and
 some only their mark, a war not otherwise in sight getting its turn before another fight of one that
