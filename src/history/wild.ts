@@ -15,7 +15,7 @@ import { greatDying } from './disease.ts';
 import { ageName, beginFuture, seaLevel } from './future.ts';
 import { SITES } from './geo.ts';
 import { exp, ramp } from './math.ts';
-import { fragment, strike, unify } from './polity.ts';
+import { fragment, jolt, strike, unify } from './polity.ts';
 import { round, sack } from './settlements.ts';
 import { NEED_HI, NEED_LO, T, TECHS, TECH_COUNT } from './techs.ts';
 import type { City, Polity, World } from './world.ts';
@@ -444,6 +444,7 @@ function longWinter(w: World, dt: number): void {
   wild.winter = 0.55 + 0.2 * w.roll(SALT_WINTER, 2);
   for (const pol of states(w)) {
     pol.stability = Math.max(0.02, pol.stability - 0.35);
+    jolt(w, pol, 'winter');
     if (pol.provinces >= 6 && w.roll(SALT_WINTER, pol.id, 3) < 0.6) fragment(w, pol);
   }
   fork(w, 'long-winter', 'The long winter', 'disaster', `A chain of mountains tears itself apart and the sun turns into a pale coin. For ${years} years the harvests fail from one end of the world to the other, and states that could feed their people no longer can.`, -1);
@@ -602,6 +603,7 @@ export function nuclearWar(w: World, sides: Polity[], total: boolean): void {
   wild.winterUntil = s.year + (total ? 8 + 10 * w.roll(SALT_BOMB, 3) : 4);
   wild.fire = s.year;
   for (const pol of states(w)) pol.stability = Math.max(0.02, pol.stability - (ids.has(pol.id) ? 0.5 : total ? 0.25 : 0.08));
+  for (const pol of states(w)) if (total || ids.has(pol.id)) jolt(w, pol, 'fire');
   for (const pol of sides) {
     for (const other of sides) if (pol.wars.includes(other.id)) pol.exhaustion = 1;
     if (total && !pol.ended && pol.provinces >= 4) fragment(w, pol);
@@ -649,6 +651,7 @@ function hothouse(w: World): void {
   wild.hothouse = s.year;
   s.carbon = Math.max(s.carbon, 2300 + 900 * w.roll(SALT_HOT, 1));
   for (const pol of states(w)) if (w.geo.pTemp[pol.capital] > 18) pol.stability = Math.max(0.02, pol.stability - 0.45);
+  for (const pol of states(w)) if (w.geo.pTemp[pol.capital] > 18) jolt(w, pol, 'hothouse');
   fork(w, 'climate-ruin', 'The hothouse', 'climate', 'The frozen ground of the north lets go of what it held and the great forests burn. The warming no longer needs anyone: the Earth is doing it by itself, and whole belts of country will not feed the people in them.', -1);
 }
 
@@ -701,6 +704,7 @@ function helm(w: World): void {
     if (city) sack(w, city, 0.35);
   }
   for (const pol of states(w)) pol.stability = Math.max(0.02, pol.stability - 0.45);
+  for (const pol of states(w)) jolt(w, pol, 'machines');
   survey(w);
   fork(w, 'machine-war', 'The war with the machines', 'war', `The machines stop taking orders. The war that follows lasts four years and ends only when people smash every one they can reach, along with the grids that fed them. ${round(before - people(w))} do not live to see it.`, cell);
 }

@@ -6,7 +6,8 @@ import { BIOME_NAMES } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
 import { Rng } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
-import type { CityInfo, PlaceContext } from '../shared/world.ts';
+import type { CityInfo, PlaceContext, PolityInfo, StateAffairs } from '../shared/world.ts';
+import { PERILS, drift, joltLine, pullLines, rulerTraits, steadiness } from './affairs.ts';
 import { KIND_NAMES } from './Chronicle.tsx';
 import { area, capital, coordinates, count, list, money, percent } from './format.ts';
 import { useStore } from './hooks.ts';
@@ -291,6 +292,81 @@ const gone = (session: Session, what: string) => (
   </aside>
 );
 
+/** Who rules, what they are like, and how steady the state is under them. */
+function Condition({ session, state, affairs }: { session: Session; state: PolityInfo; affairs: StateAffairs }) {
+  const traits = rulerTraits(affairs.traits);
+  const pulls = affairs.unrivalled ? [] : pullLines(affairs, state, session.culture(affairs.culture)?.name);
+  const side = (up: boolean) => pulls.filter((line) => line.up === up);
+  return (
+    <>
+      <section class="ruler">
+        <h3>Who rules</h3>
+        <p class="ruler-name">{state.ruler}</p>
+        {traits.length === 0 ? (
+          <p class="trait">Of the common run: nothing in this character pushes the state one way or another.</p>
+        ) : (
+          traits.map((trait) => (
+            <p key={trait} class="trait">
+              {trait}
+            </p>
+          ))
+        )}
+      </section>
+      <section class="condition">
+        <h3>How steady it is</h3>
+        <div class={`meter${affairs.stability < 0.4 ? ' low' : affairs.stability >= 0.55 ? ' high' : ''}`} role="meter" aria-label="Stability" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(affairs.stability * 100)}>
+          <i style={{ width: `${affairs.stability * 100}%` }} />
+        </div>
+        <p class="steadiness">
+          {steadiness(affairs.stability)}
+          {affairs.unrivalled ? '. It has no rival, and nothing shakes it.' : `, and ${drift(affairs)}.`}
+        </p>
+        {affairs.perils?.map((peril) => (
+          <p key={peril} class="peril">
+            {PERILS[peril]}
+          </p>
+        ))}
+        {(
+          [
+            [false, 'Pulling it down'],
+            [true, 'Holding it up'],
+          ] as const
+        ).map(
+          ([up, title]) =>
+            side(up).length > 0 && (
+              <div key={title}>
+                <h4>{title}</h4>
+                <ul class="pulls">
+                  {side(up).map((line) => (
+                    <li key={line.pull}>
+                      <span>{line.text}</span>
+                      <em>{line.weight}</em>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ),
+        )}
+        {affairs.jolts && (
+          <div>
+            <h4>Lately</h4>
+            <ul class="jolts">
+              {affairs.jolts
+                .slice()
+                .reverse()
+                .map((jolt, i) => (
+                  <li key={i}>
+                    <span class="event-year">{formatYear(jolt.year)}</span> {joltLine(jolt)}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
 function StateCard({ session, id }: { session: Session; id: number }) {
   const state = session.polity(id);
   if (!state) return gone(session, 'State');
@@ -309,7 +385,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
     <CardFrame session={session} kind="state" entity={state} eyebrow={capital(state.government)}>
       <section>
         <dl>
-          <Row label="Ruler">{state.ruler}</Row>
+          {!state.affairs && <Row label="Ruler">{state.ruler}</Row>}
           <Row label="Capital">
             {seat ? (
               <button class="link" onClick={() => session.selectCity(seat)}>
@@ -359,6 +435,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
           )}
         </dl>
       </section>
+      {state.affairs && <Condition session={session} state={state} affairs={state.affairs} />}
       {cities.length > 0 && (
         <section>
           <h3>Largest towns</h3>

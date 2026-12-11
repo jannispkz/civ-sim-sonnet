@@ -13,7 +13,7 @@ import type { FutureInfo } from '../shared/world.ts';
 import { modernPlague } from './disease.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
 import { SITES } from './geo.ts';
-import { fragment, startWar, strike, unify } from './polity.ts';
+import { fragment, jolt, startWar, strike, unify } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
 import { T } from './techs.ts';
 import type { City, Polity, World } from './world.ts';
@@ -604,6 +604,7 @@ function machines(w: World): void {
   const kind = Math.floor(w.roll(SALT_MACHINE, 2) * 6);
   if (kind === 0) {
     pol.stability = Math.max(0.05, pol.stability - 0.3);
+    jolt(w, pol, 'riots');
     w.log('revolution', 2, `Crowds in ${place} who have had no work for years burn the machine halls. The government of ${pol.name} calls out troops, some of them human.`, cell);
   } else if (kind === 1) {
     for (let p = 0; p < w.geo.P; p++) if (w.owner[p] === pol.id) w.net[p] *= 0.5;

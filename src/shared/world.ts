@@ -107,6 +107,44 @@ export interface PolityInfo {
   /** Polity that rules this one, 0 if independent. */
   overlord: number;
   atWarWith: number[];
+  /** Why it is as steady as it is. Absent from stand-ins that run no engine, and from old saves. */
+  affairs?: StateAffairs;
+}
+
+/** The things that pull a state's stability up or down, in the order the engine adds them up. */
+export const PULLS = ['ruler', 'distance', 'war', 'strangers', 'age', 'hardship', 'faith', 'wealth'] as const;
+export type Pull = (typeof PULLS)[number];
+
+/** A sudden thing that moved a state's stability, written down as it happened. */
+export interface Jolt {
+  year: number;
+  what: 'succession' | 'capital' | 'war-lost' | 'war-won' | 'secession' | 'disaster' | 'sickness' | 'winter' | 'fire' | 'hothouse' | 'machines' | 'riots';
+  /** The other state, by the name it had then. */
+  other?: string;
+}
+
+/** Dangers a state's stability has brought it to, by the engine's own thresholds. */
+export type Peril = 'breakup' | 'revolution' | 'prey';
+
+export interface StateAffairs {
+  /** 0 to 1, and where it is drifting. */
+  stability: number;
+  heading: number;
+  /** How hard each of `PULLS` presses, up or down. */
+  pulls: number[];
+  /** Shares of its people too far from the capital to be governed well, and of another culture than the state's. */
+  far: number;
+  foreign: number;
+  /** Years since it was founded or last remade. */
+  age: number;
+  /** The ruler's, 0 to 1: martial, administrative, zeal, curiosity. */
+  traits: [number, number, number, number];
+  culture: number;
+  faith: number;
+  /** An empire without end, or one run by machines: nothing shakes it. */
+  unrivalled?: true;
+  perils?: Peril[];
+  jolts?: Jolt[];
 }
 
 export type SettlementKind = 'camp' | 'village' | 'town' | 'city' | 'metropolis';

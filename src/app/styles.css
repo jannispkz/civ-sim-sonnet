@@ -817,6 +817,65 @@ button.link:hover:not(:disabled) {
   font-size: 12.5px;
   text-align: right;
 }
+.ruler-name {
+  font-size: 14.5px;
+}
+.trait {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.meter {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+}
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+}
+.meter.high i {
+  background: var(--gifts);
+}
+.meter.low i {
+  background: var(--wrath);
+}
+.steadiness {
+  margin-top: 5px;
+  font-size: 13.5px;
+}
+.peril {
+  margin-top: 3px;
+  color: var(--act-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.condition h4 {
+  margin-top: 10px;
+}
+.pulls li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.38;
+}
+.pulls em {
+  flex: none;
+  color: var(--dim);
+  font-size: 11.5px;
+  font-style: normal;
+}
+.jolts li {
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.38;
+}
 .sounds {
   font-size: 14.5px;
   font-style: italic;

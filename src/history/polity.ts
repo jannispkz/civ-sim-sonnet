@@ -9,7 +9,7 @@ import { personName, placeName } from '../shared/names.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
-import type { Battle, Government, WarRecord } from '../shared/world.ts';
+import { PULLS, type Battle, type Government, type Jolt, type Peril, type Pull, type StateAffairs, type WarRecord } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
@@ -46,6 +46,28 @@ const heap = new Heap(4096);
 const REPULSED = 0.6;
 
 const ELECTED: Government[] = ['republic', 'democracy', 'federation'];
+
+/** A state of this many provinces or more can break apart below this stability. */
+const BREAKS_BELOW = 0.22;
+const BREAKS_FROM = 6;
+/** Below this an age of print can overthrow its rulers. */
+const REVOLT_BELOW = 0.4;
+/** Below this its neighbours pick quarrels with it twice as readily. */
+const PREY_BELOW = 0.35;
+/** Years a setback is remembered, and how many at most. */
+const JOLT_MEMORY = 30;
+const JOLTS = 5;
+
+/** Writes down that something shook (or steadied) a state. Nothing in the history reads it back. */
+export function jolt(w: World, pol: Polity, what: Jolt['what'], other?: string): void {
+  const kept = (pol.jolts ?? []).filter((j) => j.year > w.s.year - JOLT_MEMORY).slice(1 - JOLTS);
+  kept.push({ year: w.s.year, what, ...(other ? { other } : null) });
+  pol.jolts = kept;
+}
+
+function recent(w: World, pol: Polity): Jolt[] {
+  return (pol.jolts ?? []).filter((j) => j.year > w.s.year - JOLT_MEMORY).map((j) => ({ ...j }));
+}
 
 export function politics(w: World, dt: number): void {
   tally(w);
@@ -155,6 +177,7 @@ export function succeed(w: World, pol: Polity): void {
   // Thrones do not always pass quietly, least of all among the tribes.
   const shock = (pol.government === 'tribe' ? 0.25 : 0.12) * w.roll(SALT_RULER, pol.id);
   pol.stability = Math.max(0.02, pol.stability - shock);
+  if (shock > 0.08) jolt(w, pol, 'succession');
   if (pol.hailed && shock > 0.08) w.log('person', 1, `${old} of ${pol.name} dies; ${pol.ruler} takes the throne against rivals.`, w.cellOfProvince(pol.capital));
 }
 
@@ -396,7 +419,7 @@ function act(w: World, dt: number): void {
     hazard /= 1 + pol.provinces / 30;
     if (w.culture[q] === pol.culture) hazard *= 2;
     if (pol.faith !== them.faith && pol.zeal > 0.6) hazard *= 1.5;
-    if (them.stability < 0.35) hazard *= 2;
+    if (them.stability < PREY_BELOW) hazard *= 2;
     if (pol.nuclear && them.nuclear) hazard *= 0.02;
     if (uses(w, pol, T.television)) hazard *= 0.25;
     if (s.wild && s.wild.seal === id) hazard *= 5;
@@ -641,6 +664,7 @@ function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity,
   }
   moveCapital(w, loser);
   loser.stability = Math.max(0.02, loser.stability - 0.25);
+  jolt(w, loser, 'capital', winner.name);
   if (loser.peakArea > 3e5) w.log('war', loser.hailed ? 2 : 1, `${w.placeName(q)}, capital of ${loser.name}, falls to ${winner.name}; the court flees to ${w.placeName(loser.capital)}.`, w.cellOfProvince(q));
 }
 
@@ -803,6 +827,8 @@ function wars(w: World, dt: number): void {
     const years = Math.max(1, Math.round(s.year - war.start));
     loser.stability = Math.max(0.02, loser.stability - 0.12 - (war.conflict ? 0.2 : 0));
     winner.stability = Math.min(1, winner.stability + 0.04);
+    jolt(w, loser, 'war-lost', winner.name);
+    jolt(w, winner, 'war-won', loser.name);
     if (war.conflict) {
       // The great war ends for everyone at once.
       let dead = 0;
@@ -837,6 +863,66 @@ export function unify(w: World, joining: Polity, into: Polity): void {
   for (const id of w.s.alive) if (w.s.polities[id - 1].overlord === joining.id) w.s.polities[id - 1].overlord = into.id;
 }
 
+/** The stability a state with nothing pulling at it drifts to, and that of one nothing can shake. */
+const SETTLED = 0.72;
+const UNSHAKEN = 0.95;
+
+/** How much peoples ruled by strangers mind it: more once they can read about themselves. */
+function strangeness(w: World, cap: number): number {
+  return w.uses(cap, T.radio) ? 0.6 : w.uses(cap, T.printing) ? 0.35 : 0.15;
+}
+
+/** What pulls a state's stability up or down. `order` adds these up, and the page shows them. */
+export function leanings(w: World, pol: Polity): Record<Pull, number> {
+  const cap = pol.capital;
+  const year = w.s.year;
+  const pop = Math.max(1, pol.pop);
+  const elected = ELECTED.includes(pol.government);
+  return {
+    ruler: 0.15 * (pol.admin - 0.5),
+    distance: -(0.5 * (pol.far / pop)),
+    war: -(0.3 * pol.exhaustion),
+    strangers: -(strangeness(w, cap) * (pol.foreign / pop)),
+    age: -((elected ? 0.08 : 0.28) * ramp(year - pol.renewed, pol.span, pol.span * 1.6)),
+    hardship: w.plagueUntil[cap] > year || w.famineUntil[cap] > year ? -0.1 : 0,
+    faith: w.faith[cap] === pol.faith ? 0.05 : 0,
+    wealth: 0.1 * ramp(pol.income, 5000, 25000),
+  };
+}
+
+const hundredths = (x: number): number => Math.round(x * 100) / 100;
+
+/** A standing state's condition, for the page. Reads the world and changes nothing. */
+export function affairs(w: World, pol: Polity): StateAffairs {
+  const s = w.s;
+  const pop = Math.max(1, pol.pop);
+  const unrivalled = s.wild !== undefined && (s.wild.seal === pol.id || s.wild.helm === pol.id);
+  const pulls = leanings(w, pol);
+  let heading = SETTLED;
+  for (const pull of PULLS) heading += pulls[pull];
+  const perils: Peril[] = [];
+  if (!unrivalled && pol.government !== 'colony') {
+    if (pol.stability < BREAKS_BELOW && pol.provinces >= BREAKS_FROM) perils.push('breakup');
+    if (w.uses(pol.capital, T.printing) && !ELECTED.includes(pol.government) && pol.stability < REVOLT_BELOW) perils.push('revolution');
+  }
+  if (pol.stability < PREY_BELOW) perils.push('prey');
+  const jolts = recent(w, pol);
+  return {
+    stability: hundredths(pol.stability),
+    heading: hundredths(unrivalled ? UNSHAKEN : clamp(heading, 0.02, 1)),
+    pulls: PULLS.map((pull) => hundredths(pulls[pull])),
+    far: hundredths(clamp(pol.far / pop, 0, 1)),
+    foreign: hundredths(clamp(pol.foreign / pop, 0, 1)),
+    age: Math.max(0, Math.round(s.year - pol.renewed)),
+    traits: [hundredths(pol.martial), hundredths(pol.admin), hundredths(pol.zeal), hundredths(pol.curiosity)],
+    culture: pol.culture,
+    faith: pol.faith,
+    ...(unrivalled ? { unrivalled: true } : null),
+    ...(perils.length ? { perils } : null),
+    ...(jolts.length ? { jolts } : null),
+  };
+}
+
 /** Stability, changes of government, breakaways and collapse. */
 function order(w: World, dt: number): void {
   const s = w.s;
@@ -848,19 +934,12 @@ function order(w: World, dt: number): void {
     const cap = pol.capital;
     const pop = Math.max(1, pol.pop);
     const elected = ELECTED.includes(pol.government);
-    // Peoples ruled by strangers mind it more once they can read about themselves.
-    const nation = w.uses(cap, T.radio) ? 0.6 : w.uses(cap, T.printing) ? 0.35 : 0.15;
-    const age = year - pol.renewed;
-    let goal = 0.72 + 0.15 * (pol.admin - 0.5);
-    goal -= 0.5 * (pol.far / pop);
-    goal -= 0.3 * pol.exhaustion;
-    goal -= nation * (pol.foreign / pop);
-    goal -= (elected ? 0.08 : 0.28) * ramp(age, pol.span, pol.span * 1.6);
-    if (w.plagueUntil[cap] > year || w.famineUntil[cap] > year) goal -= 0.1;
-    if (w.faith[cap] === pol.faith) goal += 0.05;
-    goal += 0.1 * ramp(pol.income, 5000, 25000);
+    const nation = strangeness(w, cap);
+    const pulls = leanings(w, pol);
+    let goal = SETTLED;
+    for (const pull of PULLS) goal += pulls[pull];
     const unrivalled = s.wild !== undefined && (s.wild.seal === pol.id || s.wild.helm === pol.id);
-    if (unrivalled) goal = 0.95;
+    if (unrivalled) goal = UNSHAKEN;
     pol.stability += (goal - pol.stability) * Math.min(1, dt * 0.06) + (w.roll(SALT_SHOCK, pol.id) - 0.5) * 0.06 * Math.sqrt(dt);
     pol.stability = clamp(pol.stability, 0.02, 1);
     pol.exhaustion = Math.max(0, pol.exhaustion - dt * 0.04);
@@ -881,7 +960,7 @@ function order(w: World, dt: number): void {
       continue;
     }
 
-    if (pol.stability < 0.22 && pol.provinces >= 6 && w.roll(SALT_COLLAPSE, pol.id) < dt * 0.08) {
+    if (pol.stability < BREAKS_BELOW && pol.provinces >= BREAKS_FROM && w.roll(SALT_COLLAPSE, pol.id) < dt * 0.08) {
       fragment(w, pol);
       continue;
     }
@@ -892,7 +971,7 @@ function order(w: World, dt: number): void {
         (w.uses(pol.capital, T.roads) ? 0.15 : 1);
       if (w.roll(SALT_SECEDE, pol.id, 1) < hazard) secede(w, pol, pol.rebel);
     }
-    if (w.uses(cap, T.printing) && !elected && pol.stability < 0.4 && w.roll(SALT_REVOLT, pol.id) < dt * 0.02 * (0.3 + w.literacy[cap])) revolution(w, pol);
+    if (w.uses(cap, T.printing) && !elected && pol.stability < REVOLT_BELOW && w.roll(SALT_REVOLT, pol.id) < dt * 0.02 * (0.3 + w.literacy[cap])) revolution(w, pol);
     else if (!elected && pol.income > 8000 && w.literacy[cap] > 0.8 && w.roll(SALT_REFORM, pol.id) < dt / 60) {
       pol.government = pol.area > 3e6 ? 'federation' : 'democracy';
       pol.renewed = year;
@@ -994,6 +1073,7 @@ function secede(w: World, pol: Polity, seed: number): void {
   if (!born) return;
   for (const p of set) take(w, p, born, 0);
   pol.stability = Math.max(0.02, pol.stability - 0.05);
+  jolt(w, pol, 'secession', born.name);
   s.truces[truceKey(pol.id, born.id)] = s.year + 10;
   const folk = s.cultures[born.culture - 1].name;
   w.log('state', born.pop >= 0.01 * s.worldPop ? 2 : 1, `The ${folk} of ${w.placeName(capital)} throw off the rule of ${pol.name}; ${born.ruler} founds ${born.name}.`, w.cellOfProvince(capital));

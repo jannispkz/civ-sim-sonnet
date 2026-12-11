@@ -9,6 +9,7 @@ import { roll } from '../shared/rng.ts';
 import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Technique, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
 import { advanced, cityLand, futureInfo, seaLevel, spaceports } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
+import { affairs } from './polity.ts';
 import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
 import { rebuilt } from './settlements.ts';
 import { childMortality } from './society.ts';
@@ -165,6 +166,7 @@ function polityInfo(w: World, pol: Polity): PolityInfo {
     areaKm2: Math.round(pol.area),
     overlord: pol.overlord,
     atWarWith: pol.wars.slice(),
+    affairs: affairs(w, pol),
   };
 }
 
