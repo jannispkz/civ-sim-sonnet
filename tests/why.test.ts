@@ -98,7 +98,8 @@ describe('a war', () => {
     const snapshot = kept.snapshot();
     const log = snapshot.warLog!;
     for (const record of log) {
-      expect(record.why?.by).toBe('quarrel');
+      // A war joined for a friend says so; every other began over a quarrel of its own.
+      expect(record.why?.by).toBe(record.aid === undefined ? 'quarrel' : 'ally');
       expect(record.end === undefined).toBe(record.ended === undefined);
       // Only a war still being fought says how worn its sides are.
       expect(record.wear === undefined).toBe(record.ended !== undefined);
@@ -143,7 +144,8 @@ describe('a war', () => {
     const states = engine.snapshot().polities.filter((p) => p.government !== 'colony' && p.overlord === 0 && p.atWarWith.length === 0);
     const [a, b] = states.sort((x, y) => y.areaKm2 - x.areaKm2);
     expect(engine.act({ kind: 'war', cell: a.capital, other: b.capital }).ok).toBe(true);
-    const mine = () => engine.world.s.warLog!.at(-1)!;
+    // Friends of either may join, and are written down after it.
+    const mine = () => engine.world.s.warLog!.findLast((record) => record.sides[0] === a.id && record.sides[1] === b.id)!;
     expect(mine().why).toEqual({ by: 'you' });
     expect(engine.act({ kind: 'truce', cell: a.capital }).ok).toBe(true);
     expect(mine().end).toEqual({ how: 'you' });

@@ -27,7 +27,10 @@ const SALT_TAUGHT = 28;
 const SALT_LOCAL_CROP = 29;
 const SALT_PACE = 30;
 
-/** World population the keeper steers births towards: year, millions. */
+/**
+ * World population the keeper steers births towards: year, millions. Real figures, but for 1900 and
+ * from 2000 on: growing wealth carries a world past what it is steered to, so those are set lower.
+ */
 const POPULATION: [number, number][] = [
   [-10000, 4.5],
   [-8000, 6],
@@ -47,7 +50,7 @@ const POPULATION: [number, number][] = [
   [1700, 750],
   [1800, 1150],
   [1850, 1260],
-  [1900, 1650],
+  [1900, 1560],
   [1950, 2530],
   [1975, 4070],
   [2000, 5300],

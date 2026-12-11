@@ -1,5 +1,6 @@
 /** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
 import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, type Layer } from '../atlas/layers.ts';
+import { UNALIGNED, blocs } from '../atlas/camps.ts';
 import { mapColours } from '../atlas/colours.ts';
 import { TODAY, ageOf, formatYear } from '../shared/time.ts';
 import { Flag } from '../shared/earth.ts';
@@ -311,6 +312,30 @@ function warKeys(world: WorldSnapshot, flags: Uint8Array): [string, string][] {
   return keys.filter(([, , there]) => there).map(([mark, name]) => [mark, name]);
 }
 
+/** So many camps are named in the legend. */
+const CAMPS_SHOWN = 5;
+
+/** The keys to the map of camps: the largest of them, each named for the state that leads it. */
+function CampKeys({ session }: { session: Session }) {
+  const camps = blocs(session.shown);
+  if (!camps.length) return <span class="legend-note">No state has sworn to another</span>;
+  return (
+    <div class="legend-keys">
+      {camps.slice(0, CAMPS_SHOWN).map((camp) => (
+        <button key={camp.lead.id} class="key" onClick={() => session.openCard('state', camp.lead.id)} title={camp.members.map((p) => p.name).join(', ')}>
+          <i style={{ background: css(camp.color) }} />
+          {camp.lead.name} and {camp.members.length - 1} {camp.members.length === 2 ? 'other' : 'others'}
+        </button>
+      ))}
+      {camps.length > CAMPS_SHOWN && <span class="legend-note">{camps.length - CAMPS_SHOWN} smaller camps</span>}
+      <span class="key">
+        <i style={{ background: css(UNALIGNED) }} />
+        No camp
+      </span>
+    </div>
+  );
+}
+
 export function Legend({ session }: { session: Session }) {
   useStore(session.ui);
   useStore(session.world);
@@ -322,8 +347,10 @@ export function Legend({ session }: { session: Session }) {
     const colourKind = ranked === 'state' ? 'political' : ranked;
     // The map does the same with the same world, so that the two always agree.
     mapColours.settle(session.shown, colourKind, session.keyframes.land);
-    body =
-      rows.length === 0 ? (
+    const camps = layer === 'political' && session.camps;
+    body = camps ? (
+      <CampKeys session={session} />
+    ) : rows.length === 0 ? (
         <span class="legend-note">{layer === 'political' ? 'No states yet' : layer === 'faith' ? 'No faiths yet' : 'Nobody here yet'}</span>
       ) : (
         <div class="legend-keys">
@@ -424,8 +451,18 @@ export function Legend({ session }: { session: Session }) {
   }
   return (
     <div class="legend panel" aria-label={`Legend: ${LAYER_TITLES[layer]}`}>
-      <span class="legend-title">{LAYER_HINTS[layer]}</span>
-      {body}
+      <span class="legend-title">{layer === 'political' && session.camps ? 'Who stands with whom' : LAYER_HINTS[layer]}</span>
+      {layer === 'political' ? (
+        // The switch comes before the keys, so that a low legend on a phone does not scroll it out of sight.
+        <div class="legend-political">
+          <button class="quiet small legend-camps" aria-pressed={session.camps} onClick={() => session.setCamps(!session.camps)} title="Colour the states by the camp they are in">
+            Camps
+          </button>
+          {body}
+        </div>
+      ) : (
+        body
+      )}
     </div>
   );
 }
