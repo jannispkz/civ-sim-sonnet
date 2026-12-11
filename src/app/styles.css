@@ -344,6 +344,20 @@ button.link:hover:not(:disabled) {
   font-size: 12.5px;
   font-style: italic;
 }
+/* Skipping and running ahead, under the pace. */
+.leap > button:only-child {
+  flex: 1;
+}
+.leap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
 .top-middle {
   flex: 1;
   min-width: 0;
@@ -463,6 +477,21 @@ button.link:hover:not(:disabled) {
   padding: 10px 18px 12px;
   font-size: 15px;
   border-color: var(--act);
+}
+.herald .herald-text {
+  display: block;
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 0;
+  font-style: italic;
+  line-height: inherit;
+  text-align: center;
+}
+.herald .small {
+  font-style: normal;
+}
+.herald .herald-text:hover:not(:disabled) {
+  background: none;
 }
 .herald.you .eyebrow {
   display: block;
@@ -638,6 +667,10 @@ button.link:hover:not(:disabled) {
   left: 14px;
   top: 146px;
   width: 336px;
+}
+/* The date panel is a row taller then. */
+.app:has(.leap) .side.left {
+  top: 180px;
 }
 .side.right {
   right: 14px;
@@ -1742,6 +1775,7 @@ kbd {
 .powers-done button.link {
   font-size: 13px;
 }
+.turns button.link.ask,
 .turns button.link.undo {
   color: var(--muted);
   font-size: 12px;
@@ -2228,4 +2262,107 @@ kbd {
 }
 .foot:has(.journey-told) .legend {
   display: none;
+}
+
+/* Finding a place or a year: a box over the top of the map. A click beside it puts it away. */
+.find-holder {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 64px;
+}
+.find {
+  width: 420px;
+  max-width: calc(100% - 32px);
+  padding: 8px;
+  animation: arrive 0.2s ease-out;
+}
+.find input {
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+}
+.find ul {
+  max-height: min(430px, 55vh);
+  margin-top: 6px;
+  overflow-y: auto;
+}
+.find li button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+}
+.find li button.on {
+  color: var(--text);
+}
+.find li strong {
+  font-weight: 500;
+}
+.find li button.on strong {
+  color: var(--gold);
+}
+.find li span {
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: right;
+}
+.find .note {
+  padding: 8px 4px 2px;
+}
+
+/* The card of one piece of news: only as tall as it needs. */
+.side.right.story {
+  bottom: auto;
+  max-height: calc(100% - 180px);
+}
+.side.story.g-wrath,
+.side.story.g-gifts,
+.side.story.g-meddling,
+.side.story.g-fate {
+  border-color: var(--act);
+}
+.story-text {
+  font-size: 15px;
+  line-height: 1.45;
+}
+.story-where {
+  margin: 9px 0 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* What would have happened otherwise: the two worlds at the place. */
+.otherwise-maps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.otherwise-maps figcaption {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.otherwise-maps canvas {
+  display: block;
+  width: 100%;
+  border-radius: 7px;
+}
+.otherwise .note {
+  margin: 10px 0;
+}
+/* The card of the act waits behind, out of the way of the answer. */
+.app:has(.sheet .otherwise) .side.right {
+  visibility: hidden;
 }

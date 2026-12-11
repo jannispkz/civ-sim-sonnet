@@ -6,6 +6,7 @@
 import type { Weather } from '../street/place.ts';
 import type { Stage } from '../street/stage.ts';
 import { Biome } from '../shared/earth.ts';
+import { type Aloft, aloftSounds } from './aloft.ts';
 import { recipe, type SoundName } from './bank.ts';
 import { clamp01, smooth } from './dsp.ts';
 import { type Followed, personSounds } from './person.ts';
@@ -54,12 +55,19 @@ export interface View extends Clock {
   fields?: FieldInSight[];
   weather: Weather | null;
   land: Land | null;
+  /** What lies under the camera while it is above the streets. */
+  aloft?: Aloft | null;
   follow: Followed | null;
 }
 
 const MOST_BEDS = 18;
 const MOST_EMITTERS = 26;
 const MOST_SHOTS = 10;
+
+/** How much the wild birds of each biome have to say. */
+export const BIRDS: Partial<Record<number, number>> = {
+  [Biome.Forest]: 1, [Biome.Jungle]: 1, [Biome.Taiga]: 0.6, [Biome.Grassland]: 0.55, [Biome.Mediterranean]: 0.75, [Biome.Savanna]: 0.8, [Biome.Steppe]: 0.35, [Biome.Desert]: 0.08, [Biome.Tundra]: 0.2, [Biome.Alpine]: 0.2,
+};
 
 /** How much of the ground can be heard from this height. */
 export const nearness = (px: number) => smooth(2400, 7600, px) * (0.62 + 0.38 * clamp01(Math.log(Math.max(1, px) / 7600) / Math.log(48000 / 7600)));
@@ -150,7 +158,7 @@ export function soundscape(view: View): Scape {
     }
   }
 
-  // The air. From high up there is no more than a breath of it.
+  // The air. From high up, with nothing known of what is below, there is no more than a breath of it.
   const weather = view.weather;
   const land = view.land;
   const biome = land?.biome ?? Biome.Grassland;
@@ -158,9 +166,10 @@ export function soundscape(view: View): Scape {
   const sky = weather?.sky ?? 'Clear';
   const season = weather?.season ?? 'Summer';
   const blow = 0.2 + (bare ? 0.24 : 0) + (season === 'Winter' ? 0.1 : season === 'Autumn' ? 0.07 : 0) + (sky === 'Rain' || sky === 'Snow' ? 0.08 : 0) + (sky === 'Cloudy' ? 0.04 : 0);
-  bed('wind', 0.13 * (1 - ground) + blow * ground * (1 - 0.55 * built));
+  const aloft = view.aloft;
+  bed('wind', (aloft ? 0 : 0.13 * (1 - ground)) + blow * ground * (1 - 0.55 * built));
 
-  let hush = 0;
+  let hush = aloft ? aloftSounds(aloft, view.px, view.lapse, bed, emit) : 0;
   if (weather && land && ground > 0.001) {
     const m = view.minute;
     const day = view.lapse ? 1 : smooth(weather.dawn - 40, weather.dawn + 30, m) * (1 - smooth(weather.dusk - 10, weather.dusk + 60, m));
@@ -177,7 +186,7 @@ export function soundscape(view: View): Scape {
 
     bed('leaves', open * forest * (0.5 + blow) * 0.9);
     if (!water) {
-      const birds = ({ [Biome.Forest]: 1, [Biome.Jungle]: 1, [Biome.Taiga]: 0.6, [Biome.Grassland]: 0.55, [Biome.Mediterranean]: 0.75, [Biome.Savanna]: 0.8, [Biome.Steppe]: 0.35, [Biome.Desert]: 0.08, [Biome.Tundra]: 0.2, [Biome.Alpine]: 0.2 } as Record<number, number>)[biome] ?? 0;
+      const birds = BIRDS[biome] ?? 0;
       const year = season === 'Spring' ? 1.25 : season === 'Summer' ? 1 : season === 'Autumn' ? 0.6 : biome === Biome.Jungle || biome === Biome.Savanna ? 0.8 : 0.22;
       const singing = Math.min(1.8, (birds + forest * 0.4) * year * (falling ? 0.25 : 1)) * day * (1 + 1.4 * chorus);
       if (singing > 0.05) {
@@ -203,7 +212,7 @@ export function soundscape(view: View): Scape {
       bed('rain', ground);
       if (temperature > 15) emit('thunder', 48, [{ pan: -0.5, gain: ground * 0.7 }, { pan: 0.6, gain: ground * 0.45 }]);
     }
-    if (sky === 'Snow') hush = ground;
+    if (sky === 'Snow') hush = Math.max(hush, ground);
   }
 
   // The person followed.

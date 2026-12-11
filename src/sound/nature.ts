@@ -45,6 +45,41 @@ export function parched(r: Rand): Float32Array[] {
   });
 }
 
+/** The air a long way up: soft and wide, with nothing near enough to rustle. */
+export function altitude(r: Rand): Float32Array[] {
+  const long = 14 + OVERLAP;
+  return stereo(() => {
+    const slow = drift(r, 0.11), high = drift(r, 0.17);
+    const out = sweep(pink(long, r), 'band', (t) => 280 + 190 * slow(t), 0.55);
+    shape(out, (t) => 0.7 + 0.3 * slow(t));
+    add(out, shape(filter(pink(long, r), 'band', 1700, 1.1), (t) => 0.12 * high(t) ** 2), 0);
+    return out;
+  });
+}
+
+/** Rain over a wide country: a soft hiss with no single drop in it. */
+export function farRain(r: Rand): Float32Array[] {
+  const long = 9 + OVERLAP;
+  return stereo(() => {
+    const move = drift(r, 0.5);
+    const out = filter(filter(pink(long, r), 'low', 3400), 'high', 350);
+    add(out, filter(filter(white(long, r), 'low', 2600), 'high', 900), 0, 0.12);
+    return shape(out, (t) => 0.75 + 0.25 * move(t));
+  });
+}
+
+/** The hum of a lit country at a distance: engines and wires, none of them to be told apart. */
+export function cityHum(r: Rand): Float32Array[] {
+  const long = 12 + OVERLAP;
+  return stereo(() => {
+    const move = drift(r, 0.3), other = drift(r, 0.23);
+    const out = shape(filter(pink(long, r), 'band', 190, 0.9), (t) => 0.7 + 0.3 * move(t));
+    add(out, filter(brown(long, r), 'low', 150), 0, 0.3);
+    add(out, shape(filter(pink(long, r), 'band', 520, 2), (t) => 0.2 * other(t) ** 2), 0);
+    return out;
+  });
+}
+
 /** Wind finding its way through empty shells of houses. */
 export function hollow(r: Rand): Float32Array[] {
   const long = 13 + OVERLAP;
