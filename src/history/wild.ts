@@ -6,7 +6,10 @@
  * fire from the sky, a hot house, machines in charge, or a sky nobody can get through.
  *
  * Everything here runs only when `World.s.wild` is set, so real history is untouched by it. A
- * real world that the user has acted on is freed (see `freeFromHistory`) and runs by it too.
+ * real world that the user has acted on gets one too, marked `steered` (see `scar`): it holds
+ * only what the act leaves behind (a dim sky, poisoned ground, dark ages, lost arts), and the
+ * world goes on keeping to the real calendar. Worlds saved by older versions were instead
+ * freed from the calendar by their first act (see `freeFromHistory`), and go on that way.
  * Every chance is keyed like the rest of the engine: one seed is one history.
  */
 import { TODAY, ageOf, formatYear, watchYearsPerSecond } from '../shared/time.ts';
@@ -78,6 +81,8 @@ export interface Wild {
   shares: number[];
   /** Share of all people living through a dark age. */
   dark: number;
+  /** A world like real history that the user has acted on: still on the calendar, see `scar`. */
+  steered?: true;
   /**
    * Only a world that was like real history until the user acted: the year of that, and what
    * the pace keeper was then doing to births and invention, which is eased out from there. A
@@ -103,8 +108,41 @@ const EASE_YEARS = 80;
 const CALM_YEARS = 50;
 const CALMED = ['winter', 'dying', 'seal', 'books', 'wonders', 'fire', 'hot', 'helm', 'sky', 'darkWorld'];
 
+/** Whether nothing steers this world towards the real calendar. */
+export function unsteered(w: World): boolean {
+  return w.s.wild !== undefined && !w.s.wild.steered;
+}
+
 /**
- * Takes a real world off its rails, as smoothly as can be: from now on nothing pulls it back to
+ * Gets a real world ready to be harmed: a place to keep the winters, dark ages and lost arts an
+ * act leaves. Nothing else about the world changes, and the pace keeper stays at work.
+ */
+export function scar(w: World): void {
+  if (w.s.wild) return;
+  beginWild(w);
+  const wild = w.s.wild as unknown as Wild;
+  wild.genius = 1;
+  wild.plenty = 1;
+  wild.tension = 0.4;
+  wild.steered = true;
+}
+
+/** What a steered world does about its scars: it notices lost arts and clear skies, and no more. */
+export function mend(w: World, dt: number): void {
+  const s = w.s;
+  if (Math.floor((s.year + dt) / 10) !== Math.floor(s.year / 10)) survey(w);
+  cleared(w, dt);
+}
+
+/** Says so when a long winter ends. */
+function cleared(w: World, dt: number): void {
+  const { winterUntil } = w.s.wild!;
+  if (winterUntil > -1e9 && w.s.year >= winterUntil && w.s.year - dt < winterUntil) w.log('disaster', 2, 'The skies clear at last. Grass comes up where nothing grew, and those who are left begin again.', -1);
+}
+
+/**
+ * What older versions did on the first act, kept so that worlds they saved go on as before (and
+ * so that tests can make one). Takes a real world off its rails, as smoothly as can be: from now on nothing pulls it back to
  * the calendar. Its temper is neutral, nothing great is due for a while, and whatever the pace
  * keeper was doing fades out over a few generations, so nothing jumps that was not pushed.
  */
@@ -369,7 +407,6 @@ function strongest(w: World): Polity[] {
 
 export function fate(w: World, dt: number): void {
   const s = w.s;
-  const wild = s.wild!;
   const year = s.year;
   const newYear = Math.floor(year + dt) !== Math.floor(year);
   const tens = Math.floor((year + dt) / 10) !== Math.floor(year / 10);
@@ -389,7 +426,7 @@ export function fate(w: World, dt: number): void {
     helm(w);
     sky(w);
   }
-  if (wild.winterUntil > -1e9 && year >= wild.winterUntil && year - dt < wild.winterUntil) w.log('disaster', 2, 'The skies clear at last. Grass comes up where nothing grew, and those who are left begin again.', -1);
+  cleared(w, dt);
   const steam = s.techFirst[T.steam];
   if (steam !== null && steam < 1500 && s.firsts.earlySteam === undefined) {
     s.firsts.earlySteam = year;
@@ -422,7 +459,7 @@ export function survey(w: World): void {
     if (held[t] > 0 || s.techFirst[t] === null || wild.lost[t]) continue;
     wild.lost[t] = s.year;
     // What was found once can be found again, but it has to be found.
-    for (let g = 0; g < w.geo.groups; g++) s.techRipe[t * w.geo.groups + g] = TECHS[t].wait * stretch(w, t) * 0.35;
+    for (let g = 0; g < w.geo.groups; g++) s.techRipe[t * w.geo.groups + g] = TECHS[t].wait * (wild.steered ? 1 : stretch(w, t)) * 0.35;
     w.log('collapse', TECHS[t].importance === 3 ? 3 : 2, `Nobody left alive knows how to ${TECHS[t].did}. The art is lost to the world.`, -1);
   }
   // Once what a freed world can make has changed, its old name does not come back.

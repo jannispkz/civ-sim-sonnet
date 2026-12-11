@@ -707,7 +707,7 @@ export class Siege extends Battlefield {
     }
     for (const [i, p] of chosen.entries()) {
       const [x, y] = this.px(p);
-      const blaze = { x, y, depth: p.u + p.v, high: HIGH[p.kind] ?? 20, size: 9 + (mix(key, p.key) % 12), key: mix(key, p.key), cold: cold && roll(key, p.key, 52) < 0.75 };
+      const blaze = { x, y, depth: p.u + p.v, high: HIGH[p.kind] ?? 20, size: 9 + (mix(key, p.key) % 12), key: mix(key, p.key), cold: cold && roll(key, p.key, 52) < 0.75, prop: p };
       // One after another under the bombardment, and the rest as the town is broken into.
       const from = !this.plot ? 0 : i < 9 || !this.falls ? 25 + i * 3.4 : 61 + (i - 9) * 0.9;
       // By the time the quiet comes most are burning down.

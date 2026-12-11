@@ -343,11 +343,19 @@ gives the same hash as the one that lived through them; a world with no acts has
 before. Acts use only keyed rolls (the act's number is in the salt), never `Math.random` or the
 clock, and run between steps.
 
-In **Like real history** the first act ends the steering: the world becomes one of the other
-kind, from that moment, with a neutral temper so that the switch is smooth. The header then
-reads "Like real history, until you stepped in" and the Today card says when. A meteor can never
-leave fewer than one person in a hundred alive, however many are stacked. Winters from several
-acts take the strongest, not the sum. In **Anything can happen** nothing needs switching.
+In **Like real history** a world you have acted on is still steered: people and inventions go on
+at the real pace wherever your act did not reach, while states, wars and names go their own way.
+The harm stays done. What the act kills, at once or in the years it goes on killing (40 at most,
+for a sickness, a dim sky or poisoned or drowned ground), comes off the number of people the world
+is steered towards, so large families elsewhere do not make it good; a world that has lost much of
+its humanity also thinks up new things more slowly. Winters, poisoned ground, dark ages and
+forgotten arts work as they do in the other kind of world, but nothing else of that kind (its
+turning points, its slow forgetting) happens to a steered world. The pace keeper has let go of
+everything at today in any case. Worlds saved by an older version were freed from the calendar by
+their first act; they go on that way, and their header reads "Like real history, until you stepped
+in". A meteor can never leave fewer than one person in a hundred alive, however many are stacked.
+Winters from several acts take the strongest, not the sum. In **Anything can happen** nothing is
+steered, before an act or after.
 A branch of a world with acts (see rewind and branch) does the acts that came before its moment at
 the steps they were done at, and none after it; an act at the very step of the branch moment is
 not done, since that step is what the branch is made from. A checkpoint is taken just before every

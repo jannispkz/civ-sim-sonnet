@@ -1,9 +1,9 @@
 import { Biome } from '../shared/earth.ts';
 import { mix, roll } from '../shared/rng.ts';
-import { block, type Brush, gable, line, openings, oval, poly, rect, top } from './draw.ts';
+import { block, type Brush, gable, line, openings, oval, pane, poly, rect, top } from './draw.ts';
 import { eraOf } from './family.ts';
 import { arcology, biodome, farmTower, fusion, maglevSpan, pad, platform, scrubber, seawall } from './future.ts';
-import { house, modern, shack, villaGarden } from './houses.ts';
+import { type Age, house, modern, shack, tentPitch, villaGarden } from './houses.ts';
 import { civic, landmark, sacred, seat, wallPiece } from './monuments.ts';
 import { GRAVEYARD, type Ground, type Prop, type Weather } from './place.ts';
 import { blend, type Style, tone } from './style.ts';
@@ -164,6 +164,13 @@ function paintBurialGround(c: Brush, g: Ground, key: number) {
   }
 }
 
+function ageOf(g: Ground): Age {
+  if (g.future.size) return 'future';
+  if (g.modern) return 'modern';
+  if (g.industrial) return 'industrial';
+  return eraOf(g.place) === 'old' ? 'old' : 'early';
+}
+
 export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   const k = p.kind, key = p.key, style = g.style;
   if (p.drowned) return paintDrowned(c, g, p, weather);
@@ -223,7 +230,7 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   if (k === 'lamp') {
     rect(c, '#636d60', 0, -15, 1, 15);
     rect(c, '#637060', -2, -15, 3, 1);
-    rect(c, '#dcd5ac', -3, -14, 2, 2);
+    rect(c, pane('#dcd5ac'), -3, -14, 2, 2);
     return;
   }
   if (k === 'cart') {
@@ -280,9 +287,9 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   if (k === 'fusion') return fusion(c, style);
   if (k === 'scrubber') return scrubber(c);
   if (k === 'biodome') return biodome(c, style, p);
-  if (k === 'cottage' || k === 'adobe' || k === 'hut' || k === 'terrace') return house(c, style, p, weather);
+  if (k === 'cottage' || k === 'adobe' || k === 'hut' || k === 'terrace') return house(c, style, p, weather, ageOf(g));
   if (k === 'villa') {
-    house(c, style, p, weather);
+    house(c, style, p, weather, ageOf(g));
     return villaGarden(c, p, style);
   }
   if (k === 'shack') return shack(c, style, p, !g.industrial && !g.modern);
@@ -329,8 +336,8 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   }
   if (k === 'fire') {
     for (let i = 0; i < 9; i++) rect(c, '#827664', Math.cos(i * .7) * 4, Math.sin(i * .7) * 2, 2, 2);
-    poly(c, '#c46c37', -3, 0, -1, -5, 1, -2, 3, -7, 3, 0);
-    rect(c, '#f1bb61', 0, -3, 2, 3);
+    poly(c, pane('#c46c37'), -3, 0, -1, -5, 1, -2, 3, -7, 3, 0);
+    rect(c, pane('#f1bb61'), 0, -3, 2, 3);
     return;
   }
   if (k === 'mine') {
@@ -340,9 +347,13 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   }
   top(c, '#55513a35', 6, 2, w + 2, d + 4);
   if (k === 'tent') {
-    poly(c, '#b78d61', -12, -2, 0, -19, 12, -2, 2, 2);
-    poly(c, '#d7b780', -12, -2, -1, -17, 2, 2);
-    poly(c, '#655340', -3, 0, 0, -9, 4, 1);
+    // Hides of one beast or another, pitched whichever way the family likes.
+    const hide = [['#b78d61', '#d7b780'], ['#a47a52', '#c29c6a'], ['#c4a075', '#e2c795'], ['#93714f', '#b89468']][key % 4];
+    const { size, turned } = tentPitch(key);
+    c.scale(turned ? -size : size, size);
+    poly(c, hide[0], -12, -2, 0, -19, 12, -2, 2, 2);
+    poly(c, hide[1], -12, -2, -1, -17, 2, 2);
+    poly(c, pane('#655340'), -3, 0, 0, -9, 4, 1);
     line(c, '#6d5f49', 1, -1, -16, 1, -22);
     line(c, '#a57154', 1, -6, -8, -1, -11, 6, -6);
     rect(c, '#937650', 11, -1, 4, 2);
@@ -352,7 +363,7 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     block(c, -1, 0, 13, 10, 6, '#b77f57', '#966844', '#cf9565');
     poly(c, '#cc8e61', -14, -12, -10, -17, -3, -18, 4, -13, 7, -10, -1, -6);
     rect(c, '#654633', -6, -6, 4, 4);
-    rect(c, '#db9a4f', -5, -4, 2, 1);
+    rect(c, pane('#db9a4f'), -5, -4, 2, 1);
     for (let i = 0; i < 6; i++) {
       const x = 8 + i % 3 * 3, y = -1 - Math.floor(i / 3) * 3;
       rect(c, '#ac674a', x, y, 3, 3);

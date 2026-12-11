@@ -32,7 +32,7 @@ beforeAll(async () => {
   document.body.append(root);
   const client = await createHistoryClient({ seed: 'hearth' });
   session = new Session(shell, client, createRegister('hearth'), null);
-  await client.advanceTo(-2000);
+  await client.advanceTo(-1000);
   await page.frames(3);
 }, 120_000);
 

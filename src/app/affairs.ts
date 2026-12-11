@@ -51,6 +51,7 @@ export function pullLines(affairs: StateAffairs, state: { government: Government
 export const PERILS: Record<Peril, string> = {
   breakup: 'It is shaky enough to break apart.',
   revolution: 'It is shaky enough for a revolution.',
+  vast: 'It holds so much of mankind that it may come apart however steady it is.',
   prey: 'Its neighbours see the weakness, and pick quarrels with it twice as readily.',
 };
 
@@ -99,6 +100,7 @@ const DRAGS: Record<Pull, string> = {
 
 const BROKE: Record<BreakCause, string> = {
   unrest: 'It had grown too unsteady to hold together.',
+  vast: 'It held more of mankind than one government could keep hold of.',
   disaster: 'A disaster you sent brought it down.',
   winter: 'It could not hold through the long winter.',
   edict: 'Its empire without end had come to an end.',

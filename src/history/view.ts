@@ -291,7 +291,8 @@ export function snapshot(w: World): WorldSnapshot {
     routes: later ? [...routes(w), ...futureRoutes(w)] : routes(w),
     stats: worldStats(w),
     ...(later ? { future: futureInfo(w) } : null),
-    ...(s.wild ? { wild: wildInfo(w) } : null),
+    // A steered world that the user has harmed is still told by the calendar.
+    ...(s.wild && !s.wild.steered ? { wild: wildInfo(w) } : null),
     ...(acted ? { acts: s.acts!.map((record) => ({ ...record, act: { ...record.act } })) } : null),
     ...(s.battles ? { battles: s.battles.slice() } : null),
     ...(s.scourges ? { scourges: { strikes: Float32Array.from(s.scourges.strikes), names: { ...s.scourges.names }, sent: s.scourges.sent.slice() } } : null),

@@ -9,6 +9,7 @@ import { type Brush, line, oval, poly, rect } from './draw.ts';
 import { type Battlefield, type Blaze, clamp01, type Fixture, Pose, type Shot, type Unit } from './battle.ts';
 import { groundFrom, harmReach } from './blow.ts';
 import { lying, puff } from './movingArt.ts';
+import type { Prop } from './place.ts';
 import { bucket, type Veil } from './renderer.ts';
 import { ship, shipLength } from './shipArt.ts';
 import { Siege } from './siege.ts';
@@ -157,6 +158,10 @@ export class SiegeArt<B extends Battlefield = Battlefield> implements Veil {
   }
 
   // ---------------------------------------------------------------- the veil
+
+  dark(p: Prop): boolean {
+    return this.burning.some((f) => f.prop === p);
+  }
 
   stir(): number {
     // Nobody drives a cart or grazes a flock through a battle.

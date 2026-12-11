@@ -50,7 +50,7 @@ export function PowerBar({ session }: { session: Session }) {
             {session.aimNote && <span class="powers-note"> {session.aimNote}</span>}
           </p>
         )}
-        {!off && !aiming && !session.plan && <p class="powers-hint">{session.live.wild ? 'Choose a power.' : 'Choose a power. The first one ends the steering of history: from then on the world goes its own way.'}</p>}
+        {!off && !aiming && !session.plan && <p class="powers-hint">Choose a power.</p>}
         {!aiming && !session.plan && session.acts.length > 0 && (
           <section class="turns acts powers-done" aria-label="What you did">
             <h3>What you did{session.acts.length > 3 ? `, the last 3 of ${session.acts.length}` : ''}</h3>
@@ -124,7 +124,6 @@ function PowerCard({ session }: { session: Session }) {
   const plan = session.plan!;
   const { card, side } = useClearOfSpots(session);
   const info = POWERS.find((p) => p.kind === plan.kind)!;
-  const first = !session.live.wild;
   const lines = consequences(plan);
   const reach = reachLine(plan, session.planRange);
   const about = previewLines(plan, session.planPreview);
@@ -195,7 +194,6 @@ function PowerCard({ session }: { session: Session }) {
           </ul>
         )}
         {reach && <p class="power-reach">{reach}</p>}
-        {first && <p class="note">This is your first act. From now on nothing steers this world back towards the calendar of real history.</p>}
       </div>
       {refused && <p class="power-error">{refused}</p>}
       <div class="power-actions">

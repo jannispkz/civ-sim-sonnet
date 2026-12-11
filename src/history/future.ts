@@ -16,6 +16,7 @@ import { SITES } from './geo.ts';
 import { fragment, jolt, startWar, strike, unify } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
 import { T } from './techs.ts';
+import { unsteered } from './wild.ts';
 import type { City, Polity, World } from './world.ts';
 
 const SALT_TRANSITION = 201;
@@ -90,14 +91,15 @@ export function beginModern(w: World): void {
 /** The first step past today. The pace keeper lets go: what it was doing to births is folded into them. */
 export function beginFuture(w: World): void {
   const s = w.s;
-  const births = s.wild ? 1 : s.keeper.births;
-  for (let p = 0; p < w.geo.P && !s.wild; p++) w.tfr[p] *= births;
+  const wild = unsteered(w);
+  const births = wild ? 1 : s.keeper.births;
+  for (let p = 0; p < w.geo.P && !wild; p++) w.tfr[p] *= births;
   s.future = {
     pop0: s.worldPop,
     capacity: pow(births, 0.75),
     emit0: 0,
     // Some wild worlds never give up burning until there is nothing left to burn.
-    transition: s.wild ? 30 + 900 * w.fixed(SALT_TRANSITION, 0) ** 2 : 45 + 190 * w.fixed(SALT_TRANSITION, 0),
+    transition: wild ? 30 + 900 * w.fixed(SALT_TRANSITION, 0) ** 2 : 45 + 190 * w.fixed(SALT_TRANSITION, 0),
     sea: 0,
     ice: 0,
     shade: 0,
@@ -113,7 +115,7 @@ export function beginFuture(w: World): void {
     marsFree: false,
     share: { robotics: 0, fusion: 0, engineering: 0, neural: 0, farms: 0, colonies: 0 },
   };
-  if (s.wild) s.future.start = 0;
+  if (wild) s.future.start = 0;
   else {
     s.keeper.births = 1;
     s.keeper.invention = 1;
@@ -251,10 +253,10 @@ function climate(w: World, dt: number): void {
   const shading = year < f.shadeBroken ? 0 : Math.min(0.4, f.share.engineering * 0.6) * ramp(s.carbon * 0.002, 1.4, 2.2);
   f.shade += (shading - f.shade) * Math.min(1, dt * (year < f.shadeBroken ? 0.4 : 0.05));
   // A wild world may burn for a thousand years: there is only so much to burn, and given time the sea and the forests take some back.
-  if (s.wild) s.carbon = Math.min(3300, s.carbon - dt * Math.max(0, s.carbon - 300) * 0.0004);
+  if (unsteered(w)) s.carbon = Math.min(3300, s.carbon - dt * Math.max(0, s.carbon - 300) * 0.0004);
   s.warming = Math.max(0.2, s.carbon * 0.002 - f.shade);
   f.sea += dt * Math.max(-0.001, 0.0035 + 0.0085 * (s.warming - 1.15));
-  if (s.wild) f.sea = clamp(f.sea, 0, 12);
+  if (unsteered(w)) f.sea = clamp(f.sea, 0, 12);
   if (f.ice && year - f.ice < 220) f.sea += dt * 0.011;
 
   if (!f.ice && s.warming > 1.7 && w.roll(SALT_ICE, 0) < (dt * (s.warming - 1.5)) / 130) {
@@ -265,7 +267,7 @@ function climate(w: World, dt: number): void {
     f.shadeBroken = year + 12 + Math.floor(30 * w.roll(SALT_SHADE, 1));
     w.log('climate', 3, 'The mirrors and mists that have been shading the Earth fail all at once. The heat they held off comes back within a few summers.', -1);
   }
-  if (before > s.carbon && s.firsts.drawdown === undefined && (!s.wild || (s.warming > 1.3 && f.share.engineering > 0.01))) {
+  if (before > s.carbon && s.firsts.drawdown === undefined && (!unsteered(w) || (s.warming > 1.3 && f.share.engineering > 0.01))) {
     s.firsts.drawdown = year;
     w.log('climate', 3, 'For the first time since the age of steam there is less carbon in the air than there was a year before.', -1);
   }
@@ -559,7 +561,7 @@ function catastrophes(w: World): void {
     }
   }
 
-  if (w.roll(SALT_DOOM, 3) < 1 / 160 && (!s.wild || s.wild.shares[T.electricity] > 0.2)) {
+  if (w.roll(SALT_DOOM, 3) < 1 / 160 && (!unsteered(w) || s.wild!.shares[T.electricity] > 0.2)) {
     for (let p = 0; p < geo.P; p++) {
       w.elec[p] *= 0.55;
       w.net[p] *= 0.4;
@@ -586,7 +588,7 @@ function catastrophes(w: World): void {
     }
   }
 
-  if (w.roll(SALT_DOOM, 8) < 1 / 75 && (!s.wild || s.wild.shares[T.flight] > 0.2)) modernPlague(w);
+  if (w.roll(SALT_DOOM, 8) < 1 / 75 && (!unsteered(w) || s.wild!.shares[T.flight] > 0.2)) modernPlague(w);
   if (f.share.robotics > 0.12 && w.roll(SALT_MACHINE, 0) < 1 / 22) machines(w);
 }
 

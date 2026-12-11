@@ -4,9 +4,9 @@
  *
  * To add a kind of act: add it to `Act` in the contract and give it an entry in `POWERS`. An
  * entry only does its own work (`refuse` changes nothing, `perform` changes the world); the rest
- * is done for every act here: letting a real world go from its calendar, sparing the last
- * hundredth of humanity, counting the dead and the ruins, shaking the states that were hit,
- * and writing it down.
+ * is done for every act here: sparing the last hundredth of humanity, counting the dead and the
+ * ruins, shaking the states that were hit, telling the pace keeper what a real world lost (so
+ * that it stays lost), and writing it down.
  *
  * Chance inside an act is keyed with `salt`, which carries the act's number.
  */
@@ -15,6 +15,7 @@ import { Flag } from '../shared/earth.ts';
 import { CELLS, cellLat, cellLon } from '../shared/grid.ts';
 import type { Act, ActKind, ActPreview, ActRecord, ActResult } from '../shared/world.ts';
 import { roomForPlague, sendPlague } from './disease.ts';
+import { reckon } from './knowledge.ts';
 import { cityLand, lowShare, refuge, retreat, seaLevel } from './future.ts';
 import { previewSend, previewTeach, send, sendRefusal, teach, teachRefusal } from './gifts.ts';
 import { SITES } from './geo.ts';
@@ -24,7 +25,7 @@ import { hasten, lengthen, perish, shorten, spare } from './people.ts';
 import { fragment, jolt, succeed } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
 import { T } from './techs.ts';
-import { burn, darken, forget, freeFromHistory } from './wild.ts';
+import { burn, darken, forget, scar } from './wild.ts';
 import type { City, World } from './world.ts';
 
 const SALT_GOD = 401;
@@ -67,8 +68,7 @@ export function applyAct(w: World, act: Act): ActResult {
 
   const s = w.s;
   const P = w.geo.P;
-  const first = !s.wild;
-  freeFromHistory(w);
+  scar(w);
   const index = s.acts?.length ?? 0;
   const salt = SALT_GOD + index * 16;
 
@@ -87,6 +87,7 @@ export function applyAct(w: World, act: Act): ActResult {
   const done = power.perform(w, act, salt);
   const dead = Math.max(0, alive - people(w));
   recount(w);
+  reckon(w, alive, alive - dead, harmYears(w, act, dead / Math.max(1, alive)));
   // Before the states are shaken, so that what is told of those that fall names the living.
   const mourned = done.fire ? consume(w, done.fire, seats) : '';
   const fallen = shake(w, before, salt + 15);
@@ -95,13 +96,38 @@ export function applyAct(w: World, act: Act): ActResult {
   // A gift, a meddling or a fate kills nobody by itself; saying so would only be noise.
   const told = dead < 1 && ACT_GROUPS[act.kind] !== 'wrath' ? '' : toll(dead);
   const result = [told, ruins(ruined), mourned, fallen.length ? `${listed(fallen)} ${fallen.length > 1 ? 'fall' : 'falls'} apart.` : '', ...done.lasts].filter(Boolean).join(' ');
-  event.text = `${done.deed} ${result}${first ? ' From now on nothing steers this world back towards the calendar of real history.' : ''}`;
+  event.text = `${done.deed} ${result}`;
   event.cell = done.cell;
   event.act = true;
   event.group = ACT_GROUPS[act.kind];
   const record: ActRecord = { act: { ...act }, year: s.year, step: s.step, title: done.title, result, event: event.id };
   (s.acts ??= []).push(record);
   return { ok: true, summary: `${done.title}. ${result}`, record: { ...record, act: { ...act } }, dead: Math.round(dead), ruined };
+}
+
+/** The longest an act's harm is counted against the real numbers after it is done. */
+const HARM_YEARS = 40;
+
+/**
+ * For how many years an act goes on killing once done, 0 if its harm is all done or too small to
+ * count: while a sickness it sent is abroad, a sky it darkened stays dim, or people it left on
+ * poisoned or drowned ground are still dying or leaving.
+ */
+function harmYears(w: World, act: Act, share: number): number {
+  const s = w.s;
+  let poisoned = 0;
+  let longest = 0;
+  for (let p = 0; p < w.geo.P; p++) {
+    const left = w.ashUntil[p] - s.year;
+    if (left <= 0 || w.pPop[p] < 1) continue;
+    poisoned += w.pPop[p];
+    longest = Math.max(longest, left);
+  }
+  let years = Math.max(0, s.wild!.winterUntil - s.year);
+  if (act.kind === 'plague' || (act.kind === 'sea' && act.metres > 0)) years = Math.max(years, 30);
+  if (poisoned > 0.005 * s.worldPop) years = Math.max(years, longest);
+  if (share > 0.002) years = Math.max(years, 20);
+  return Math.min(HARM_YEARS, years);
 }
 
 /** A target that is not a cell of the grid, or null. */

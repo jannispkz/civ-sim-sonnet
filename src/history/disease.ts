@@ -13,7 +13,7 @@ import { clamp, ramp } from './math.ts';
 import { jolt, strike } from './polity.ts';
 import { round, sack } from './settlements.ts';
 import { PLAGUE_BEASTS, T } from './techs.ts';
-import { darken, forget, fork } from './wild.ts';
+import { darken, forget, fork, unsteered } from './wild.ts';
 
 const SALT_EMERGE = 81;
 const SALT_NAME = 82;
@@ -267,8 +267,9 @@ function infect(w: World, wave: Wave, p: number): void {
     if (geo.pGroup[p] !== geo.pGroup[wave.origin] && s.firsts.crossing !== undefined) wave.crossed = true;
   }
   // Where death is on this scale, whole crafts die with the people who had them.
-  if (s.wild && toll > 0.18 && forget(w, p, (toll - 0.12) * 1.4) > 0) darken(w, p, 30 + 150 * toll * w.roll(SALT_CATCH, p, 1));
-  if (s.wild && disease.great) {
+  const harsh = unsteered(w) || (s.wild !== undefined && disease.act === true);
+  if (harsh && toll > 0.18 && forget(w, p, (toll - 0.12) * 1.4) > 0) darken(w, p, 30 + 150 * toll * w.roll(SALT_CATCH, p, 1));
+  if (harsh && disease.great) {
     const city = w.cityOf(p);
     if (city) sack(w, city, 0.6);
   }

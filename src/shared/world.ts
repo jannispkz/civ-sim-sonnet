@@ -124,9 +124,9 @@ export interface Jolt {
 }
 
 /** Dangers a state's stability has brought it to, by the engine's own thresholds. */
-export type Peril = 'breakup' | 'revolution' | 'prey';
+export type Peril = 'breakup' | 'revolution' | 'vast' | 'prey';
 
-export type BreakCause = 'unrest' | 'disaster' | 'winter' | 'edict' | 'fire' | 'machines' | 'vote' | 'you';
+export type BreakCause = 'unrest' | 'vast' | 'disaster' | 'winter' | 'edict' | 'fire' | 'machines' | 'vote' | 'you';
 
 /** The last time a state broke apart and kept only what lay round its capital. */
 export interface Breakup {
@@ -619,6 +619,12 @@ export type WarCause =
       martial?: true;
       /** It was an empire that had declared itself without end or equal. */
       endless?: true;
+      /** Both were great powers of the age of electricity, arming against each other. */
+      rivals?: true;
+      /** It came with guns from over the ocean against a people who had never met the like. */
+      oversea?: true;
+      /** It was a colony, which wants the whole country. */
+      colony?: true;
       /** Who ruled it. */
       ruler?: string;
     }

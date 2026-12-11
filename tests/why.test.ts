@@ -31,7 +31,7 @@ let kept: Engine;
 
 beforeAll(() => {
   kept = createEngine(earth, 'hearth');
-  kept.advanceTo(-2000);
+  kept.advanceTo(-1000);
 }, 120_000);
 
 describe('what is written down', () => {
@@ -125,6 +125,12 @@ describe('a war', () => {
       favoured: ['Ur was the stronger where the two met', 'The people it wanted shared its culture', 'Lagash was unsteady at home', 'Ada of Ur was warlike'],
     });
     expect(beginning(told({ why: { by: 'quarrel' } }))!.favoured).toEqual(['Ur was nearly a match where the two met']);
+    expect(beginning(told({ why: { by: 'quarrel', rivals: true, oversea: true, colony: true } }))!.favoured.slice(1)).toEqual([
+      'Ur and Lagash were great powers, arming against each other',
+      'Ur came with guns from over the ocean, against a people who had never met the like',
+      'Ur was a colony, and wanted the whole country',
+    ]);
+    expect(breakLines({ year: 1900, why: 'vast' })[1]).toBe('It held more of mankind than one government could keep hold of.');
     expect(beginning(told({ why: { by: 'great' } }))!.text).toBe('Ur was drawn in against Lagash as one of the great powers.');
     expect(ending(told({ end: { how: 'worn', side: 1 } }))).toBe('It ended when Lagash, worn out, gave up.');
     expect(ending(told({ end: { how: 'swallowed', side: 0 } }))).toBe('It ended when Ur, worn out, gave up, and Lagash took all that was left of it.');

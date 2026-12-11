@@ -20,7 +20,7 @@ import { addNotable } from './people.ts';
 import { startWar, weakestNeighbour } from './polity.ts';
 import { group, round } from './settlements.ts';
 import { T, TECHS, FUTURE_TECH } from './techs.ts';
-import { shut } from './wild.ts';
+import { shut, unsteered } from './wild.ts';
 import type { Polity, Sent, World } from './world.ts';
 
 /** People a place needs before it can be taught or sent anyone: the few who live there are too few to teach. */
@@ -117,7 +117,7 @@ export function teachRefusal(w: World, cell: number, tech: Technique): string | 
   if (w.has(p, t)) return `The people there already know how to ${TECHS[t].did}.`;
   if (s.wild && shut(w, t)) return 'Wreckage fills the sky. Nothing can be taught that needs the heavens until it clears.';
   const chain = teachChain(w, p, t);
-  if (!s.wild && s.year < TODAY && chain.some((i) => i >= FUTURE_TECH)) return 'That belongs to a future that has not come: nobody could use it yet.';
+  if (!unsteered(w) && s.year < TODAY && chain.some((i) => i >= FUTURE_TECH)) return 'That belongs to a future that has not come: nobody could use it yet.';
   if (chain.length > TEACH_ARTS) return `It rests on ${chain.length - 1} arts these people lack (${joined(chain.slice(0, -1).map(art))}). One gift teaches at most ${TEACH_ARTS} arts in all: give them something nearer first.`;
   let beasts = w.beasts[p];
   if (chain.includes(T.farming) && seedFor(w, p) === 0) return 'Nothing they could sow grows there, and no farmers are near enough to lend seed.';

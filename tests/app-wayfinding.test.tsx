@@ -270,8 +270,8 @@ describe('what would have happened otherwise', () => {
     const row = all('.otherwise tbody tr').find((r) => r.querySelector('th')!.textContent === first.name)!;
     expect([...row.querySelectorAll('td')].map((d) => d.textContent)).toEqual(['In ruins', expect.stringContaining('people')]);
     expect(all('.otherwise-maps canvas').length).toBe(2);
-    // The first act in a world like ours also let it off its course, and that is said.
-    expect(find('.otherwise')!.textContent).toContain('steering');
+    // An act leaves a world like ours steered, so none of the difference is put down to that.
+    expect(find('.otherwise')!.textContent).not.toContain('steering');
     expect(await session().history.fingerprint()).toEqual(before);
 
     const compared = find('.sheet')!.textContent!.match(/Compared in ([^.]+)\./)![1];

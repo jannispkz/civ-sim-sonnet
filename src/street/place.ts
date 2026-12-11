@@ -565,7 +565,8 @@ export class Ground {
       if (!this.modern && prop.kind !== 'terrace') this.add('yard', plot.u, plot.v, { quarter: plot.quarter });
       if (prop.key % 11 === 0 && !this.modern) this.add('laundry', (plot.u + at.u) / 2, (plot.v + at.v) / 2);
       if (prop.key % 13 === 1 && has('wheel')) this.add('cart', at.u + 0.2, at.v);
-      if ((this.modern || this.industrial) && prop.key % 5 === 2 && p.has.electricity > 0.05) this.add('lamp', at.u, at.v);
+      // Gas lamps first, then electric ones.
+      if ((this.industrial || (this.modern && p.has.electricity > 0.05)) && prop.key % 5 === 2) this.add('lamp', at.u, at.v);
     }
     if (this.ruined) {
       // Whoever is left shelters here and there among the shells, not all at one door.
