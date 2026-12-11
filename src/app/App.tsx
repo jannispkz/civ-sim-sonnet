@@ -164,7 +164,7 @@ export function App({ shell }: { shell: Shell }) {
       if (tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')) return;
       if (pressKey(shell, event.key)) event.preventDefault();
     };
-    // Leaving the page, or hiding it, is the last sure moment to save.
+    // A hidden page is saved at once. A reload cuts this off, so the session also saves as it goes.
     const onHide = () => {
       if (document.visibilityState === 'hidden') void shell.session?.save();
     };

@@ -67,8 +67,12 @@ const GOLD: Rgb = [255, 214, 107];
 /** Where a click on a battle comes down to: among the houses, with people to be told apart. */
 const WATCH_SCALE = CLOSE * 2;
 
-/** Seconds between autosaves while history runs. */
-const AUTOSAVE_SECONDS = 40;
+/** The least seconds between autosaves while history moves on, so that a reload loses little. */
+const AUTOSAVE_SECONDS = 5;
+/** A save stalls the page for a moment, so after one that took long the next waits this many times as long. */
+const AUTOSAVE_REST = 40;
+/** The longest wait between autosaves, and the wait for a change that leaves the date as it was. */
+const AUTOSAVE_LONGEST = 40;
 
 export class Session {
   /** The date and the pace: changes many times a second. */
@@ -149,6 +153,15 @@ export class Session {
   private watching = false;
   private paceBeforeReplay: Pace = 'paused';
   private savedYear = NaN;
+  /** Saves asked for outright, and how many of them the last write that went through began after. */
+  private asked = 0;
+  private answered = 0;
+  /** Changes that leave the date as it was (people followed, checkpoints), and how many the last write took in. */
+  private changes = 0;
+  private written = 0;
+  /** When the last write ended, and how many seconds it took. */
+  private wroteAt = performance.now();
+  private wroteFor = 0;
   private saveRun: Promise<boolean> | null = null;
   /** The latest year of the checkpoints handed over so far. */
   private handedUpTo = -Infinity;
@@ -191,7 +204,7 @@ export class Session {
       shell.codec,
       saved?.checkpoints?.filter((c) => c.year <= history.status.year),
       () => {
-        this.savedYear = NaN;
+        this.changes++;
         this.ui.emit();
       },
     );
@@ -207,7 +220,7 @@ export class Session {
       this.layer = saved.data.layer;
       this.sawToday = saved.data.sawToday;
       this.savedAt = saved.meta.savedAt;
-      this.savedYear = saved.meta.year;
+      this.savedYear = history.status.year;
     }
     this.near = new NearView({
       earth: shell.earth,
@@ -228,10 +241,10 @@ export class Session {
     if (this.keyframes.due(this.live.year)) this.keepFrame();
     this.unsubscribe = history.subscribe((update) => this.onUpdate(update));
     this.unregister = register.subscribe(() => {
-      this.savedYear = NaN;
+      this.changes++;
       this.ui.emit();
     });
-    this.autosave = setInterval(() => void this.save(), AUTOSAVE_SECONDS * 1000);
+    this.autosave = setInterval(() => this.autosaveIfDue(), 1000);
     const map = shell.map;
     if (map) {
       map.setLayer(this.layer);
@@ -274,6 +287,8 @@ export class Session {
   }
 
   private onUpdate(update: HistoryUpdate): void {
+    // A pause asked for here is already in the status, so this is the history stopping by itself, at today.
+    const stopped = update.status.pace === 'paused' && this.status.pace !== 'paused';
     this.status = { ...update.status };
     if (update.snapshot) {
       this.live = update.snapshot;
@@ -300,6 +315,7 @@ export class Session {
       this.ui.emit();
     }
     this.reachToday();
+    if (stopped) void this.save();
     this.clock.emit();
   }
 
@@ -407,9 +423,12 @@ export class Session {
         this.ui.emit();
       }
     }
+    const stopping = pace === 'paused' && this.status.pace !== 'paused';
     this.history.setPace(pace);
     this.status = { ...this.history.status };
     this.clock.emit();
+    // Asked for after the pause, so that the history has stopped when it answers.
+    if (stopping) void this.save(true);
   }
 
   togglePause(): void {
@@ -949,12 +968,16 @@ export class Session {
     this.planOptions = null;
     this.previewing++;
     this.ui.emit();
+    void this.save(true);
   }
 
   /** Blesses or curses a person, which has a small sound of its own. */
   async lay(p: Parameters<NearView['lay']>[0], fate: FateKind): Promise<ActResult> {
     const result = await this.near.lay(p, fate);
-    if (result.ok) this.shell.sound.cue(FATES[fate].side);
+    if (result.ok) {
+      this.shell.sound.cue(FATES[fate].side);
+      void this.save(true);
+    }
     return result;
   }
 
@@ -1134,17 +1157,34 @@ export class Session {
   }
 
   /**
-   * Writes the world to the vault if anything changed since the last time. Waits for a save already
-   * under way. Gives back whether the vault holds it, though the world may have moved on a little
-   * while it was being written.
+   * Called once a second. While history moves on, the world is written every few seconds, further
+   * apart the longer writing takes. A change that leaves the date as it was can wait.
+   */
+  autosaveIfDue(now = performance.now()): void {
+    if (this.saving) return;
+    const moved = this.status.year !== this.savedYear;
+    const wait = moved ? Math.min(AUTOSAVE_LONGEST, Math.max(AUTOSAVE_SECONDS, this.wroteFor * AUTOSAVE_REST)) : AUTOSAVE_LONGEST;
+    if (now - this.wroteAt >= wait * 1000) void this.save();
+  }
+
+  /**
+   * Writes the world to the vault if anything changed since the last time, or in any case if forced.
+   * Waits for a save already under way, and those forced while it ran share the one write after it.
+   * Gives back whether the vault holds it, though the world may have moved on a little while it was
+   * being written.
    */
   async save(force = false): Promise<boolean> {
+    const mine = force ? ++this.asked : 0;
     while (this.saveRun) await this.saveRun;
     if (this.closed) return false;
-    if (!force && this.savedYear === this.live.year) return true;
+    const current = this.answered === this.asked && this.written === this.changes && this.savedYear === this.status.year;
+    if (force ? this.answered >= mine : current) return true;
     this.saving = true;
     this.ui.emit();
+    const began = performance.now();
     this.saveRun = this.write().finally(() => {
+      this.wroteAt = performance.now();
+      this.wroteFor = (this.wroteAt - began) / 1000;
       this.saving = false;
       this.saveRun = null;
       this.ui.emit();
@@ -1154,13 +1194,15 @@ export class Session {
 
   private async write(): Promise<boolean> {
     try {
-      const year = this.live.year;
+      const asked = this.asked;
       const history = await this.history.save();
+      const year = this.status.year;
       // The samples as they stand with the answer: later ones are not part of what was saved.
       const series = this.series.copy();
       // Everything handed over before the answer is part of what was saved, and nothing after it.
       const limit = this.handedUpTo;
       await this.checkpoints.settled();
+      const changes = this.changes;
       const meta = this.meta;
       const world = {
         meta,
@@ -1178,10 +1220,13 @@ export class Session {
         }
       }
       this.savedYear = year;
+      this.written = changes;
+      this.answered = asked;
       this.savedAt = meta.savedAt;
       return true;
     } catch (error) {
-      console.warn('The world could not be saved.', error);
+      // A world closed while it was being written has been saved by whoever closed it.
+      if (!this.closed) console.warn('The world could not be saved.', error);
       return false;
     }
   }
@@ -1268,6 +1313,8 @@ export class Shell {
       const history = await this.sources.createHistoryClient({ seed: name, mode });
       const session = new Session(this, history, this.sources.createRegister(name), null);
       this.camera.flyTo(18, 22, this.camera.minScale * 1.02, 0);
+      // Kept from its first moment, so that a reload straight away does not lose it.
+      void session.save();
       return session;
     });
   }
@@ -1316,7 +1363,9 @@ export class Shell {
   async leave(): Promise<void> {
     const session = this.session;
     if (!session) return;
-    session.setPace('paused');
+    // The history is stopped without `setPace`, which would save the world a second time.
+    session.leaveReplay(false);
+    session.history.setPace('paused');
     await session.save(true);
     session.close();
     this.session = null;
