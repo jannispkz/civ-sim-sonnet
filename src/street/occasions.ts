@@ -7,6 +7,7 @@ import { roll } from '../shared/rng.ts';
 import type { FaithKind } from '../shared/world.ts';
 import type { Hour, Walker } from './day.ts';
 import { daysSince, declineOf, type Era, eraOf, firstName, household, listed, today } from './family.ts';
+import type { Feast } from './feasts.ts';
 import { dryLine } from './layout.ts';
 import { ageAt, deadAt, type Families, type Life, livesAt, type Relation, type Relative } from './lives.ts';
 import type { Ground, Point } from './place.ts';
@@ -18,9 +19,11 @@ export function doorstep(ground: Ground, p: Point, key: number, spread = 0.6): P
 /** The door of a household, the same for all who live behind it. */
 export const door = (ground: Ground, house: number) => doorstep(ground, ground.site('home', house), house, 0.7);
 
-/** A gathering that moves: from a house to the grave, or to where the vows are made. */
+/** A gathering that moves: from a house to the grave, to where the vows are made, or through a feast. */
 export interface Rite {
-  kind: 'funeral' | 'wedding';
+  kind: 'funeral' | 'wedding' | 'festival';
+  /** The day it is part of, where it is a festival's procession. */
+  feast?: Feast;
   /** One for all who attend the same one. */
   key: number;
   /** Whose it is: the one buried, or the two who marry. */

@@ -191,6 +191,28 @@ A town that is being fought over shows the fight instead, and a plague you have 
 arriving first. The figures in these scenes are nobody in particular, and watching them changes
 nothing.
 
+A rising can be watched too, when history has overthrown a government, or a people or a colony has
+thrown off another's rule, in the last few years. In the town it happened in, a crowd comes out to the
+square and marches on the palace or hall, guards stand in the way and then give it up, one flag comes
+down and another goes up, and the new ruler proclaims what comes after. A revolution blocks the
+streets and burns the old standard; a breakaway sends the old rulers off down the road with what they
+can load. It looks and sounds of its age: spears, torches and drums, then barricades and muskets, then
+placards, sirens and gas. The one you follow goes with the crowd or sits behind closed shutters, and
+thinks of it for days. The news of it has **Watch it there**. Nobody dies in these scenes, because
+history killed nobody, and a reform or a vote is not shown as a revolt.
+
+Every town keeps its feasts. Its people have one for their living (the harvest of their first crop,
+the young of their herds, or the great gathering of bands that grow nothing) and one for the turn of
+the year (the rains in the tropics, midwinter or midsummer or the sowing elsewhere), and its faith
+keeps a holy day. The days are the same every year, follow from the world's seed and move by half a
+year south of the equator. On them the square is hung with colours, a procession goes through the
+streets with music, tables are set out, and the night ends in dancing, a great fire, lamps or, once
+there is powder, rockets. The one you follow dresses for it and walks or watches, unless their work
+never stops or something in their own family comes first. A newly crowned ruler is celebrated the
+same way on the day their capital is first seen. **Next feast** lets the days go by to the next one,
+and a person's card names it under *Coming days*. No feast is kept in plague, famine or a rising,
+and war leaves room only for a crowning.
+
 ### What you hear
 
 Sound starts with your first click or key. `M` or the speaker button turns it off, the slider beside

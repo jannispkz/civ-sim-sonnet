@@ -741,6 +741,25 @@ export type WarEnd =
   | { how: 'ally' }
   | { how: 'you' };
 
+/**
+ * A government overturned, or a state born in revolt, written down so that the streets can show it.
+ * Only a record: nothing in the history reads it.
+ */
+export interface Uprising {
+  year: number;
+  /** A government overthrown, colonists and subjects declaring themselves free, or a people breaking away. */
+  kind: 'overthrow' | 'independence' | 'secession';
+  /** The town it happened in: the capital of what stands after it. */
+  cell: number;
+  /** The state that stands after it. */
+  polity: number;
+  /** What was overturned or thrown off, and what was proclaimed. */
+  from: { name: string; hue: number; government: Government };
+  to: { name: string; hue: number; government: Government; ruler: string };
+  /** The chronicle entry that tells of it, if there is one. */
+  event?: number;
+}
+
 export interface WorldSnapshot {
   year: number;
   cells: CellLayers;
@@ -766,6 +785,8 @@ export interface WorldSnapshot {
   ties?: Tie[];
   /** The body of nations that stands, if one does. */
   leagues?: League[];
+  /** Revolts of the last few years. */
+  uprisings?: Uprising[];
 }
 
 /** Everything needed to build a street in one cell at one moment. */
@@ -805,6 +826,10 @@ export interface PlaceContext {
   strife: { war: boolean; plague: boolean; famine: boolean };
   /** The sicknesses and hunger killing here, or only just over, oldest first. Absent if none, or if the world was saved before they were kept. */
   scourges?: Scourge[];
+  /** A revolt that has just happened in this town. */
+  uprising?: Uprising;
+  /** A ruler just crowned, where this town is the seat they are crowned in. */
+  crowning?: { year: number; ruler: string };
   /** Crops grown and animals kept here (names from earth.ts). Empty for foragers. */
   grows: string[];
   keeps: string[];

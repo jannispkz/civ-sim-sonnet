@@ -12,6 +12,7 @@ export function NearBar({ session }: { session: Session }) {
   const lost = following && (!near.tracking || near.speed.years > 0);
   if (!near.close && !lost) return null;
   const caption = near.close ? near.caption() : null;
+  const coming = near.close ? near.holiday : null;
   return (
     <section class="near-bar panel" aria-label="Here">
       {near.close && (
@@ -24,6 +25,7 @@ export function NearBar({ session }: { session: Session }) {
               {caption.trouble && <em> · {caption.trouble}</em>}
             </small>
           )}
+          {caption?.feast && <small>Today is a feast day: {caption.feast}</small>}
         </div>
       )}
       <div class="near-do">
@@ -35,6 +37,11 @@ export function NearBar({ session }: { session: Session }) {
         {near.close && near.replayable && (
           <button class="quiet small" title="Tell it again from the beginning" onClick={() => near.replay()}>
             Watch again
+          </button>
+        )}
+        {coming && (
+          <button class="quiet small" title={`${coming.name}, ${coming.days === 1 ? 'tomorrow' : `in ${coming.days} days`}`} onClick={() => near.toFeast()}>
+            Next feast
           </button>
         )}
         {near.close && (
