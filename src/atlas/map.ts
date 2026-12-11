@@ -11,6 +11,7 @@ import { HEIGHT, WIDTH, cellAt } from '../shared/grid.ts';
 import type { RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { bakeNoise, staticsOf, type StaticLayers } from './bake.ts';
 import { Camera, wrapLon } from './camera.ts';
+import { canalSegments, openCanals } from './canal.ts';
 import { QuadBuffer, Shader, Texture, type GL } from './gl.ts';
 import { FLAT, SUN } from './globe.ts';
 import { Labels } from './labels.ts';
@@ -197,6 +198,7 @@ export class AtlasMap {
   private target: { texture: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number } | null = null;
   private painted = { width: 1, height: 1 };
   private readonly rivers: LineBatch;
+  private readonly canals: LineBatch;
   private readonly routes: Record<RouteKind, LineBatch>;
   private readonly markerBuffer: QuadBuffer;
   private readonly markerVao: WebGLVertexArrayObject;
@@ -278,6 +280,7 @@ export class AtlasMap {
 
     this.rivers = this.lineBatch(LINE_CLASSES.river);
     this.setLines(this.rivers, riverSegments(earth));
+    this.canals = this.lineBatch([]);
     this.routes = Object.fromEntries(ROUTE_KINDS.map((k) => [k, this.lineBatch(LINE_CLASSES[k])])) as Record<RouteKind, LineBatch>;
     this.markerBuffer = new QuadBuffer(gl, 4);
     this.markerVao = this.markerBuffer.layout([[0, 4]]);
@@ -460,8 +463,8 @@ export class AtlasMap {
   private placeWar(world: WorldSnapshot): void {
     this.warShown = this.warMemory.update(world, this.last);
     const quiet = quietWars(world);
-    const fronts = frontStations(world.cells.polity, this.statics.land, quiet);
-    const far = standoffs(world, world.cells.polity, this.statics.land, this.earth.flags, quiet, fronts);
+    const fronts = frontStations(world.cells.polity, this.statics.land, quiet, this.warFronts);
+    const far = standoffs(world, world.cells.polity, this.statics.land, this.earth.flags, quiet, fronts, this.wars);
     this.warFronts = [...fronts, ...far.touching];
     this.wars = far.apart;
     if (this.warShown.length > 0 || this.wars.length > 0) this.router.setRoads(world.routes);
@@ -483,17 +486,20 @@ export class AtlasMap {
       spot,
       onLand: this.onLand,
       water: (cell) => (this.earth.flags[cell] & Flag.Land) === 0,
-      way: (stops, arms) => this.router.way(stops, arms ?? age),
+      way: (stops, arms) => this.router.way(stops, arms ?? age) ?? this.router.before(stops),
       flight: (battle) => {
         const town = cities.get(battle.cell);
         if (!town) return null;
         const refuge = refugeCell(battle, this.earth, world.cells.polity);
-        const way: Way | undefined = refuge === null ? undefined : this.router.way([at(refuge), at(battle.cell)], '', true);
+        const way: Way | undefined = refuge === null ? undefined : (this.router.way([at(refuge), at(battle.cell)], '', true) ?? this.router.before([at(refuge), at(battle.cell)], true));
         return way ? { way, people: town.city.population } : null;
       },
     };
     this.battles = battleMarks(this.warShown, ground);
-    for (const war of this.wars) war.way = this.router.way([at(war.from), at(war.to)], age, false, true);
+    for (const war of this.wars) {
+      const stops = [at(war.from), at(war.to)];
+      war.way = this.router.way(stops, age, false, true) ?? this.router.before(stops, false, true);
+    }
     const quads = warQuads(this.battles, this.warFronts, world, age, this.wars);
     this.warBuffer.set(quads.data, quads.count);
     this.warUnder = quads.under;
@@ -591,6 +597,7 @@ export class AtlasMap {
     const maxRows = Math.min(8192, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
     const scene = buildRoutes(world.routes, { samples: PATH_SAMPLES, maxRows, maxMarkers: MAX_MARKERS, exact: this.crowd });
     for (const kind of ROUTE_KINDS) this.setLines(this.routes[kind], scene.segments[kind]);
+    this.setLines(this.canals, canalSegments(openCanals(world.routes)));
     this.tex.paths?.dispose();
     this.tex.paths = new Texture(gl, { width: PATH_SAMPLES, height: Math.max(1, scene.rows), internal: gl.RG32F, format: gl.RG, type: gl.FLOAT, filter: gl.NEAREST }, scene.paths);
     this.markerBuffer.set(scene.markers, scene.markerCount);
@@ -777,6 +784,10 @@ export class AtlasMap {
     this.lines.f('uDim', night ? 0 : 0.6);
     const riverColor = night ? [0.1, 0.16, 0.24, 0.9] : plain ? [0.2, 0.43, 0.56, 0.95] : [0.3, 0.5, 0.62, 0.8];
     this.drawLines(this.rivers, Math.min(1.7, 0.45 + zoom * 0.12), Math.min(2.6, 0.5 + zoom * 0.28), px < 7 ? 0.9 : px < 26 ? 0.4 : 0, riverColor);
+    // A canal is cut straight between banks of spoil, so that it is not taken for a river.
+    const spoil = night ? [0.02, 0.03, 0.05, 0.9] : [0.93, 0.87, 0.68, 0.95];
+    this.drawLines(this.canals, Math.min(3, 1.6 + zoom * 0.2), Math.min(4, 1.2 + zoom * 0.3), 0, spoil);
+    this.drawLines(this.canals, Math.min(1.6, 0.9 + zoom * 0.08), Math.min(2.4, 0.5 + zoom * 0.2), 0, night ? [0.2, 0.34, 0.5, 1] : [0.17, 0.4, 0.56, 1]);
     const r = this.routes;
     const sea = night ? [0.5, 0.62, 0.78, 0.22] : [0.86, 0.93, 0.95, (0.2 + 0.16 * fade(5, 16)) * quiet];
     this.drawLines(r.sea, 0.8, 0.4, px < 6 ? 0.55 : px < 14 ? 0.3 : 0, sea, [sea[0], sea[1], sea[2], 0], [7, 0.55]);

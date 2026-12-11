@@ -9,6 +9,7 @@ import type { Arms } from '../shared/war.ts';
 import type { Route } from '../shared/world.ts';
 import { Heap } from '../history/heap.ts';
 import { wrapLon } from './camera.ts';
+import { CANALS, onCanal, openCanals, type Canal, type CanalId } from './canal.ts';
 
 export interface Place {
   cell: number;
@@ -37,6 +38,15 @@ const VOYAGE_SHIP = 20;
 const ABROAD = 0.8;
 const SHORT = 10;
 const LONG = 25;
+/** A way with this much open water in one stretch, in cells, is a crossing: it is made by sea port to port. */
+const CROSSING = 4;
+/**
+ * What a long voyage by ocean-going ships pays to come ashore or take ship on the land between two
+ * seas that no canal joins: enough that it goes round instead. A voyage that ends within `NEAR`
+ * degrees of there lands and marches as any other.
+ */
+const PORTAGE = 260;
+const NEAR = 6;
 /** Past this latitude the sea is ice for much of the year, and no voyage goes by choice. */
 const PACK_ICE = 68;
 /** People fleeing on foot cross water only if there is nothing else for it. */
@@ -58,6 +68,8 @@ const RAD = Math.PI / 180;
 
 interface Job {
   key: string;
+  /** The cells it goes between, as `before` keeps ways by. */
+  between: string;
   stops: Place[];
   afoot: boolean;
   /** The roads on the way are other people's, and no help. */
@@ -68,9 +80,22 @@ interface Job {
   water: number;
   ice: number;
   ship: number;
+  /** What a step of water costs once the way proves to be a crossing; nought once settled. */
+  crossing: number;
+  /** Whether the ships can go round the world rather than be carried over a neck of land. */
+  ocean: boolean;
   leg: number;
   way: Way;
   opened: number;
+}
+
+/** A canal as the search uses it: a step from the one sea square to the other. */
+interface Passage {
+  canal: Canal;
+  a: number;
+  b: number;
+  /** Its length in cells. */
+  length: number;
 }
 
 export class Router {
@@ -85,14 +110,39 @@ export class Router {
   private search = 0;
   private running: Job | null = null;
   private readonly roads = new Uint8Array(CELLS);
+  /** The canals dug by now, and the necks of land that none yet cuts. */
+  private passages: Passage[] = [];
+  private shut = '';
+  /** The necks the search in hand does not carry ships over. */
+  private necks: Canal['neck'][] = [];
+  /** The way last found between the same cells, for showing while a better one is searched. */
+  private readonly previous = new Map<string, Way>();
 
   constructor(
     private readonly earth: Earth,
     private readonly onLand: (lon: number, lat: number) => boolean,
-  ) {}
+  ) {
+    // Nothing is dug until said otherwise.
+    this.setCanals([]);
+  }
 
-  /** The roads and railways there are now. Ways already found stay as they were marched. */
+  /**
+   * Which canals ships can pass. `setRoads` reads this from the routes itself; this is for saying
+   * it outright.
+   */
+  setCanals(open: readonly CanalId[]): void {
+    this.passages = CANALS.filter((canal) => open.includes(canal.id)).map((canal) => {
+      const p = canal.line;
+      let length = 0;
+      for (let i = 0; i + 3 < p.length; i += 2) length += Math.hypot((p[i + 2] - p[i]) * Math.cos(p[i + 1] * RAD), p[i + 3] - p[i + 1]);
+      return { canal, a: cellAt(p[0], p[1]), b: cellAt(p[p.length - 2], p[p.length - 1]), length: length / CELL_DEGREES };
+    });
+    this.shut = CANALS.filter((canal) => !open.includes(canal.id)).map((canal) => canal.id[0]).join('');
+  }
+
+  /** The roads, railways and canals there are now. Ways already found stay as they were marched. */
   setRoads(routes: readonly Route[]): void {
+    this.setCanals(openCanals(routes));
     this.roads.fill(0);
     for (const route of routes) {
       if (route.kind !== 'road' && route.kind !== 'rail' && route.kind !== 'track') continue;
@@ -111,7 +161,8 @@ export class Router {
    * whose roads and railways carry no army of ours.
    */
   way(stops: Place[], age: Arms | '' = '', afoot = false, abroad = false): Way | undefined {
-    const key = `${stops.map((s) => `${s.cell}@${s.lon.toFixed(2)},${s.lat.toFixed(2)}`).join(':')}:${age}:${afoot ? 1 : 0}${abroad ? 'x' : ''}`;
+    const between = this.between(stops, afoot, abroad);
+    const key = `${between}:${stops.map((s) => `${s.lon.toFixed(2)},${s.lat.toFixed(2)}`).join(':')}:${age}`;
     const known = this.ways.get(key);
     if (known) return known;
     if (!this.queue.has(key)) {
@@ -121,9 +172,14 @@ export class Router {
       const t = Math.min(1, Math.max(0, (apart - SHORT) / (LONG - SHORT)));
       // An age whose ships are no better than marching goes the same way however far it is.
       const long = age && VOYAGE[age] < WATER ? t * t * (3 - 2 * t) : 0;
-      const water = afoot ? WATER_AFOOT : WATER + ((age ? VOYAGE[age] : WATER) - WATER) * long;
+      let water = afoot ? WATER_AFOOT : WATER + ((age ? VOYAGE[age] : WATER) - WATER) * long;
       const ship = afoot ? SHIP_AFOOT : SHIP + (VOYAGE_SHIP - SHIP) * long;
-      this.queue.set(key, { key, stops, afoot, abroad, land: abroad ? 1 + ABROAD * long : 1, water, ice: afoot ? water : WATER, ship, leg: 0, way: [], opened: 0 });
+      let crossing = !afoot && age && VOYAGE[age] < water ? VOYAGE[age] : 0;
+      // To another landmass there is only the sea, so there is no need to find that out first.
+      const { landmass } = this.earth;
+      if (crossing && landmass[a.cell] && landmass[b.cell] && landmass[a.cell] !== landmass[b.cell]) [water, crossing] = [crossing, 0];
+      const ocean = long > 0.5 && VOYAGE[age as Arms] < 1;
+      this.queue.set(key, { key, between, stops, afoot, abroad, land: abroad ? 1 + ABROAD * long : 1, water, ice: afoot ? water : WATER, ship, crossing, ocean, leg: 0, way: [], opened: 0 });
       // The years have raced past what was asked for long ago.
       if (this.queue.size > WAITING) for (const old of this.queue.keys()) if (old !== this.running?.key) {
         this.queue.delete(old);
@@ -131,6 +187,18 @@ export class Router {
       }
     }
     return undefined;
+  }
+
+  /**
+   * A way found earlier between the same cells, with towns placed or ships built a little
+   * differently: good enough to show while the one asked for is being searched.
+   */
+  before(stops: Place[], afoot = false, abroad = false): Way | undefined {
+    return this.previous.get(this.between(stops, afoot, abroad));
+  }
+
+  private between(stops: Place[], afoot: boolean, abroad: boolean): string {
+    return `${stops.map((s) => s.cell).join(':')}:${afoot ? 1 : 0}${abroad ? 'x' : ''}:${this.shut}`;
   }
 
   get busy(): boolean {
@@ -146,8 +214,11 @@ export class Router {
       if (this.step(job)) {
         this.queue.delete(job.key);
         this.running = null;
-        this.ways.set(job.key, soften(job.way, this.onLand));
+        const way = soften(job.way, this.onLand);
+        this.ways.set(job.key, way);
         if (this.ways.size > KEPT) this.ways.delete(this.ways.keys().next().value!);
+        this.previous.set(job.between, way);
+        if (this.previous.size > KEPT) this.previous.delete(this.previous.keys().next().value!);
         found = true;
       }
       if (now() >= until) break;
@@ -158,6 +229,10 @@ export class Router {
   /** Sets out the search for the next leg of a job. */
   private begin(job: Job): Job {
     const start = job.stops[job.leg].cell;
+    const ends = [job.stops[job.leg], job.stops[job.leg + 1]];
+    this.necks = job.ocean
+      ? CANALS.filter((canal) => this.shut.includes(canal.id[0]) && !ends.some((s) => inside(canal.neck, s.lon, s.lat, NEAR))).map((canal) => canal.neck)
+      : [];
     this.search++;
     this.open.clear();
     this.cost[start] = 0;
@@ -171,7 +246,7 @@ export class Router {
   /** Opens a slice of cells. Returns whether the whole way is done. */
   private step(job: Job): boolean {
     const goal = job.stops[job.leg + 1].cell;
-    const { earth, search, cost, seen, done } = this;
+    const { earth, search, cost, done } = this;
     const goalX = cellX(goal);
     const goalY = cellY(goal);
     const wetAt = (c: number): boolean => (earth.flags[c] & Flag.Land) === 0;
@@ -186,6 +261,11 @@ export class Router {
       const y = cellY(c);
       const narrow = Math.max(0.15, Math.cos(cellLat(c) * RAD));
       const wet = wetAt(c);
+      if (wet) {
+        for (const { a, b, length } of this.passages) {
+          if (c === a || c === b) this.reach(job, c, c === a ? b : a, cost[c] + length * job.water, goalX, goalY, narrow);
+        }
+      }
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (dx === 0 && dy === 0) continue;
@@ -201,27 +281,38 @@ export class Router {
             worth *= job.land;
           }
           let next = cost[c] + Math.hypot(dx * narrow, dy) * worth;
-          if (wetAt(to) !== wet) next += job.ship;
-          if (seen[to] === search && cost[to] <= next) continue;
-          seen[to] = search;
-          cost[to] = next;
-          this.from[to] = c;
-          let east = Math.abs(cellX(to) - goalX);
-          if (east > WIDTH / 2) east = WIDTH - east;
-          // The guess of what is left must not be much above what the cheapest going costs.
-          this.open.push(next + Math.hypot(east * narrow, cellY(to) - goalY) * Math.min(0.85, job.water), to);
+          if (wetAt(to) !== wet) {
+            next += job.ship;
+            const ashore = wet ? to : c;
+            if (this.necks.some((neck) => inside(neck, cellLon(ashore), cellLat(ashore), 0))) next += PORTAGE;
+          }
+          this.reach(job, c, to, next, goalX, goalY, narrow);
         }
       }
     }
     return false;
   }
 
+  private reach(job: Job, c: number, to: number, next: number, goalX: number, goalY: number, narrow: number): void {
+    const { search, cost, seen, done } = this;
+    if (done[to] === search || (seen[to] === search && cost[to] <= next)) return;
+    seen[to] = search;
+    cost[to] = next;
+    this.from[to] = c;
+    let east = Math.abs(cellX(to) - goalX);
+    if (east > WIDTH / 2) east = WIDTH - east;
+    // The guess of what is left must not be much above what the cheapest going costs.
+    this.open.push(next + Math.hypot(east * narrow, cellY(to) - goalY) * Math.min(0.85, job.water), to);
+  }
+
   /** Adds the leg just searched to the way, and goes on to the next. */
   private arrive(job: Job, reached: boolean): boolean {
     const start = job.stops[job.leg];
     const goal = job.stops[job.leg + 1];
-    const cells: number[] = [];
+    const cells: number[] = [goal.cell];
     if (reached) for (let c = this.from[goal.cell]; c >= 0 && c !== start.cell; c = this.from[c]) cells.push(c);
+    cells.push(start.cell);
+    cells.reverse();
     const way = job.way;
     const push = (lon: number, lat: number, wet: number): void => {
       const before = way.length ? way[way.length - 3] : lon;
@@ -229,13 +320,30 @@ export class Router {
     };
     const wetCell = (c: number): number => (this.earth.flags[c] & Flag.Land ? 0 : 1);
     if (way.length === 0) push(start.lon, start.lat, wetCell(start.cell));
-    for (let i = cells.length - 1; i >= 0; i--) {
+    for (let i = 1; i < cells.length; i++) {
+      const passage = reached ? this.passages.find((p) => (p.a === cells[i - 1] && p.b === cells[i]) || (p.b === cells[i - 1] && p.a === cells[i])) : undefined;
+      if (passage) {
+        const line = passage.canal.line;
+        const forward = passage.a === cells[i - 1];
+        for (let k = 0; k < line.length; k += 2) {
+          const j = forward ? k : line.length - 2 - k;
+          push(line[j], line[j + 1], 1);
+        }
+      }
+      if (i === cells.length - 1) break;
       const wet = wetCell(cells[i]);
       const at = this.footing(cells[i], wet);
       push(at[0], at[1], wet);
     }
     push(goal.lon, goal.lat, wetCell(goal.cell));
-    if (++job.leg >= job.stops.length - 1) return true;
+    if (++job.leg >= job.stops.length - 1) {
+      if (!job.crossing || !crosses(way)) return true;
+      // It goes by sea in any case: search once more, as those who mean to sail would.
+      job.water = job.crossing;
+      job.crossing = 0;
+      job.leg = 0;
+      job.way = [];
+    }
     this.begin(job);
     return false;
   }
@@ -251,6 +359,19 @@ export class Router {
   }
 }
 
+const inside = ([west, south, east, north]: Canal['neck'], lon: number, lat: number, margin: number): boolean =>
+  lon >= west - margin && lon <= east + margin && lat >= south - margin && lat <= north + margin;
+
+/** Whether a way has a stretch of open water long enough to be a crossing, not a river mouth or a strait. */
+function crosses(way: Way): boolean {
+  let wet = 0;
+  for (let i = 2; i < way.length; i += 3) {
+    wet = way[i] ? wet + 1 : 0;
+    if (wet >= CROSSING) return true;
+  }
+  return false;
+}
+
 /** Takes the stairs of the grid out of a way, without moving it off the water or into it. */
 function soften(way: Way, onLand: (lon: number, lat: number) => boolean): Way {
   let from = way;
@@ -259,7 +380,7 @@ function soften(way: Way, onLand: (lon: number, lat: number) => boolean): Way {
     for (let i = 3; i + 3 < from.length; i += 3) {
       const lon = (from[i - 3] + 2 * from[i] + from[i + 3]) / 4;
       const lat = (from[i - 2] + 2 * from[i + 1] + from[i + 4]) / 4;
-      if (onLand(wrapLon(lon), lat) === !from[i + 2]) {
+      if (onLand(wrapLon(lon), lat) === !from[i + 2] && !(from[i + 2] && onCanal(from[i], from[i + 1]))) {
         to[i] = lon;
         to[i + 1] = lat;
       }

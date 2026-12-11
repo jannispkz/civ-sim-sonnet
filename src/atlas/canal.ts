@@ -1,0 +1,75 @@
+/**
+ * The two great ship canals. History does not dig them: the map does, once the world as it stands
+ * has the works to, so that a world that got there early or never did is shown as it is.
+ */
+import type { Route } from '../shared/world.ts';
+import { wrapLon } from './camera.ts';
+
+export type CanalId = 'suez' | 'panama';
+
+export interface Canal {
+  id: CanalId;
+  /** Longitude, latitude pairs from open water to open water. */
+  line: readonly number[];
+  /** The land between the two seas: west, south, east, north. A long voyage does not hop over it. */
+  neck: readonly [number, number, number, number];
+}
+
+export const CANALS: readonly Canal[] = [
+  {
+    id: 'suez',
+    line: [32.36, 31.4, 32.31, 31.26, 32.31, 30.84, 32.28, 30.6, 32.37, 30.36, 32.52, 30.16, 32.56, 29.95, 32.58, 29.74, 32.62, 29.62],
+    neck: [20, 12, 52, 38],
+  },
+  {
+    id: 'panama',
+    line: [-79.9, 9.58, -79.92, 9.37, -79.91, 9.26, -79.8, 9.19, -79.67, 9.12, -79.62, 9.04, -79.55, 8.95, -79.4, 8.86],
+    neck: [-100, 6, -76, 22],
+  },
+];
+
+const key = (lon: number, lat: number): string => `${wrapLon(lon).toFixed(2)},${lat.toFixed(2)}`;
+const CUT = new Set(CANALS.flatMap((canal) => Array.from({ length: canal.line.length / 2 }, (_, i) => key(canal.line[i * 2], canal.line[i * 2 + 1]))));
+
+/**
+ * Whether a point is one a canal is cut through. A way that passes one keeps these exactly: a ship
+ * cutting a corner there would be sailing over land.
+ */
+export const onCanal = (lon: number, lat: number): boolean => CUT.has(key(lon, lat));
+
+/** Where a railway shows that people can dig at Suez: Egypt, Sinai and the Levant. */
+const SUEZ_WORKS = [27, 27, 37, 34] as const;
+
+/**
+ * The canals dug by now, as the world's ways of travel tell it. Suez wants a railway to its isthmus,
+ * as the first was dug in the railway age. Panama's was dug a lifetime later through fever country,
+ * so it wants a world that flies. A world that flies has dug Suez too, wherever its rails run.
+ */
+export function openCanals(routes: readonly Route[]): CanalId[] {
+  const flies = routes.some((r) => r.kind === 'air');
+  if (flies) return ['suez', 'panama'];
+  const [west, south, east, north] = SUEZ_WORKS;
+  const rails = routes.some((r) => {
+    if (r.kind !== 'rail') return false;
+    for (let i = 0; i < r.points.length; i += 2) {
+      if (r.points[i] >= west && r.points[i] <= east && r.points[i + 1] >= south && r.points[i + 1] <= north) return true;
+    }
+    return false;
+  });
+  return rails ? ['suez'] : [];
+}
+
+/** The open canals as line segments, eight floats each, as the map draws rivers. */
+export function canalSegments(open: readonly CanalId[]): Float32Array {
+  const out: number[] = [];
+  for (const canal of CANALS) {
+    if (!open.includes(canal.id)) continue;
+    const p = canal.line;
+    let along = 0;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      out.push(p[i], p[i + 1], p[i + 2], p[i + 3], along, 1, 0, 0);
+      along += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+    }
+  }
+  return Float32Array.from(out);
+}

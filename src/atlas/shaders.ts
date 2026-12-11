@@ -907,11 +907,20 @@ float total;
  * viewer, and whether it is over water. From far off the way is drawn larger than life, from its end.
  */
 vec4 onWay(float d) {
-  float f = clamp(1.0 - d / total, 0.0, 1.0) * float(${WAY_SAMPLES - 1});
-  int i = min(int(f), ${WAY_SAMPLES - 2});
+  float f = clamp(1.0 - d / total, 0.0, 1.0);
+  // The points lie closer where the way bends: find the two this far along falls between.
+  int i = 0;
+  int high = ${WAY_SAMPLES - 2};
+  while (i < high) {
+    int mid = (i + high + 1) / 2;
+    if (texelFetch(uWays, ivec2(mid, row), 0).w <= f) i = mid;
+    else high = mid - 1;
+  }
   vec4 a = texelFetch(uWays, ivec2(i, row), 0);
   vec4 b = texelFetch(uWays, ivec2(i + 1, row), 0);
-  vec3 w = mix(a.xyz, b.xyz, f - float(i));
+  float from = i == 0 ? 0.0 : a.w;
+  float to = i == ${WAY_SAMPLES - 2} ? 1.0 : b.w;
+  vec3 w = mix(a.xyz, b.xyz, clamp((f - from) / max(to - from, 1e-6), 0.0, 1.0));
   vec3 q = place(ex + w.x, w.y, 0.0);
   return vec4(end_ + (q.xy - end_) * stretch, q.z, w.z);
 }
@@ -958,7 +967,10 @@ void main() {
     // Those who flee are followed only for the start of their road.
     bool civil = look == ${Ribbon.Flight} || (look < 0 && (int(aKind.y) == ${SPRITES.indexOf('walker')} || int(aKind.y) == ${SPRITES.indexOf('cart')}));
     float reach = texelFetch(uWays, ivec2(0, row), 0).w * uScale.y * stretch;
-    float shown = min(total, max((look == ${Ribbon.War} ? 2600.0 : civil ? 190.0 : 560.0) * u, reach + 140.0 * u));
+    // Where fights crowd, an arrow and its column are no longer than there is room for.
+    float room = texelFetch(uWays, ivec2(${WAY_SAMPLES - 1}, row), 0).w * uScale.y * 1.5;
+    float most = look == ${Ribbon.War} ? 2600.0 * u : civil ? 190.0 * u : clamp(room, 80.0 * u, 560.0 * u);
+    float shown = min(total, max(most, reach + 140.0 * u));
     if (kind == ${Quad.Arrow}) {
       // Close enough to show the clash, the arrow stops short of it.
       float tip = look == ${Ribbon.War} ? 2.0 * u : look == ${Ribbon.Flight} ? 14.0 * u : mix(9.0, 24.0, smoothstep(6.0, 11.0, uPx)) * u;
@@ -988,8 +1000,11 @@ void main() {
         vArgs = vec4(head, hw, u, float(look + 10));
       }
     } else {
-      float span = max(1.0, shown - 20.0 * u);
-      float gap = min(aKind.z * 0.6 * u / span, 0.13);
+      // The column stops short of the fighting, so that the two do not pile up.
+      float span = max(1.0, shown - 32.0 * u);
+      // One clear of the next, and only as many as the way has room for.
+      float gap = min(aKind.z * 0.8 * u / span, 0.45);
+      if (aOff.x > 1.0 && aOff.x * gap > 0.7) alpha = 0.0;
       // A steady pace on screen. A beaten army and those who flee go back along the way.
       bool back = kind == ${Quad.Return};
       float t = back ? fract(seed - uTime * 12.0 * u / span + aOff.x * gap) : fract(uTime * 15.0 * u / span + seed - aOff.x * gap);
