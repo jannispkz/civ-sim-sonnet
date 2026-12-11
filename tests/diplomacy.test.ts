@@ -105,6 +105,30 @@ describe('war among friends', () => {
     expect(fighting(a, b)).toBe(false);
   });
 
+  test('a peace forced on the state both are fighting ends each war once, and says how each ended', () => {
+    const { w, a, b, c } = helped();
+    const main = w.s.wars.find((war) => war.a === a.id && war.b === b.id)!;
+    const aid = w.s.wars.find((war) => war.a === c.id && war.b === a.id)!;
+    const ends: number[] = [];
+    // Each war that ends swears one truce, so a war ended twice would swear two.
+    w.s.truces = new Proxy(w.s.truces, {
+      set(truces, key, until) {
+        if (key === pairKey(a.id, c.id)) ends.push(until);
+        return Reflect.set(truces, key, until);
+      },
+    });
+    a.exhaustion = c.exhaustion = 0.5;
+    const foes = makePeace(w, a, { how: 'you' });
+    expect(foes).toContain(b);
+    expect(foes).toContain(c);
+    expect(ends.length).toBe(1);
+    const told = (id: number) => w.s.warLog!.find((entry) => entry.id === id)!;
+    expect(told(main.id).end).toEqual({ how: 'you' });
+    expect(told(aid.id).end).toEqual({ how: 'ally' });
+    expect([a.wars, b.wars, c.wars]).toEqual([[], [], []]);
+    expect([a.exhaustion, c.exhaustion]).toEqual([0, 0]);
+  });
+
   test('turning on an ally breaks the alliance and is remembered', () => {
     const w = copy().world;
     const [a, b] = three(w);

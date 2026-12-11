@@ -937,7 +937,8 @@ export function makePeace(w: World, pol: Polity, end?: WarEnd): Polity[] {
     if (war.a !== pol.id && war.b !== pol.id) continue;
     const foe = s.polities[(war.a === pol.id ? war.b : war.a) - 1];
     if (!foes.includes(foe)) foes.push(foe);
-    endWar(w, war, end);
+    // The war of an ally who came to help is over already, with the one it came for.
+    if (s.wars.includes(war)) endWar(w, war, end);
   }
   pol.exhaustion = 0;
   for (const foe of foes) if (foe.wars.length === 0) foe.exhaustion = 0;
