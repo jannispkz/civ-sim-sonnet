@@ -159,9 +159,11 @@ export class Session {
   /** Changes that leave the date as it was (people followed, checkpoints), and how many the last write took in. */
   private changes = 0;
   private written = 0;
-  /** When the last write ended, and how many seconds it took. */
+  /** When the last write ended, and how many seconds it took, without those spent packing. */
   private wroteAt = performance.now();
   private wroteFor = 0;
+  /** Milliseconds of the write under way spent waiting for packing, which does not hold up the page. */
+  private packing = 0;
   private saveRun: Promise<boolean> | null = null;
   /** The latest year of the checkpoints handed over so far. */
   private handedUpTo = -Infinity;
@@ -1182,9 +1184,10 @@ export class Session {
     this.saving = true;
     this.ui.emit();
     const began = performance.now();
+    this.packing = 0;
     this.saveRun = this.write().finally(() => {
       this.wroteAt = performance.now();
-      this.wroteFor = (this.wroteAt - began) / 1000;
+      this.wroteFor = (this.wroteAt - began - this.packing) / 1000;
       this.saving = false;
       this.saveRun = null;
       this.ui.emit();
@@ -1201,7 +1204,9 @@ export class Session {
       const series = this.series.copy();
       // Everything handed over before the answer is part of what was saved, and nothing after it.
       const limit = this.handedUpTo;
+      const queued = performance.now();
       await this.checkpoints.settled();
+      this.packing = performance.now() - queued;
       const changes = this.changes;
       const meta = this.meta;
       const world = {
@@ -1213,7 +1218,9 @@ export class Session {
       // With no room for it all, the oldest checkpoints go and the world is kept.
       for (;;) {
         try {
-          await this.shell.vault.save({ ...world, checkpoints: this.checkpoints.upTo(limit) });
+          const checkpoints = this.checkpoints.upTo(limit);
+          this.packing += (await this.shell.vault.save({ ...world, checkpoints })) ?? 0;
+          this.checkpoints.stored(checkpoints);
           break;
         } catch (error) {
           if (!noRoom(error) || !this.checkpoints.trim()) throw error;
