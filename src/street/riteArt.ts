@@ -138,6 +138,8 @@ export function riteVeil(ground: Ground, rites: readonly Rite[], graves: readonl
       }
       continue;
     }
+    // A festival's procession is dressed by `festivalArt.ts`.
+    if (rite.kind !== 'wedding') continue;
     if (minute >= 540 && minute < rite.ends) things.push({ u: rite.at.u - 0.05, v: rite.at.v - 0.05, paint: (c) => arch(c, rite) });
     if (minute >= 750 && minute < rite.ends) things.push({ u: rite.at.u + 0.9, v: rite.at.v - 0.5, paint: (c) => table(c, rite) });
     if (minute >= rite.leaves && minute < rite.ends) {

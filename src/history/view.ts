@@ -4,9 +4,10 @@
  */
 import { BEASTS, CROPS, Flag } from '../shared/earth.ts';
 import { stepLength } from '../shared/time.ts';
+import { FRESH_YEARS } from '../shared/war.ts';
 import { CELLS, cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { roll } from '../shared/rng.ts';
-import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Technique, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
+import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Government, type Technique, type Uprising, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
 import { advanced, cityLand, futureInfo, seaLevel, spaceports } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
 import { affairs } from './polity.ts';
@@ -295,6 +296,7 @@ export function snapshot(w: World): WorldSnapshot {
     ...(s.wild && !s.wild.steered ? { wild: wildInfo(w) } : null),
     ...(acted ? { acts: s.acts!.map((record) => ({ ...record, act: { ...record.act } })) } : null),
     ...(s.battles ? { battles: s.battles.slice() } : null),
+    ...(s.uprisings ? { uprisings: s.uprisings.slice() } : null),
     ...(s.scourges ? { scourges: { strikes: Float32Array.from(s.scourges.strikes), names: { ...s.scourges.names }, sent: s.scourges.sent.slice() } } : null),
     ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null), ...wearOf(w, war.id) }) as typeof war) } : null),
   };
@@ -305,6 +307,22 @@ function wearOf(w: World, id: number): { wear?: [number, number] } {
   const war = w.s.wars.find((x) => x.id === id);
   const share = (x: number): number => Math.round(clamp(x, 0, 1) * 100) / 100;
   return war ? { wear: [share(war.wearA), share(war.wearB)] } : {};
+}
+
+/** Governments that crown, anoint or hail whoever comes to rule them. */
+const CROWNS: ReadonlySet<Government> = new Set(['tribe', 'chiefdom', 'city-state', 'kingdom', 'empire', 'theocracy']);
+
+/** A crowning in a state's capital, for as long as the history is no more than a step or a year past it. */
+function crowningHere(w: World, pol: Polity | null | undefined, cell: number): { crowning?: { year: number; ruler: string } } {
+  if (!pol || pol.crowned === undefined || !CROWNS.has(pol.government) || w.s.year - pol.crowned > Math.max(1, stepLength(pol.crowned))) return {};
+  const city = w.cityOf(pol.capital);
+  return (city ? w.cityCell(city) : w.cellOfProvince(pol.capital)) === cell ? { crowning: { year: pol.crowned, ruler: pol.ruler } } : {};
+}
+
+/** The latest revolt in a town, for as long as it is news: a few years, or a step of history where that is longer. */
+function uprisingHere(w: World, cell: number): { uprising?: Uprising } {
+  const found = w.s.uprisings?.findLast((u) => u.cell === cell);
+  return found && w.s.year - found.year <= Math.max(FRESH_YEARS, stepLength(found.year)) ? { uprising: found } : {};
 }
 
 /**
@@ -600,6 +618,8 @@ export function place(w: World, cell: number): PlaceContext {
     has: { electricity: boost(w.elec[p]), car: w.car[p] * (1 - 0.2 * inTown), phone: boost(w.phone[p]), internet: boost(w.net[p]) },
     strife: { war: w.warUntil[p] > year, plague: w.plagueUntil[p] > year, famine: w.famineUntil[p] > year },
     ...scourgesHere(w, p),
+    ...uprisingHere(w, cell),
+    ...crowningHere(w, onLand ? pol : null, cell),
     grows,
     keeps,
     notables,

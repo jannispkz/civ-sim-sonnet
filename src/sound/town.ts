@@ -11,6 +11,8 @@ import type { Technique } from '../shared/world.ts';
 import type { SoundName } from './bank.ts';
 import { clamp01, smooth } from './dsp.ts';
 import { ordealSources } from './ordeal.ts';
+import { feastSources } from './feast.ts';
+import { revoltSources } from './revolt.ts';
 import { fighting, storyTime, warSources } from './war.ts';
 
 /** Art pixels from the town's anchor, and how much of the sound is there. */
@@ -168,9 +170,13 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   // A sickness or famine as it is drawn, if one is, and how far its story has got.
   const ordeal = stage.ordeal;
   const lived = ordeal ? storyTime(ordeal, clock) : 0;
-  const trade = ordeal ? ordeal.trade(lived) : 1;
+  // A rising as it is drawn, and how far it has got.
+  const revolt = stage.revolt;
+  const risen = revolt ? storyTime(revolt, clock) : 0;
+  const uproar = revolt ? revolt.uproar(risen) : 0;
+  const trade = (ordeal ? ordeal.trade(lived) : 1) * (revolt ? revolt.trade(risen) : 1);
   /** The share of the town's ordinary stir still to be heard. */
-  const astir = ordeal ? 1 - 0.8 * ordeal.emptied(lived) : 1;
+  const astir = (ordeal ? 1 - 0.8 * ordeal.emptied(lived) : 1) * (1 - 0.6 * uproar);
   const ruined = ground.ruined;
   const alive = !ruined && place.population > 0;
   const metal = has('copper') || has('bronze') || has('iron');
@@ -189,8 +195,8 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   // People: as many voices as there are people about.
   // Those who have taken shelter, or keep indoors, are not heard in the street.
   const abroad = battle && !broken ? stage.walkers.filter((w) => !siege!.shelters(w.p.key, w.u, w.v, told)) : stage.walkers;
-  const people = bustle(ordeal ? abroad.filter((w) => !ordeal.keepsIn(w.p.key, lived)) : abroad);
-  const spirit = (ordeal ? 0.35 + 0.65 * trade : plague || famine ? 0.55 : 1) * (ruined ? 0.2 : 1) * (clock.paused ? 0.35 : 1) * (weather.sky === 'Rain' || weather.sky === 'Snow' ? 0.65 : 1);
+  const people = bustle(abroad.filter((w) => !ordeal?.keepsIn(w.p.key, lived) && !revolt?.keepsIn(w.p.key, risen)));
+  const spirit = (ordeal || revolt ? 0.35 + 0.65 * trade : plague || famine ? 0.55 : 1) * (ruined ? 0.2 : 1) * (clock.paused ? 0.35 : 1) * (weather.sky === 'Rain' || weather.sky === 'Snow' ? 0.65 : 1);
   if (people.out > 0) {
     for (const knot of people.knots) {
       if (knot.n >= 4) loop('murmur', [[knot.x, knot.y, 1]], Math.sqrt(knot.n / 120) * spirit);
@@ -199,7 +205,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     const every = Math.max(0.55, 11 / Math.sqrt(people.out));
     if (moving) {
       now('talk', spots, every / spirit, ruined ? 0.4 : 1);
-      now('laugh', spots, (every * 12) / spirit, alive && !war && !siege && !plague && !famine ? 0.8 : 0);
+      now('laugh', spots, (every * 12) / spirit, alive && !war && !siege && !plague && !famine && uproar < 0.3 ? 0.8 : 0);
       const young = people.knots.filter((k) => k.children > 0).map((k) => [k.x, k.y, k.children] as Place);
       now('childTalk', young, every * 4, 0.9);
       // Feet on the street, from those passing near.
@@ -249,6 +255,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     const hour = clock.lapse ? 60 : Math.min(Math.abs(m - weather.dawn - 30), Math.abs(m - 720), Math.abs(m - weather.dusk));
     const rung = hour < 40 ? 12 : 42;
     // Once the sickness or the hunger has hold, the bell is only tolled.
+    // The bells of a rising are rung as an alarm instead.
     if (trade >= 0.6) now(metal ? 'bell' : 'templeDrum', temples, rung, 0.25 + 0.75 * day, 2.4);
     now('chime', shrines, 14, 0.8);
     now('prayer', [...temples, ...shrines], 26, evening + dawn * 0.5);
@@ -349,7 +356,12 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     now('gull', shore, docks.length ? 4 : 9, day * (ruined ? 0.5 : 1), 1.4);
   }
 
+  // A feast, where nothing has driven it from the streets.
+  const feast = alive && moving && !clock.lapse && !revolt && !battle ? stage.feasts().today : null;
+  if (feast) found.push(...feastSources(ground, feast, m));
+
   // Trouble.
+  if (revolt && alive && moving) found.push(...revoltSources(revolt, risen, { centre: here.centre, temples, metal }));
   if (siege && alive) found.push(...warSources(siege, clock, { centre: here.centre, temples, electric: place.has.electricity > 0.1, metal, day }));
   if (ordeal && alive && moving) found.push(...ordealSources(ordeal, lived, { centre: here.centre, temples, streets: here.streets, metal, day }));
   // A sickness that is not being played out, as while a battle has the stage, is still heard.

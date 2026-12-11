@@ -5,8 +5,10 @@ import type { ActRecord, Battle, ChronicleEvent, PlaceContext, WorldSnapshot } f
 import { planDay, resident, type Walker } from './day.ts';
 import { household } from './family.ts';
 import { deadAt, Families, type Life, livesAt, whereAt } from './lives.ts';
+import { type Feast, feastOn, nextFeast } from './feasts.ts';
 import { gatherings } from './occasions.ts';
 import type { Ordeal } from './ordeal.ts';
+import type { Revolt } from './revolt.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
 import type { Siege } from './siege.ts';
@@ -27,6 +29,8 @@ export class Stage {
   war: Siege | null = null;
   /** The sickness or famine the town is living through, as it is seen and heard (see `ordeal.ts`). */
   ordeal: Ordeal | null = null;
+  /** The rising the town is going through, as it is seen and heard (see `revolt.ts`). */
+  revolt: Revolt | null = null;
   private choice = 0;
   /** The day everyone's plans are for, counted from the town's own. */
   private planned = 0;
@@ -89,6 +93,12 @@ export class Stage {
   jumpTo(moment: number, minute: number) {
     const days = yearDays(this.place.year);
     this.skip = { date: this.place.year + Math.ceil((moment - this.place.year) * days) / days, minute };
+  }
+  private kept?: { day: number; today: Feast | null; next: { feast: Feast; offset: number } | null };
+  /** The feast of the day on show, if it is one, and the next one after it. */
+  feasts() {
+    if (this.kept?.day !== this.day) this.kept = { day: this.day, today: feastOn(this.place, this.day), next: nextFeast(this.place, this.day + 1) };
+    return this.kept;
   }
   /** The processions, ceremonies and new graves of the day on show. */
   gatherings() {
