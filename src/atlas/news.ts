@@ -45,7 +45,7 @@ export const FACES: Record<NewsKind, Face> = {
 export function newsKind(event: Pick<ChronicleEvent, 'kind' | 'text' | 'act' | 'importance'>): NewsKind | null {
   if (event.act) return null;
   const { text } = event;
-  switch (event.kind as string) {
+  switch (event.kind) {
     case 'farming':
       return 'sowing';
     case 'invention':

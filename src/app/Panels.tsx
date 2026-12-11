@@ -8,6 +8,7 @@ import { Rng } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
 import type { CityInfo, Jolt, PlaceContext, PolityInfo, StateAffairs } from '../shared/world.ts';
 import { PERILS, breakLines, drift, fallLines, joltLine, pullLines, rulerTraits, steadiness, troubleLines } from './affairs.ts';
+import { Standing } from './Diplomacy.tsx';
 import { KIND_NAMES } from './Chronicle.tsx';
 import { area, capital, coordinates, count, list, money, percent } from './format.ts';
 import { useStore } from './hooks.ts';
@@ -499,6 +500,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
         </dl>
       </section>
       {state.affairs && <Condition session={session} state={state} affairs={state.affairs} />}
+      <Standing session={session} id={id} />
       {cities.length > 0 && (
         <section>
           <h3>Largest towns</h3>

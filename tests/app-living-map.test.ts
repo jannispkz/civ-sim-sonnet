@@ -278,7 +278,7 @@ describe('news with a face', () => {
       ['collapse', '', 'fall'],
       ['war', '', 'war'],
       ['peace', '', 'treaty'],
-      ['treaty' as ChronicleEvent['kind'], '', 'treaty'],
+      ['treaty', '', 'treaty'],
       ['plague', '', 'plague'],
       ['famine', '', 'famine'],
       ['faith', '', 'faith'],

@@ -11,6 +11,7 @@ import { HEIGHT, WIDTH, cellAt } from '../shared/grid.ts';
 import type { ChronicleEvent, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { bakeNoise, staticsOf, type StaticLayers } from './bake.ts';
 import { Borders } from './borders.ts';
+import { campColours, fillCamps } from './camps.ts';
 import { Camera, wrapLon } from './camera.ts';
 import { canalSegments, openCanals } from './canal.ts';
 import { mapColours } from './colours.ts';
@@ -149,6 +150,7 @@ export class AtlasMap {
   private readonly landMask: Uint8Array;
   private dpr = 1;
   private layer: Layer = 'natural';
+  private camps = false;
   private world: WorldSnapshot | null = null;
   private pending: WorldSnapshot | null = null;
   private stage = 0;
@@ -485,6 +487,17 @@ export class AtlasMap {
     this.groundDirty = true;
   }
 
+  /** Whether the map of states paints each by the camp it is in. */
+  setCamps(camps: boolean): void {
+    if (camps === this.camps) return;
+    this.camps = camps;
+    if (this.world && this.layer === 'political') {
+      this.uploadCategory(this.world);
+      this.nameCountries(this.world);
+    }
+    this.groundDirty = true;
+  }
+
   setSelection(place: { lon: number; lat: number } | null): void {
     this.selection = place;
     this.redraw = true;
@@ -666,6 +679,8 @@ export class AtlasMap {
       this.packer.packIds(this.layer === 'faith' ? world.cells.faith : world.cells.culture, this.packer.category);
       this.tex.category.set(this.packer.category);
       fillPalette(this.palette, this.layer === 'faith' ? world.faiths : world.cultures, this.layer);
+    } else if (this.layer === 'political' && this.camps) {
+      fillCamps(this.palette, world);
     } else {
       fillPalette(this.palette, world.polities, 'political');
     }
@@ -680,8 +695,9 @@ export class AtlasMap {
     this.namesDue = false;
     const layer = this.layer;
     if (layer !== 'faith' && layer !== 'culture') {
+      const camps = layer === 'political' && this.camps ? campColours(world) : null;
       this.labels.setTerritories(
-        stateShapes(world, this.statics.land).map(({ polity, ...shape }) => ({ ...shape, key: `s${polity.id}`, text: polity.name, kind: 'state' as const, color: mapColours.rgb('political', polity) })),
+        stateShapes(world, this.statics.land).map(({ polity, ...shape }) => ({ ...shape, key: `s${polity.id}`, text: polity.name, kind: 'state' as const, color: camps?.get(polity.id) ?? mapColours.rgb('political', polity) })),
         this.lived,
       );
       return;
