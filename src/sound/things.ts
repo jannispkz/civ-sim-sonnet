@@ -715,6 +715,14 @@ export function crowd(r: Rand, long: number, voices: number, bright = 1500): Flo
 }
 
 export const murmur = (r: Rand) => crowd(r, 9, 9, 1300);
+
+/** Peopled country from a height: a far voice or two, and now and then something knocked or set down. */
+export function hamlets(r: Rand): Float32Array[] {
+  const out = crowd(r, 13, 5, 700);
+  const long = out[0].length / RATE;
+  for (let i = 0; i < 9; i++) place(out, knock(r, between(r, 190, 420)), r() * long, between(r, 0.05, 0.16), r() * 1.8 - 0.9, true);
+  return out.map((side) => filter(side, 'low', 900, 0.5));
+}
 export const unrest = (r: Rand) => {
   const out = crowd(r, 8, 14, 1100);
   for (let i = 0; i < 8; i++) place(out, clink(r), r() * 8, 0.12, r() * 2 - 1, true);

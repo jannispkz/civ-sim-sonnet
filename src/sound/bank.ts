@@ -41,6 +41,11 @@ export const SOUNDS = {
   crickets: loop(nature.crickets, 0.22, 0.1),
   cicadas: loop(nature.cicadas, 0.12),
   frogs: loop(nature.frogs, 0.3, 0.2),
+  // Heard from above: the thin air of great height, rain over a wide country, and the stir and hum of peopled land.
+  altitude: loop(nature.altitude, 0.4, 0),
+  farRain: loop(nature.farRain, 0.4, 0),
+  hamlets: loop(thing.hamlets, 0.34, 0.5),
+  cityHum: loop(nature.cityHum, 0.36, 0),
   thunder: shot(nature.thunder, 0.6, 3, 0.1, 0),
   creak: shot(nature.creak, 0.22, 4, 0.12, 0.35),
   drip: shot(nature.drip, 0.2, 4, 0.15, 0.4),
