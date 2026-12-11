@@ -77,7 +77,7 @@ export function breakupRefusal(w: World, cell: number): string | null {
 export function breakup(w: World, act: { cell: number }): { title: string; deed: string; lasts: string[] } {
   const a = stateAt(w, act.cell)!;
   const was = sizeOf(w, a);
-  const heirs = fragment(w, a);
+  const heirs = fragment(w, a, 'you');
   const after = sizeOf(w, a);
   const names = heirs.map((heir) => heir.name);
   return {
@@ -103,7 +103,7 @@ export function merge(w: World, act: { cell: number; other: number }): { title: 
   const a = stateAt(w, act.cell)!;
   const b = stateAt(w, act.other)!;
   const took = sizeOf(w, b);
-  unify(w, b, a);
+  unify(w, b, a, 'merged');
   const now = sizeOf(w, a);
   return {
     title: `${b.name} joined to ${a.name}`,

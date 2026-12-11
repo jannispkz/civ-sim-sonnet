@@ -659,7 +659,7 @@ function statecraft(w: World): void {
       const people = partners.reduce((sum, other) => sum + other.pop, lead.pop);
       if (partners.length >= 2 && people < 0.25 * s.worldPop) {
         const names = partners.map((other) => other.name);
-        for (const other of partners) unify(w, other, lead);
+        for (const other of partners) unify(w, other, lead, 'union');
         const root = lead.name.replace(/ (Union|League|Commonwealth)$/, '');
         const style = ['Union', 'League', 'Commonwealth'][Math.floor(w.roll(SALT_UNION, 2) * 3)];
         lead.name = `${root} ${style}`;
@@ -678,7 +678,7 @@ function statecraft(w: World): void {
     if (pol) {
       const name = pol.name;
       w.log('revolution', pol.pop > 0.01 * s.worldPop ? 2 : 1, `Years of quarrels end in ${name}: its provinces vote, one after another, to go their own ways.`, w.cellOfProvince(pol.capital));
-      fragment(w, pol);
+      fragment(w, pol, 'vote');
     }
   }
 

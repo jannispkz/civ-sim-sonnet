@@ -126,6 +126,29 @@ export interface Jolt {
 /** Dangers a state's stability has brought it to, by the engine's own thresholds. */
 export type Peril = 'breakup' | 'revolution' | 'prey';
 
+export type BreakCause = 'unrest' | 'disaster' | 'winter' | 'edict' | 'fire' | 'machines' | 'vote' | 'you';
+
+/** The last time a state broke apart and kept only what lay round its capital. */
+export interface Breakup {
+  year: number;
+  /** Absent if nobody wrote it down. */
+  why?: BreakCause;
+  /** Of 'unrest': what weighed on it most when it broke, heaviest first. */
+  drags?: Pull[];
+  /** The setbacks it had suffered not long before. */
+  after?: Jolt[];
+}
+
+/** How a state came to an end. */
+export interface Fall {
+  how: 'conquered' | 'swallowed' | 'joined' | 'annexed' | 'union' | 'submitted' | 'merged' | 'landless';
+  /** The state that took it, and its name then. */
+  into?: number;
+  name?: string;
+  /** The war it was lost in: when that began, and whether the fallen state was the one that began it. */
+  war?: { began: number; started: boolean };
+}
+
 export interface StateAffairs {
   /** 0 to 1, and where it is drifting. */
   stability: number;
@@ -144,6 +167,23 @@ export interface StateAffairs {
   /** An empire without end, or one run by machines: nothing shakes it. */
   unrivalled?: true;
   perils?: Peril[];
+  jolts?: Jolt[];
+  broke?: Breakup;
+}
+
+/** What is kept of any state, standing or fallen. */
+export interface Obituary {
+  id: number;
+  name: string;
+  hue: number;
+  government: Government;
+  ruler: string;
+  founded: number;
+  /** Absent while it stands. */
+  ended?: number;
+  /** Absent for a state that fell before such things were written down. */
+  fall?: Fall;
+  broke?: Breakup;
   jolts?: Jolt[];
 }
 
@@ -729,6 +769,8 @@ export interface HistoryClient {
   place(cell: number): Promise<PlaceContext>;
   /** One notable by number, alive or dead (the street asks after the one it follows). Optional for stand-ins. */
   notable?(id: number): Promise<Notable | null>;
+  /** One state by number, standing or fallen. Optional for stand-ins. */
+  obituary?(id: number): Promise<Obituary | null>;
   /**
    * Changes history on purpose. The engine applies it between steps and sends a snapshot at once;
    * an act it cannot do comes back with a reason and changes nothing.

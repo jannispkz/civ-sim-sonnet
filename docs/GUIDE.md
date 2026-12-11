@@ -289,6 +289,16 @@ card lead back to the war. Looking back, only the wars then being fought are sho
 latest battles. A war already being fought when an older saved world last stopped has its two sides
 and nothing more (`src/app/wars.ts`).
 
+### Why things happen
+
+A state's card says who rules and what they are like, how steady the state is, which way it is
+heading, what is pulling it down or holding it up, and the shocks of its last years. A war says why
+it began, how worn out each side is and how it ended. A fallen state's card says how it fell and
+what was weighing on it, and a place names its sicknesses and famines and their toll. These are the
+causes history itself used or wrote down as things happened (`src/history/polity.ts`,
+`src/app/affairs.ts`); none is worked out afterwards, so a world saved before they were kept says
+less about its past.
+
 ## God powers
 
 The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,

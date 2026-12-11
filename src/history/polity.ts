@@ -9,7 +9,7 @@ import { personName, placeName } from '../shared/names.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
-import { PULLS, type Battle, type Government, type Jolt, type Peril, type Pull, type StateAffairs, type WarCause, type WarEnd, type WarRecord } from '../shared/world.ts';
+import { PULLS, type BreakCause, type Battle, type Fall, type Government, type Jolt, type Obituary, type Peril, type Pull, type StateAffairs, type WarCause, type WarEnd, type WarRecord } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
@@ -69,7 +69,7 @@ export function jolt(w: World, pol: Polity, what: Jolt['what'], other?: string):
 }
 
 function recent(w: World, pol: Polity): Jolt[] {
-  return (pol.jolts ?? []).filter((j) => j.year > w.s.year - JOLT_MEMORY).map((j) => ({ ...j }));
+  return (pol.jolts ?? []).filter((j) => j.year > (pol.ended || w.s.year) - JOLT_MEMORY).map((j) => ({ ...j }));
 }
 
 export function politics(w: World, dt: number): void {
@@ -277,7 +277,10 @@ function tally(w: World): void {
 
 function finish(w: World, pol: Polity): void {
   const s = w.s;
-  if (!pol.ended) pol.ended = s.year;
+  if (!pol.ended) {
+    pol.fall ??= { how: 'landless' };
+    pol.ended = s.year;
+  }
   for (const other of pol.wars) {
     const enemy = s.polities[other - 1];
     enemy.wars = enemy.wars.filter((x) => x !== pol.id);
@@ -452,6 +455,7 @@ function unite(w: World, pol: Polity, them: Polity, dt: number, p: number, q: nu
   if (hazard === 0 || w.roll(SALT_UNITE, p, q) >= hazard) return false;
   const s = w.s;
   const share = them.pop / Math.max(1, s.worldPop);
+  them.fall = { how: kin ? 'joined' : 'annexed', into: pol.id, name: pol.name };
   absorb(w, them, pol);
   w.log('state', share >= 0.02 ? 2 : 1, kin ? `${them.name} joins ${pol.name}: one country now for the ${s.cultures[pol.culture - 1].name}.` : `${pol.name} annexes its small neighbour ${them.name} without a war.`, w.cellOfProvince(them.capital));
   return true;
@@ -662,6 +666,7 @@ function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity,
   if (!wasCapital) return;
   if (loser.provinces <= 0) {
     w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} conquers the last of ${loser.name}.`, w.cellOfProvince(q));
+    loser.fall = fallInWar('conquered', winner, loser, war);
     loser.ended = s.year;
     return;
   }
@@ -702,6 +707,10 @@ function closeWar(w: World, id: number, end?: WarEnd): void {
   if (!log) return;
   log.ended = w.s.year;
   if (end) log.end = end;
+}
+
+function fallInWar(how: 'conquered' | 'swallowed', winner: Polity, loser: Polity, war: War | undefined): Fall {
+  return { how, into: winner.id, name: winner.name, ...(war ? { war: { began: war.start, started: war.a === loser.id } } : null) };
 }
 
 /** What stood in favour of a quarrel when it was picked: the very things `act` weighs. */
@@ -869,6 +878,7 @@ function wars(w: World, dt: number): void {
     const whole = gains >= 1 && loser.government !== 'colony' && loser.provinces <= Math.max(3, 0.4 * winner.provinces);
     endWar(w, war, { how: whole ? 'swallowed' : 'worn', side: beaten });
     if (whole) {
+      loser.fall = fallInWar('swallowed', winner, loser, war);
       absorb(w, loser, winner);
       w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} swallows what is left of ${loser.name}.`, w.cellOfProvince(loser.capital));
     } else if (war.big) w.log('peace', gains >= 8 && loser.pop >= 0.03 * s.worldPop ? 2 : 1, gains > 0 ? `After ${years} years of war ${loser.name} sues for peace; ${winner.name} keeps ${gains} provinces.` : `${winner.name} and ${loser.name} make peace after ${years} years with nothing changed but the graves.`, w.cellOfProvince(loser.capital));
@@ -882,7 +892,8 @@ function absorb(w: World, loser: Polity, winner: Polity): void {
 }
 
 /** One state joins another of its own free will, with its colonies. */
-export function unify(w: World, joining: Polity, into: Polity): void {
+export function unify(w: World, joining: Polity, into: Polity, how?: Fall['how']): void {
+  if (how) joining.fall = { how, into: into.id, name: into.name };
   absorb(w, joining, into);
   for (const id of w.s.alive) if (w.s.polities[id - 1].overlord === joining.id) w.s.polities[id - 1].overlord = into.id;
 }
@@ -944,7 +955,35 @@ export function affairs(w: World, pol: Polity): StateAffairs {
     ...(unrivalled ? { unrivalled: true } : null),
     ...(perils.length ? { perils } : null),
     ...(jolts.length ? { jolts } : null),
+    ...(pol.broke ? { broke: pol.broke } : null),
   };
+}
+
+/** What is kept of a state, standing or fallen. */
+export function obituary(w: World, id: number): Obituary | null {
+  const pol = w.polity(id);
+  if (!pol) return null;
+  const jolts = recent(w, pol);
+  return {
+    id,
+    name: pol.name,
+    hue: pol.hue,
+    government: pol.government,
+    ruler: pol.ruler,
+    founded: pol.founded,
+    ...(w.s.alive.includes(id) && !pol.ended ? null : { ended: pol.ended }),
+    ...(pol.fall ? { fall: pol.fall } : null),
+    ...(pol.broke ? { broke: pol.broke } : null),
+    ...(jolts.length ? { jolts } : null),
+  };
+}
+
+/** The heaviest of what was dragging a state down, worst first. */
+function drags(w: World, pol: Polity): Pull[] {
+  const pulls = leanings(w, pol);
+  return PULLS.filter((pull) => pulls[pull] <= -0.05)
+    .sort((a, b) => pulls[a] - pulls[b])
+    .slice(0, 3);
 }
 
 /** Stability, changes of government, breakaways and collapse. */
@@ -985,7 +1024,7 @@ function order(w: World, dt: number): void {
     }
 
     if (pol.stability < BREAKS_BELOW && pol.provinces >= BREAKS_FROM && w.roll(SALT_COLLAPSE, pol.id) < dt * 0.08) {
-      fragment(w, pol);
+      fragment(w, pol, 'unrest');
       continue;
     }
     if (pol.provinces >= 8 && pol.rebel >= 0 && w.owner[pol.rebel] === pol.id) {
@@ -1120,7 +1159,7 @@ export function fragmentSeeds(w: World, pol: Polity): number[] {
 }
 
 /** A state falls apart into successors around its largest towns. Gives back the successors. */
-export function fragment(w: World, pol: Polity): Polity[] {
+export function fragment(w: World, pol: Polity, why?: BreakCause): Polity[] {
   const geo = w.geo;
   const s = w.s;
   const mine: number[] = [];
@@ -1154,6 +1193,10 @@ export function fragment(w: World, pol: Polity): Polity[] {
       }
     }
   }
+  // Written before it breaks, while the sums are still those of the whole.
+  const weighed = why === 'unrest' ? drags(w, pol) : [];
+  const after = recent(w, pol);
+  pol.broke = { year: s.year, ...(why ? { why } : null), ...(weighed.length ? { drags: weighed } : null), ...(after.length ? { after } : null) };
   const was = pol.government;
   const before = pol.pop;
   const peak = pol.peakArea;

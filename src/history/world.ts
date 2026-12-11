@@ -6,7 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { ActRecord, Battle, Jolt, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service } from '../shared/world.ts';
+import type { ActRecord, Battle, Breakup, Fall, Jolt, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service } from '../shared/world.ts';
 import type { Future } from './future.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
@@ -67,6 +67,8 @@ export interface Polity {
   drive?: number;
   // Only records, for those who look on: nothing in the history reads them back.
   jolts?: Jolt[];
+  broke?: Breakup;
+  fall?: Fall;
 }
 
 export interface City {

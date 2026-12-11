@@ -3,18 +3,20 @@
  * writing it down changes nothing.
  */
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { drift, pullLines, rulerTraits, steadiness } from '../src/app/affairs.ts';
+import { breakLines, drift, fallLines, pullLines, rulerTraits, steadiness, troubleLines } from '../src/app/affairs.ts';
 import { beginning, ending, warsOf } from '../src/app/wars.ts';
 import { readEarth } from '../src/earth/node.ts';
 import { createEngine, type Engine } from '../src/history/engine.ts';
 import { affairs, leanings } from '../src/history/polity.ts';
-import { PULLS, type StateAffairs, type WarRecord } from '../src/shared/world.ts';
+import type { Scourge } from '../src/shared/scourge.ts';
+import { formatYear } from '../src/shared/time.ts';
+import { PULLS, Strife, type StateAffairs, type WarRecord } from '../src/shared/world.ts';
 
 const earth = readEarth();
 
 /** Everything the history writes down only to be looked at. */
 function erase(engine: Engine): void {
-  for (const pol of engine.world.s.polities) delete pol.jolts;
+  for (const pol of engine.world.s.polities) delete pol.jolts, delete pol.broke, delete pol.fall;
   for (const war of engine.world.s.warLog ?? []) delete war.why, delete war.end;
 }
 
@@ -139,5 +141,67 @@ describe('a war', () => {
     expect(mine().why).toEqual({ by: 'you' });
     expect(engine.act({ kind: 'truce', cell: a.capital }).ok).toBe(true);
     expect(mine().end).toEqual({ how: 'you' });
+  });
+});
+
+describe('a fallen state', () => {
+  test('is kept with how it fell, and those that still stand with nothing of the kind', () => {
+    const s = kept.world.s;
+    const fallen = s.polities.filter((pol) => !s.alive.includes(pol.id));
+    expect(fallen.length).toBeGreaterThan(5);
+    for (const pol of fallen) {
+      const told = kept.obituary(pol.id)!;
+      expect(told.ended).toBe(pol.ended);
+      expect(told.fall).toBeDefined();
+      if (told.fall!.into) expect(told.fall!.name).toBeTruthy();
+    }
+    const standing = kept.obituary(s.alive[0])!;
+    expect(standing.ended).toBeUndefined();
+    expect(standing.fall).toBeUndefined();
+    expect(kept.obituary(s.polities.length + 1)).toBeNull();
+  });
+
+  test('that broke apart first says why it did', () => {
+    const engine = createEngine(earth, 'hearth', kept.save());
+    const big = engine.snapshot().polities.filter((p) => p.government !== 'colony').sort((a, b) => b.areaKm2 - a.areaKm2);
+    const one = big.find((state) => engine.preview({ kind: 'breakup', cell: state.capital }).reason === null)!;
+    expect(engine.act({ kind: 'breakup', cell: one.capital }).ok).toBe(true);
+    expect(engine.obituary(one.id)!.broke).toMatchObject({ why: 'you', year: engine.year });
+    expect(engine.snapshot().polities.find((p) => p.id === one.id)!.affairs!.broke!.why).toBe('you');
+    const [a, b] = big.filter((state) => state.id !== one.id).flatMap((x) => big.map((y) => [x, y] as const)).find(([x, y]) => engine.preview({ kind: 'merge', cell: x.capital, other: y.capital }).reason === null)!;
+    expect(engine.act({ kind: 'merge', cell: a.capital, other: b.capital }).ok).toBe(true);
+    expect(engine.obituary(b.id)!.fall).toEqual({ how: 'merged', into: a.id, name: a.name });
+  });
+
+  test('is told in plain words', () => {
+    expect(fallLines(undefined, -500)).toEqual(['Nobody wrote down how it ended.']);
+    expect(fallLines({ how: 'conquered', into: 2, name: 'Ur', war: { began: -510, started: false } }, -500)).toEqual([`Ur took the last of its land in ${formatYear(-500)}.`, `Ur had begun the war in ${formatYear(-510)}.`]);
+    expect(fallLines({ how: 'swallowed', name: 'Ur', war: { began: -510, started: true } }, -500)[1]).toBe(`It was a war of its own making, begun in ${formatYear(-510)}.`);
+    expect(fallLines({ how: 'merged', name: 'Ur' }, 1200)).toEqual([`You joined it to Ur in ${formatYear(1200)}.`]);
+    expect(breakLines({ year: 1200, why: 'unrest', drags: ['distance', 'age'] })).toEqual([
+      `It broke apart in ${formatYear(1200)}, and what was left round its capital kept the name.`,
+      'It had grown too unsteady to hold together.',
+      'Weighing on it then: provinces too far away to govern and an old ruling order.',
+    ]);
+    expect(breakLines({ year: 1200 })).toHaveLength(1);
+  });
+});
+
+describe('sickness and hunger in a place', () => {
+  const plague: Scourge = { kind: 'plague', year: 1200, lasts: 2, cell: 0, km: 50, dead: 0.12, outbreak: 3, name: 'the Ur Pox' };
+  const famine: Scourge = { kind: 'famine', year: 1190, lasts: 3, cell: 0, km: 50, dead: 0.004, outbreak: -7 };
+
+  test('are named with their toll', () => {
+    expect(troubleLines(Strife.War | Strife.Plague, { year: 1201, scourges: [famine, plague] })).toEqual([
+      { now: true, text: 'War in this country' },
+      { now: true, text: 'The Ur Pox is here, and kills about 12% of the people.' },
+      { now: false, text: `Famine in ${formatYear(1190)} took under 1% of the people here.` },
+    ]);
+    expect(troubleLines(0, { year: 1210, scourges: [{ ...plague, sent: true }] })).toEqual([{ now: false, text: `The Ur Pox came through in ${formatYear(1200)} and took about 12% of the people here. You sent it.` }]);
+  });
+
+  test('keep the map\'s bare word where nothing was written down', () => {
+    expect(troubleLines(Strife.Plague | Strife.Famine, null)).toEqual([{ now: true, text: 'Plague and Famine in this country' }]);
+    expect(troubleLines(0, { year: 1200 })).toEqual([]);
   });
 });

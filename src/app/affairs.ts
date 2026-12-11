@@ -3,8 +3,9 @@
  * weighs or wrote down (see `leanings`, `affairs` and `jolt` in history/polity.ts). Nothing is
  * worked out after the fact.
  */
-import { PULLS, type Government, type Jolt, type Peril, type Pull, type StateAffairs } from '../shared/world.ts';
-import { list, percent } from './format.ts';
+import { formatYear } from '../shared/time.ts';
+import { PULLS, type BreakCause, type Breakup, type Fall, type Government, type Jolt, type Peril, type PlaceContext, type Pull, type StateAffairs } from '../shared/world.ts';
+import { capital, list, percent } from './format.ts';
 
 export function steadiness(stability: number): string {
   if (stability >= 0.75) return 'Very steady';
@@ -96,4 +97,64 @@ const DRAGS: Record<Pull, string> = {
   wealth: 'want',
 };
 
-export const dragWords = (drags: readonly Pull[]): string => list(drags.map((pull) => DRAGS[pull]));
+const BROKE: Record<BreakCause, string> = {
+  unrest: 'It had grown too unsteady to hold together.',
+  disaster: 'A disaster you sent brought it down.',
+  winter: 'It could not hold through the long winter.',
+  edict: 'Its empire without end had come to an end.',
+  fire: 'Atomic war tore it apart.',
+  machines: 'It came apart as people took the running of it back from the machines.',
+  vote: 'Its provinces voted to go their own ways.',
+  you: 'You broke it apart.',
+};
+
+/** The last time a state broke apart: when, and why if that was written down. */
+export function breakLines({ year, why, drags }: Breakup): string[] {
+  return [`It broke apart in ${formatYear(year)}, and what was left round its capital kept the name.`, why ? BROKE[why] : '', drags ? `Weighing on it then: ${list(drags.map((pull) => DRAGS[pull]))}.` : ''].filter(Boolean);
+}
+
+/** How a state came to an end, and why. */
+export function fallLines(fall: Fall | undefined, ended: number): string[] {
+  if (!fall) return ['Nobody wrote down how it ended.'];
+  const other = fall.name ?? 'another state';
+  const year = formatYear(ended);
+  const war = !fall.war ? '' : fall.war.started ? `It was a war of its own making, begun in ${formatYear(fall.war.began)}.` : `${other} had begun the war in ${formatYear(fall.war.began)}.`;
+  const told: Record<Fall['how'], string[]> = {
+    conquered: [`${other} took the last of its land in ${year}.`, war],
+    swallowed: [`It lost a war, and in ${year} ${other} took all that was left of it.`, war],
+    joined: [`It joined ${other} without a war in ${year}.`, 'In the age of print, states of one people are drawn together.'],
+    annexed: [`${other} annexed it without a war in ${year}.`, 'It was small beside its neighbour, and in the age of print small states do not last beside large ones.'],
+    union: [`Its people voted in ${year} to become one country with ${other}.`],
+    submitted: [`It opened its gates in ${year} to ${other}, the empire that declared itself without end.`],
+    merged: [`You joined it to ${other} in ${year}.`],
+    landless: [`It lost the last of its land in ${year}.`],
+  };
+  return told[fall.how].filter(Boolean);
+}
+
+export interface TroubleLine {
+  text: string;
+  /** Still going on. */
+  now: boolean;
+}
+
+/**
+ * What troubles a place: war, and sickness and hunger by name with the share of the people each
+ * takes. `strife` is the map's bits; `place` is null for the past, of which only those are kept.
+ */
+export function troubleLines(strife: number, place: Pick<PlaceContext, 'year' | 'scourges'> | null): TroubleLine[] {
+  // Where an outbreak came more than once, its last coming speaks for it.
+  const latest = [...new Map((place?.scourges ?? []).map((s) => [s.outbreak, s])).values()];
+  const going = (s: (typeof latest)[number]) => s.year + s.lasts > place!.year;
+  const told = latest.map((s): TroubleLine => {
+    const share = s.dead < 0.01 ? 'under 1%' : `about ${percent(s.dead)}`;
+    const yours = s.sent ? ' You sent it.' : '';
+    if (s.kind === 'famine') return { now: going(s), text: going(s) ? `Famine: the harvests have failed, and ${share} of the people here die of hunger.${yours}` : `Famine in ${formatYear(s.year)} took ${share} of the people here.${yours}` };
+    const name = capital(s.name ?? 'a sickness');
+    return { now: going(s), text: going(s) ? `${name} is here, and kills ${share} of the people.${yours}` : `${name} came through in ${formatYear(s.year)} and took ${share} of the people here.${yours}` };
+  });
+  // The map's word for whatever has no name on record.
+  const named = (kind: 'plague' | 'famine') => latest.some((s) => s.kind === kind && going(s));
+  const bare = [strife & 1 ? 'War' : '', strife & 2 && !named('plague') ? 'Plague' : '', strife & 4 && !named('famine') ? 'Famine' : ''].filter(Boolean);
+  return [...(bare.length ? [{ now: true, text: `${list(bare)} in this country` }] : []), ...told.sort((a, b) => Number(b.now) - Number(a.now))];
+}

@@ -239,7 +239,7 @@ function shake(w: World, before: Float64Array, salt: number): string[] {
     const headless = share > 0.1 && before[pol.capital] > 0 && w.pPop[pol.capital] < 0.5 * before[pol.capital];
     if ((share < 0.3 && !headless) || pol.provinces < 4 || w.roll(salt, id) >= share + 0.35) continue;
     const name = pol.name;
-    fragment(w, pol);
+    fragment(w, pol, 'disaster');
     if (fallen.length < 12) fallen.push(name);
   }
   return fallen;

@@ -1,10 +1,11 @@
-/** The panels that say why: the card of a state and the wars, on a real world. */
+/** The panels that say why: the card of a state, standing or fallen, the wars and the place, on a real world. */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { openPage } from './dom.ts';
 
 const page = openPage(1280, 720);
 const { render } = await import('preact');
 const { SidePanel } = await import('../src/app/Panels.tsx');
+const { fallLines, troubleLines } = await import('../src/app/affairs.ts');
 const { WarsSheet } = await import('../src/app/Wars.tsx');
 const { beginning, warsOf } = await import('../src/app/wars.ts');
 const { Session, Shell } = await import('../src/app/session.ts');
@@ -95,5 +96,46 @@ describe('the wars', () => {
     render(<WarsSheet session={session} />, root);
     await page.frames(3);
     expect(text('.war-end').some((line) => line!.startsWith('It ended'))).toBe(true);
+  });
+});
+
+describe('a state that has fallen', () => {
+  test('says how and why', async () => {
+    session.openSheet(null);
+    // Any state that is not on the map any more, as the old wars list them.
+    const war = warsOf(session.shown).find((w) => w.sides.some((side) => !session.polity(side.id)))!;
+    const lost = war.sides.find((side) => !session.polity(side.id))!;
+    session.openWar(war.id);
+    render(null, root);
+    render(<WarsSheet session={session} />, root);
+    await page.frames(3);
+    const button = all('button.war-gone').find((el) => el.textContent === lost.name)!;
+    button.click();
+    render(null, root);
+    await show();
+    for (let i = 0; i < 100 && !root.querySelector('.fall'); i++) await page.frames(2);
+    const kept = session.obituary(lost.id)!;
+    expect(text('.eyebrow')[0]).toEndWith(', fallen');
+    expect(text('.fall .account')).toEqual(fallLines(kept.fall, kept.ended!));
+    expect(all('button').map((b) => b.textContent)).not.toContain('Show on the map');
+  });
+});
+
+describe('the panel of a place', () => {
+  test('names the sickness and its toll', async () => {
+    // Make sure there is a sickness to find: send one.
+    const state = [...session.shown.polities].sort((a, b) => b.population - a.population)[0];
+    session.closeCard();
+    expect((await session.history.act({ kind: 'plague', cell: state.capital, severity: 'terrible' })).ok).toBe(true);
+    await page.frames(3);
+    const place = await session.history.place(state.capital);
+    const plague = troubleLines(session.shown.cells.strife[state.capital], place).find((line) => line.text.includes('You sent it'))!;
+    expect(plague.text).toMatch(/is here, and kills about \d+% of the people\. You sent it\./);
+    session.select(state.capital);
+    for (let i = 0; i < 100 && !all('.troubles').some((el) => el.textContent === plague.text); i++) {
+      await show();
+      await page.frames(2);
+    }
+    expect(text('.troubles')).toContain(plague.text);
   });
 });

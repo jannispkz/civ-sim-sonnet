@@ -445,7 +445,7 @@ function longWinter(w: World, dt: number): void {
   for (const pol of states(w)) {
     pol.stability = Math.max(0.02, pol.stability - 0.35);
     jolt(w, pol, 'winter');
-    if (pol.provinces >= 6 && w.roll(SALT_WINTER, pol.id, 3) < 0.6) fragment(w, pol);
+    if (pol.provinces >= 6 && w.roll(SALT_WINTER, pol.id, 3) < 0.6) fragment(w, pol, 'winter');
   }
   fork(w, 'long-winter', 'The long winter', 'disaster', `A chain of mountains tears itself apart and the sun turns into a pale coin. For ${years} years the harvests fail from one end of the world to the other, and states that could feed their people no longer can.`, -1);
 }
@@ -510,7 +510,7 @@ function submit(w: World, pol: Polity): void {
     .sort((a, b) => b.pop - a.pop || a.id - b.id)[0];
   if (!weak) return;
   if (weak.pop >= 0.01 * w.s.worldPop) w.log('empire', 2, `${weak.name} opens its gates to ${pol.name} without a fight.`, w.cellOfProvince(weak.capital));
-  unify(w, weak, pol);
+  unify(w, weak, pol, 'submitted');
 }
 
 function unseal(w: World, pol: Polity): void {
@@ -519,7 +519,7 @@ function unseal(w: World, pol: Polity): void {
   wild.sealShare = 0;
   if (pol.ended || pol.provinces < 4) return;
   w.log('collapse', 3, `The empire without end ends. ${pol.name} cannot answer a question its edicts forbade anyone to ask, and its provinces stop sending tax.`, w.cellOfProvince(pol.capital));
-  fragment(w, pol);
+  fragment(w, pol, 'edict');
 }
 
 /** A faith or a school wins everywhere, and nature is no longer to be put to the test. */
@@ -606,7 +606,7 @@ export function nuclearWar(w: World, sides: Polity[], total: boolean): void {
   for (const pol of states(w)) if (total || ids.has(pol.id)) jolt(w, pol, 'fire');
   for (const pol of sides) {
     for (const other of sides) if (pol.wars.includes(other.id)) pol.exhaustion = 1;
-    if (total && !pol.ended && pol.provinces >= 4) fragment(w, pol);
+    if (total && !pol.ended && pol.provinces >= 4) fragment(w, pol, 'fire');
   }
   survey(w);
   const dead = before - people(w);
@@ -666,7 +666,7 @@ function helm(w: World): void {
       if (!pol.ended && pol.provinces >= 4) {
         pol.government = 'republic';
         w.log('revolution', 3, `People take back the running of their own affairs. The machines of ${pol.name} are switched off one hall at a time, and do not object.`, w.cellOfProvince(pol.capital));
-        fragment(w, pol);
+        fragment(w, pol, 'machines');
       }
     } else if (w.roll(SALT_HELM, 5) < 0.5) submit(w, pol);
     return;

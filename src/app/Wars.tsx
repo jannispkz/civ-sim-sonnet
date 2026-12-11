@@ -18,20 +18,14 @@ const OVER = 25;
 
 const swatch = (side: WarSide) => <i class="war-swatch" style={{ background: css(mapColours.rgb('political', side)) }} />;
 
-/** A side by name, which opens its card while the state is still on the map. */
+/** A side by name, which opens its card: of a state that has left the map, the account of its fall. */
 function Side({ session, side }: { session: Session; side: WarSide }) {
   return (
     <>
       {swatch(side)}
-      {session.polity(side.id) ? (
-        <button class="link" onClick={() => session.showSide(side.id)} title="Show its card">
-          {side.name}
-        </button>
-      ) : (
-        <span class="war-gone" title="No longer on the map">
-          {side.name}
-        </span>
-      )}
+      <button class={session.polity(side.id) ? 'link' : 'link war-gone'} onClick={() => session.showSide(side.id)} title={session.polity(side.id) ? 'Show its card' : 'No longer on the map: show what became of it'}>
+        {side.name}
+      </button>
     </>
   );
 }
