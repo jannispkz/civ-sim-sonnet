@@ -7,6 +7,7 @@ import { personName, placeName } from '../shared/names.ts';
 import { Rng } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
 import type { CityInfo, PlaceContext } from '../shared/world.ts';
+import { Standing } from './Diplomacy.tsx';
 import { KIND_NAMES } from './Chronicle.tsx';
 import { area, capital, coordinates, count, list, money, percent } from './format.ts';
 import { useStore } from './hooks.ts';
@@ -359,6 +360,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
           )}
         </dl>
       </section>
+      <Standing session={session} id={id} />
       {cities.length > 0 && (
         <section>
           <h3>Largest towns</h3>

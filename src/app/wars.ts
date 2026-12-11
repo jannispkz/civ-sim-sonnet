@@ -31,6 +31,9 @@ export interface War {
   /** The place it began over, or -1 if that is not known. */
   cell: number;
   great?: number;
+  /** For a war fought for a friend: the id of the friend's war, and the friend's name. */
+  aid?: number;
+  beside?: string;
 }
 
 type Warring = Pick<WorldSnapshot, 'warLog' | 'polities'>;
@@ -48,8 +51,13 @@ export function warsOf(snapshot: Warring): War[] {
       const state = ongoing ? states.get(record.sides[i]) : undefined;
       return { id: record.sides[i], name: state?.name ?? record.names[i], hue: state?.hue ?? record.hues[i], taken: record.taken?.[i] ?? 0, held: record.held?.[i] ?? 0, soldiers: record.lost?.[i] ?? 0, dead: record.dead?.[i] ?? 0 };
     };
-    return { id: record.id, sides: [side(0), side(1)], recorded: true, began: record.began, ended: record.ended, cell: record.cell ?? -1, great: record.great };
+    return { id: record.id, sides: [side(0), side(1)], recorded: true, began: record.began, ended: record.ended, cell: record.cell ?? -1, great: record.great, aid: record.aid };
   });
+  for (const war of wars) {
+    if (war.aid === undefined) continue;
+    // The friend is whoever of that war is not the one both are fighting.
+    war.beside = wars.find((other) => other.id === war.aid)?.sides.find((side) => side.id !== war.sides[1].id)?.name;
+  }
   for (const state of snapshot.polities) {
     for (const id of state.atWarWith) {
       const foe = states.get(id);
@@ -98,6 +106,12 @@ export function groupWars(wars: readonly War[]): { fought: WarGroup[]; over: War
     fought: all.filter((g) => g.ended === undefined).sort((a, b) => (b.began ?? -Infinity) - (a.began ?? -Infinity)),
     over: all.filter((g) => g.ended !== undefined).sort((a, b) => Number(b.great !== undefined) - Number(a.great !== undefined) || b.ended! - a.ended!),
   };
+}
+
+/** The two sides of a great war: those who stood with the one that began it, and those against. Each war of it is written with the first side first. */
+export function campsOf(wars: readonly War[]): [string[], string[]] {
+  const side = (i: 0 | 1) => [...new Map(wars.map((war) => [war.sides[i].id, war.sides[i].name])).values()];
+  return [side(0), side(1)];
 }
 
 /** The names the chronicle gives them. */

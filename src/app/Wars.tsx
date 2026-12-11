@@ -5,11 +5,12 @@ import { css } from '../atlas/layers.ts';
 import { Flag } from '../shared/earth.ts';
 import { formatYear } from '../shared/time.ts';
 import { BATTLE_MEMORY } from '../shared/war.ts';
+import { ColdFront } from './Diplomacy.tsx';
 import { count } from './format.ts';
 import { useMountEffect, useStore } from './hooks.ts';
 import type { Session } from './session.ts';
 import { Sheet } from './Sheets.tsx';
-import { deadOf, fightDetail, fightsOf, greatTitle, groupWars, placeAt, span, verdict, warsOf, type War, type WarGroup, type WarSide } from './wars.ts';
+import { campsOf, deadOf, fightDetail, fightsOf, greatTitle, groupWars, placeAt, span, verdict, warsOf, type War, type WarGroup, type WarSide } from './wars.ts';
 
 /** How many battles of a war, and how many wars that are over, are listed before asking for more. */
 const FIGHTS = 8;
@@ -84,6 +85,7 @@ function Account({ session, war, open }: { session: Session; war: War; open: boo
       <p class="war-when">
         {war.ended === undefined && `${span(war.began, undefined, session.shown.year)}. `}
         {war.cell >= 0 && `It began over ${placeAt(war.cell, (cell) => session.cityAt(cell), session.shown.cities)}.`}
+        {war.beside !== undefined && ` ${war.sides[0].name} fights it for ${war.beside}.`}
       </p>
       <table class="war-table">
         <thead>
@@ -165,11 +167,15 @@ function Entry({ session, war }: { session: Session; war: War }) {
 function Group({ session, group }: { session: Session; group: WarGroup }) {
   const entry = (war: War) => <Entry key={war.id} session={session} war={war} />;
   if (group.great === undefined) return <ul class="war-list">{group.wars.map(entry)}</ul>;
+  const [ours, theirs] = campsOf(group.wars);
   return (
     <section class="war-great" aria-label={greatTitle(group.great)}>
       <h4>{greatTitle(group.great)}</h4>
       <p class="minor">
         {span(group.began, group.ended, session.shown.year)}. {group.wars.length} {group.wars.length === 1 ? 'war' : 'wars'}, {count(deadOf(group.wars))} dead.
+      </p>
+      <p class="war-camps">
+        <b>{ours.join(', ')}</b> against <b>{theirs.join(', ')}</b>.
       </p>
       <ul class="war-list">{group.wars.map(entry)}</ul>
     </section>
@@ -189,7 +195,10 @@ export function WarsSheet({ session }: { session: Session }) {
   return (
     <Sheet title="Wars" sub={sub} onClose={() => session.openSheet(null)} kind="wars">
       {fought.length === 0 && over.length === 0 ? (
-        <p class="note">{past ? 'No war was being fought then.' : 'No war is being fought, and none is remembered. The Powers can start one.'}</p>
+        <>
+          <p class="note">{past ? 'No war was being fought then.' : 'No war is being fought, and none is remembered. The Powers can start one.'}</p>
+          <ColdFront session={session} />
+        </>
       ) : (
         <>
           <h3>Being fought</h3>
@@ -197,6 +206,7 @@ export function WarsSheet({ session }: { session: Session }) {
           {fought.map((group) => (
             <Group key={group.key} session={session} group={group} />
           ))}
+          <ColdFront session={session} />
           {over.length > 0 && <h3>Over</h3>}
           {over.slice(0, shown).map((group) => (
             <Group key={group.key} session={session} group={group} />

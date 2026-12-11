@@ -304,6 +304,21 @@ card lead back to the war. Looking back, only the wars then being fought are sho
 latest battles. A war already being fought when an older saved world last stopped has its two sides
 and nothing more (`src/app/wars.ts`).
 
+### Friends, rivals and camps
+
+States swear alliances, send tribute and fall into rivalries, each for reasons that can be read:
+a shared border, language or faith, how they are governed, marriages between ruling houses, an
+enemy or a feared neighbour in common, old wars and broken promises. Allies and protectors are
+called when a friend is attacked, and some fail it. Two great industrial powers at war drag their
+friends in on both sides. Powers that hold the bomb do not fight each other: their quarrel is a
+cold war, fought through others. Great wars end in a congress, and an age with fast news founds a
+body of nations that makes war between its members less likely, until a great war breaks it.
+
+A state's card lists its allies, rivals and tribute with the reasons and the year. The **Wars**
+sheet shows the two sides of a great war, for whom a smaller war is fought, and the cold wars of
+the day. On the political map the **Camps** switch in the legend colours every state by the camp it
+is in (`src/history/diplomacy.ts`, `coalitions.ts`).
+
 ## God powers
 
 The **Powers** button (key `G`) opens a bar above the timeline with three families of acts,
