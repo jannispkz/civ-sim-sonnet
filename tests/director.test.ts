@@ -82,6 +82,19 @@ describe('what is shown next', () => {
     for (let i = 1; i < ordinary.length; i++) expect(ordinary[i].stand!.cell).not.toBe(ordinary[i - 1].stand!.cell);
   });
 
+  test('takes turns between the faiths instead of telling of the same one again', () => {
+    const d = new Director();
+    const faith = (id: number): Stand => ({ id: `faith:${id}`, how: 'faith', cell: -1, threads: [`faith:${id}`] });
+    const seen: string[] = [];
+    for (let t = 0; t < 600; t += 10) {
+      const scene = d.next(at(t, 10, [faith(1), faith(2), day(t), day(t + 1)]));
+      if (scene) seen.push(scene.stand!.id);
+    }
+    const faiths = seen.filter((id) => id.startsWith('faith'));
+    expect(faiths.length).toBeGreaterThan(2);
+    for (let i = 1; i < faiths.length; i++) expect(faiths[i]).not.toBe(faiths[i - 1]);
+  });
+
   test('does not go down among the houses again and again', () => {
     const d = new Director();
     let downs = 0;

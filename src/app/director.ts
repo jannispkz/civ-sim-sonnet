@@ -187,7 +187,9 @@ export class Director {
     let worth = ordinary ? (last?.how === stand.how ? 0 : 0.06) + Math.min(0.8, since / 220) : stand.how === 'world' ? 0.15 + Math.min(0.8, since / 240) : 0.2 + Math.min(0.4, since / 400);
     if (ordinary && this.ago(now, (s) => s.how === 'down') < AIR) worth -= 0.4;
     worth += this.pull(stand.threads);
-    if (this.shown.slice(-RECENT).some((s) => s.cell === stand.cell && s.cell >= 0)) worth -= 0.5;
+    // A place or a faith shown lately waits its turn, and of two such the one shown longer ago comes first.
+    const same = this.shown.slice(-RECENT).findLastIndex((s) => (stand.cell >= 0 ? s.cell === stand.cell : stand.how === 'faith' && s.how === 'faith' && s.threads[0] === stand.threads[0]));
+    if (same >= 0) worth -= 0.5 + 0.01 * same;
     return worth;
   }
 

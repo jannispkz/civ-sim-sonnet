@@ -344,13 +344,14 @@ export class SitBack extends Store {
     const [attacker, defender] = [name(b.winner), name(b.loser)];
     // Far from any town there is no name for what they fight over.
     const wild = place.startsWith('the country at');
+    const sea = b.met !== undefined && !(session.shell.earth.flags[b.met] & Flag.Land);
     return {
       id: `battle:${b.year}:${b.cell}`,
       year: b.year,
       kind: 'war',
       cell: b.cell,
       importance: 1,
-      before: wild ? `${attacker} marches against ${defender}.` : `${attacker} marches on ${place}, which ${defender} holds.`,
+      before: wild ? (sea ? `The fleet of ${attacker} sails against ${defender}.` : `${attacker} marches against ${defender}.`) : `${attacker} marches on ${place}, which ${defender} holds.`,
       text: wild ? (b.repelled ? `${defender} beats off ${attacker}.` : `${attacker} takes the land from ${defender}.`) : b.repelled ? `${defender} beats off ${attacker} at ${place}.` : `${attacker} takes ${place} from ${defender}.`,
       threads: [...(war ? storyOf(war) : [`war:${b.war}`]), `state:${b.winner}`, `state:${b.loser}`],
       drama: { what: 'battle', years: FRESH_YEARS },

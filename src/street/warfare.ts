@@ -237,7 +237,7 @@ export function warLine(war: WarAt, told: Told = { chapter: null }): string {
 export function fieldLine(field: FieldAt, told: Told): string {
   if (told.broken) return BROKEN_OFF;
   const foe = field.foe.name || 'an enemy';
-  const own = field.own.name || 'the garrison';
+  const own = field.own.name || 'the defender';
   const [winner, loser] = field.winner === 'own' ? [own, foe] : [foe, own];
   const sea = field.kind === 'sea';
   switch (told.chapter) {
