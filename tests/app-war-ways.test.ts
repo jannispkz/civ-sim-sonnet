@@ -79,6 +79,41 @@ const built = (battles: Battle[], on: Ground = ground) => {
   return { marks, quads, rows };
 };
 
+describe('a long journey', () => {
+  const router = new Router(earth, dry);
+  const london = place(0.3, 51.4);
+  const bombay = place(72.9, 19);
+  const go = (stops: Place[], age: Parameters<Router['way']>[1], abroad = false): Way => {
+    router.way(stops, age, false, abroad);
+    while (router.busy) router.work(5);
+    return router.way(stops, age, false, abroad)!;
+  };
+
+  test('is a voyage once there are ships for it, across the isthmus of Suez and on', () => {
+    expect(wetShare(go([london, bombay], 'bronze'))).toBeLessThan(0.5);
+    const voyage = points(go([london, bombay], 'rifle'));
+    expect(voyage.filter((p) => p.wet).length / voyage.length).toBeGreaterThan(0.9);
+    // By the Mediterranean and the Red Sea, not round the Cape.
+    expect(Math.min(...voyage.map((p) => p.lat))).toBeGreaterThan(5);
+    // It takes ship at home, not after a march to some far cape.
+    expect(voyage.find((p) => p.wet)!.lon).toBeLessThan(3);
+  });
+
+  test('stays overland where the sea is no sensible way, and a short one is no boat trip', () => {
+    expect(wetShare(go([place(37.6, 55.7), place(131.9, 43.1)], 'rifle'))).toBeLessThan(0.1);
+    expect(wetShare(go([place(8.9, 44.45), place(16.45, 43.55)], 'motor'))).toBeLessThan(0.1);
+    expect(wetShare(go([place(-9.1, 38.7), place(2.17, 41.4)], 'motor'))).toBeLessThan(0.1);
+  });
+
+  test('over other people\'s countries goes round by sea rather than across them', () => {
+    const rangoon = place(97.6, 16.6);
+    const shanghai = place(121.1, 30.6);
+    expect(wetShare(go([rangoon, shanghai], 'rifle', true))).toBeGreaterThan(0.8);
+    // A short one is still marched.
+    expect(wetShare(go([rangoon, place(105.6, 18.6)], 'rifle', true))).toBeLessThan(0.1);
+  });
+});
+
 describe('how large an army is drawn', () => {
   test('goes by the log of its men, so that a war band and a host differ', () => {
     expect(hostScale(200)).toBeLessThan(hostScale(20_000));
@@ -189,6 +224,23 @@ describe('a war with no front', () => {
     const quads = Array.from({ length: rows.count }, (_, i) => rows.data.subarray(i * WAR_STRIDE, (i + 1) * WAR_STRIDE));
     expect(quads.filter((q) => q[4] === Quad.Stand && SPRITES[q[5]] === 'ship')).toHaveLength(3);
     expect(quads.filter((q) => q[4] === Quad.Arrow).every((q) => q[5] === Ribbon.War)).toBe(true);
+  });
+
+  test('starts from a coast the enemy can be reached from, not from one on a closed sea', () => {
+    // State 1 holds shores of the Black Sea and of the Mediterranean; state 2 lies in Vietnam.
+    const held = new Uint16Array(CELLS);
+    const theirs: number[] = [];
+    for (let c = 0; c < CELLS; c++) {
+      const lon = cellLon(c);
+      const lat = cellLat(c);
+      const of = lon > 37 && lon < 42 && lat > 41 && lat < 45 ? 1 : lon > 33 && lon < 36.5 && lat > 31 && lat < 34 ? 1 : lon > 105 && lon < 110 && lat > 10 && lat < 20 ? 2 : 0;
+      if (!of || !(earth.flags[c] & Flag.Land)) continue;
+      held[c] = of;
+      theirs.push(c);
+    }
+    const [far] = standoffs(world, held, theirs, earth.flags, new Set([65536 + 2]), []).apart;
+    const mine = far.a === 1 ? far.from : far.to;
+    expect(cellLat(mine)).toBeLessThan(35);
   });
 
   test('is left to the troops on the border where there is one', () => {
