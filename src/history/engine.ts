@@ -25,6 +25,7 @@ import { load, save } from './save.ts';
 import { settle } from './settlements.ts';
 import { census, refresh, society } from './society.ts';
 import { T } from './techs.ts';
+import { trade } from './trade.ts';
 import { notableOf, place, snapshot, somewhere, worldStats } from './view.ts';
 import { voyages } from './voyages.ts';
 import { beginWild, fate, mend, unsteered } from './wild.ts';
@@ -128,6 +129,8 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
     lap('discover');
     if (turn === (every > 2 ? 2 : 0)) network(w, span);
     lap('network');
+    trade(w, dt);
+    lap('trade');
     settle(w, dt);
     lap('settle');
     politics(w, dt);
@@ -251,6 +254,13 @@ function hashWorld(w: World): number {
   }
   for (const book of [s.marriages, s.grudges]) for (const year of Object.values(book ?? {})) eat(Math.round(year));
   for (const league of s.leagues ?? []) for (const id of league.members) eat(id);
+  // The straits, and the mines as they were opened.
+  for (const x of s.straits ?? []) {
+    eat(x.holder);
+    eat(x.state === 'shut' ? 2 : x.state ? 1 : 0);
+    eat(x.dug ?? 0);
+  }
+  for (const mine of Object.values(s.trade?.mines ?? {})) for (const year of mine) eat(Math.round(year));
   // What the user has done, when there is anything: each act with its place in the history.
   for (const record of s.acts ?? []) {
     eat(record.step);

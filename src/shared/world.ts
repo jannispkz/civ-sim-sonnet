@@ -331,6 +331,7 @@ export type EventKind =
   | 'climate'
   /** Alliances, tribute, rivalries and the gatherings of states. */
   | 'treaty'
+  | 'trade'
   /** Something the user did to the world. */
   | 'act';
 

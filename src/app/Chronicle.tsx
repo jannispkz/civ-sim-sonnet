@@ -36,6 +36,7 @@ export const KIND_NAMES: Record<EventKind, string> = {
   climate: 'Climate',
   space: 'Space',
   treaty: 'Treaty',
+  trade: 'Trade',
   act: 'You',
 };
 

@@ -72,6 +72,7 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   space: [196, 168, 255],
   act: GROUP_RGB.wrath,
   treaty: [132, 214, 150],
+  trade: [240, 196, 110],
 };
 const GOLD: Rgb = [255, 214, 107];
 

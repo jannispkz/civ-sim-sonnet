@@ -7,6 +7,7 @@
 import { EdgeKind } from './geo.ts';
 import { Heap } from './heap.ts';
 import { T } from './techs.ts';
+import { oresSold } from './trade.ts';
 import type { World } from './world.ts';
 
 const heap = new Heap(16384);
@@ -116,7 +117,8 @@ function markets(w: World, years: number): void {
   sphere.fill(0);
   for (let p = 0; p < P; p++) if (w.access[p] >= 0.03 * w.access[w.hub[p]] && w.pPop[p] >= 1) sphere[w.hub[p]] |= geo.pRes[p];
   for (let p = 0; p < P; p++) {
-    let ores = geo.pRes[p];
+    // Metal and fuel come from farther off too, where traders can land them at a price.
+    let ores = geo.pRes[p] | oresSold(w, p);
     if (w.access[p] >= 0.03 * w.access[w.hub[p]]) ores |= sphere[w.hub[p]];
     for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) if (geo.edgeKind[e] <= EdgeKind.River) ores |= geo.pRes[geo.edgeTo[e]];
     const had = w.ores[p];
