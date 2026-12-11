@@ -7,10 +7,17 @@ import { createCanvas, Path2D, type Canvas } from '@napi-rs/canvas';
 
 export const SCREEN = { width: 1440, height: 860 };
 
+/**
+ * The picture behind each canvas element, for every page of the process: the app keeps painted
+ * pictures for as long as it is loaded, which here is across test files, so a later page draws
+ * canvases made on an earlier one. Handed one it does not know, `@napi-rs/canvas` takes the
+ * element for one of its own and replaces its prototype, which breaks it for good.
+ */
+const backing = new WeakMap<object, { canvas: Canvas; context: unknown }>();
+
 export function openPage(width = SCREEN.width, height = SCREEN.height) {
   GlobalRegistrator.register({ width, height, url: 'http://localhost/' });
 
-  const backing = new WeakMap<object, { canvas: Canvas; context: unknown }>();
   const surfaceOf = (element: HTMLCanvasElement) => {
     let entry = backing.get(element);
     const w = element.width || 1;
