@@ -4,7 +4,7 @@ import { hashString, mix } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
 import type { ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, HistoryClient, Notable, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 import { ageAt, deadAt, dwellings, Families, isFemale, type Life, lifeId, lifeKey, livesAt, serving, whereAt } from './lives.ts';
-import { occupation } from './work.ts';
+import { careerChange, occupation } from './work.ts';
 
 interface Entry {
   p: Life;
@@ -54,6 +54,8 @@ interface Save {
   cultures: CultureInfo[];
   /** For each followed life, what of it the user has already been told or was past when they followed. */
   told?: [id: string, moments: [key: string, year: number][]][];
+  /** See `Life.trade`. A save without the list is from before trades were weighed by era. */
+  trades?: [id: string, title: string, period: number][];
 }
 /** What was already reckoned from before a year, and what the record says from that year on. */
 const remembered = <T>(kept: readonly T[] = [], fresh: readonly T[] = [], year: (one: T) => number, settled: number): T[] => [
@@ -103,6 +105,19 @@ export class StreetRegister implements Register {
     for (const c of data.cultures) this.cultures.set(c.id, c);
     this.marks = new Set(data.following);
     this.told = new Map((data.told ?? []).map(([id, moments]) => [id, new Map(moments)]));
+    for (const [id, title, period] of data.trades ?? this.tradesOf(data.year)) {
+      const p = this.people.get(id)?.p;
+      if (p) p.trade = { title, period };
+    }
+  }
+  /** The work the followed were last seen at, and when each took it up. */
+  private tradesOf(year: number): NonNullable<Save['trades']> {
+    return [...this.marks].flatMap((id) => {
+      const entry = this.people.get(id);
+      if (!entry?.work || entry.p.notable || (entry.p.served && entry.work === 'Soldier')) return [];
+      const change = careerChange(entry.p);
+      return [[id, entry.work, Math.min(year, entry.p.death ?? Infinity) >= change ? change : Math.floor(entry.p.born)]];
+    });
   }
   get(id: string) {
     return this.people.get(this.aliases.get(id) ?? id)?.p;
@@ -226,6 +241,7 @@ export class StreetRegister implements Register {
         people,
         cultures: [...this.cultures.values()],
         ...(this.told.size ? { told: Array.from(this.told, ([id, moments]) => [id, [...moments]]) as Save['told'] } : null),
+        trades: [...this.people].flatMap(([id, { p }]) => (p.trade ? [[id, p.trade.title, p.trade.period] as [string, string, number]] : [])),
       } satisfies Save,
     );
   }

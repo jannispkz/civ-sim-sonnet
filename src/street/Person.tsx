@@ -9,7 +9,7 @@ import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
 import { diedOf } from './strikes.ts';
 import { flightWords, heirsOf } from './tidings.ts';
-import { careerChange, occupation } from './work.ts';
+import { careerChange, occupation, whereabout } from './work.ts';
 import './street.css';
 
 export function Person(
@@ -187,7 +187,7 @@ export function Person(
           ? (
             <>
               <div class='hs-caption'>
-                {clock(stage.minute)} <span>·</span> {current.kind === 'travel' ? 'Journey' : current.kind === 'work' ? 'At work' : 'Daily life'}
+                {clock(stage.minute)} <span>·</span> {current.kind === 'travel' ? 'Journey' : current.kind === 'work' ? whereabout(work) : 'Daily life'}
               </div>
               <h3>{current.title}</h3>
               <p>{current.why}</p>

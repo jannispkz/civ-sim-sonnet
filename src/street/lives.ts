@@ -42,6 +42,8 @@ export interface Life extends Identity {
   served?: Service;
   /** A ruler's times in the field. */
   led?: Service[];
+  /** The work of someone followed in a world saved before trades were weighed by era, and since when (see `occupation`). */
+  trade?: { title: string; period: number };
 }
 
 /** What the user's fates do to the children of one household, worked out from both parents' lives. */

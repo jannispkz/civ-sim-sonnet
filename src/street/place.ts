@@ -203,6 +203,8 @@ export class Ground {
   readonly modern: boolean;
   readonly industrial: boolean;
   readonly camp: boolean;
+  /** There is a market to go to: a stall or a hall of them stands in the town. */
+  readonly market: boolean;
   readonly ruined: boolean;
   /** Wild worlds: how badly a bomb has marked this town, 1 while it is raw, 0 if none fell. */
   readonly scorch: number;
@@ -261,6 +263,7 @@ export class Ground {
     this.spaceport = town?.spaceport ?? guess('rockets');
     this.paths = this.layout.pathsAt(this.rise);
     this.build();
+    this.market = this.props.some((p) => p.kind === 'market');
   }
 
   /** How far out the town's own ground reaches before it is just country. */

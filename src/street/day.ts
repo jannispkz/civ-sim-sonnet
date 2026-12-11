@@ -51,6 +51,14 @@ export function resident(p: Life, families: Families, ground: Ground, weather: W
   return walker;
 }
 
+const INFANT: Record<Action, string> = {
+  sleep: 'Warm and still.',
+  rest: 'A familiar voice is close by.',
+  meal: 'That tastes good.',
+  travel: 'Somebody is carrying me.',
+  work: 'A familiar voice is close by.',
+  social: 'All the faces I know are here.',
+};
 export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const { p, work, home, job } = w;
   const place = ground.place;
@@ -68,20 +76,33 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const plague = boutOn(p, weather.day);
   const sick = !!plague || (illYear(p, place.year) && roll(p.key, weather.day, 6) < (place.strife.plague ? 0.78 : 0.28));
   const young = age < 5;
+  const little = age < 13;
   const sheltered = sick || young;
+  const playing = work.title === 'Child', pupil = work.title === 'Pupil';
+  // Elders who stay in, and healers, have nowhere to go of a morning.
+  const stays = work.site === 'home';
   const familyTime = restDay || (place.strife.war && roll(salt, 32) < 0.23);
   const market = doorstep(ground, ground.site('market', salt), salt, 1.5);
   const prayer = place.faith && place.faith.kind !== 'secular' && (restDay || roll(salt, 31) < 0.18);
   const gathering = doorstep(ground, ground.site(prayer ? 'shrine' : 'square', salt), salt, 1.6);
+  const drives = place.has.car > roll(p.key, 48) && place.transport.road;
   const travel = sheltered || familyTime
     ? 'Walking with family'
+    : stays
+    ? 'Seeing to the house'
+    : playing
+    ? 'Going out to play'
     : place.transport.rail && (p.key % 3 === 0 || work.title === 'Nurse')
     ? 'Taking the train'
-    : place.has.car > roll(p.key, 48) && place.transport.road
-    ? 'Riding to work'
+    : drives
+    ? (pupil ? 'Riding to school' : 'Riding to work')
     : place.transport.port && work.title === 'Porter'
     ? 'Walking to the quay'
+    : pupil
+    ? 'Walking to school'
     : 'Walking to work';
+  // Whether the morning is spent indoors at home rather than on the way somewhere.
+  const staying = sheltered || (stays && !familyTime);
   const weatherThought = weather.sky === 'Rain'
     ? 'The rain is working through my clothes.'
     : weather.sky === 'Snow'
@@ -97,7 +118,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   add(wake, 'Washing and waking', 'The household is stirring for the day.', 'I heard somebody else get up first.', 'rest', home);
   add(wake + 24, 'Sharing breakfast', 'There is a little time to eat together.', 'Save a little for later.', 'meal', home);
   const stops = ground.stops;
-  const commute = !sheltered && !familyTime && travel === 'Taking the train' && stops.length > 1;
+  const commute = travel === 'Taking the train' && stops.length > 1;
   if (commute) {
     const stop = (p: Point) => {
       const at = ground.railAt(p);
@@ -109,11 +130,11 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     const sign = Math.sign(to - from), phase = sign * (from + 16) * 1.5;
     const depart = Math.ceil((wake + 57 - phase) / 24) * 24 + phase;
     const arrive = depart + Math.abs(to - from) * 1.5;
-    add(wake + 45, 'Walking to the station', 'There is a train before the shift begins.', weatherThought, 'travel', ground.rail(from));
+    add(wake + 45, 'Walking to the station', 'There is a train before ' + (pupil ? 'lessons begin.' : 'the shift begins.'), weatherThought, 'travel', ground.rail(from));
     add(
       depart,
       'Taking the train',
-      'The railway connects the neighbourhood with the workplace.',
+      'The railway connects the neighbourhood with the ' + (pupil ? 'school.' : 'workplace.'),
       'I should get my things together before my stop.',
       'travel',
       ground.rail(to),
@@ -122,14 +143,16 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     add(arrive, 'Walking from the station', 'The rest of the journey is on foot.', weatherThought, 'travel', destination);
     start = Math.max(start, arrive + 14);
   } else {
+    // A town with one station or none has no train to take.
+    const way = travel === 'Taking the train' ? (pupil ? 'Walking to school' : 'Walking to work') : travel;
     add(
       wake + 48,
-      sheltered ? 'Resting at home' : travel === 'Taking the train' ? 'Walking to work' : travel,
-      sheltered ? 'The household is providing care.' : 'The morning journey begins after breakfast.',
-      sheltered ? 'I would rather stay close to home today.' : weatherThought,
-      sheltered ? 'rest' : 'travel',
+      sheltered ? 'Resting at home' : way,
+      sheltered ? 'The household is providing care.' : staying ? 'The day’s work is here at home.' : 'The morning journey begins after breakfast.',
+      sheltered ? 'I would rather stay close to home today.' : staying ? 'There is time before the day gets busy.' : weatherThought,
+      staying ? 'rest' : 'travel',
       destination,
-      travel === 'Riding to work' ? 'car' : undefined,
+      way.startsWith('Riding') ? 'car' : undefined,
     );
   }
   const activity = plague
@@ -154,9 +177,18 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : wetWork
     ? 'The weather has interrupted work outdoors.'
     : work.why;
-  const thought = plague ? 'Do not let the little ones near me.' : sick ? 'A drink of water would help.' : familyTime ? 'It has been a while since we sat together.' : wetWork ? 'At least it is dry in here.' : work.thought;
+  const thought = plague
+    ? (little ? 'I want somebody to sit with me.' : 'Do not let the little ones near me.')
+    : sick
+    ? 'A drink of water would help.'
+    : familyTime
+    ? (little ? 'I like it when everyone is home.' : 'It has been a while since we sat together.')
+    : wetWork
+    ? 'At least it is dry in here.'
+    : work.thought;
   add(start, activity, reason, thought, familyTime ? 'social' : sick ? 'rest' : 'work', destination);
-  if (!sheltered && !familyTime && !wetWork && start + 95 < lunch && roll(salt, 34) < .70) {
+  // Nobody slips out of a lesson.
+  if (!sheltered && !familyTime && !wetWork && !pupil && start + 95 < lunch && roll(salt, 34) < .70) {
     const round = start + 22 + Math.floor(roll(salt, 35) * (lunch - start - 85));
     const visit = work.title === 'Potter'
       ? ground.site('water', p.key)
@@ -167,19 +199,26 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     add(
       round,
       work.title === 'Potter' ? 'Fetching water for the clay' : work.title === 'Porter' ? 'Carrying cargo to the store' : 'Running a morning errand',
-      'A short trip supplies the next part of the day’s work.',
+      playing ? 'Someone at home asked for a hand.' : 'A short trip supplies the next part of the day’s work.',
       weatherThought,
       'travel',
       stop,
     );
-    add(round + 22, 'Returning to work', 'The morning work can continue.', work.thought, 'travel', destination);
+    add(
+      round + 22,
+      playing ? 'Going back to play' : stays ? 'Heading back home' : 'Returning to work',
+      playing ? 'The others are waiting.' : stays ? 'There is more to do at home.' : 'The morning work can continue.',
+      work.thought,
+      'travel',
+      destination,
+    );
     add(round + 44, activity, reason, thought, 'work', destination);
   }
   add(
     lunch,
     'Eating the midday meal',
     place.strife.famine ? 'The household is sharing a smaller ration.' : 'A break for food and water.',
-    place.strife.famine ? 'There must be enough left for tonight.' : 'It feels good to sit down.',
+    place.strife.famine ? (little ? 'I am still hungry.' : 'There must be enough left for tonight.') : 'It feels good to sit down.',
     'meal',
     destination,
   );
@@ -188,7 +227,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   add(
     finish,
     sheltered ? 'Resting' : 'On the way',
-    sheltered ? reason : 'The work of the day is winding down.',
+    sheltered ? reason : playing || pupil ? 'The afternoon is winding down.' : 'The work of the day is winding down.',
     weatherThought,
     sheltered ? 'rest' : 'travel',
     errand,
@@ -205,9 +244,9 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
       ? 'Joining the observance'
       : age < 16
       ? 'Playing with friends'
-      : ground.radius <= 5
-      ? 'Sharing the gathering'
-      : 'At the market',
+      : ground.market
+      ? 'At the market'
+      : 'Sharing the gathering',
     prayer ? 'The community gathers for ' + place.faith!.name + '.' : 'Neighbours meet before returning home.',
     'I know that voice in the crowd.',
     'social',
@@ -226,11 +265,13 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     finish + 180,
     age < 16 ? 'Listening to a story' : 'Talking with family',
     'The evening belongs to the household.',
-    'I remember hearing that story as a child.',
+    age < 16 ? 'I want to hear how it ends.' : 'I remember hearing that story as a child.',
     'social',
     home,
   );
   add(Math.min(1415, finish + (industrial ? 300 : 250)), 'Sleeping', 'Rest restores energy for tomorrow.', 'The house is quiet.', 'sleep', home);
+  // The smallest have no thoughts of chores, trains or old stories.
+  if (young) for (const h of w.plan) h.thought = sick && h.kind !== 'sleep' ? 'I want to be held.' : INFANT[h.kind];
   w.index = 0;
 }
 /** The plague someone lies ill of on a day, counted from 1970 as the weather counts it. */
