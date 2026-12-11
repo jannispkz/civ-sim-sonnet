@@ -4,14 +4,20 @@
  */
 import type { Camera } from '../atlas/camera.ts';
 import type { NearView } from '../street/near.ts';
-import { conditions, type Weather } from '../street/place.ts';
+import type { Weather } from '../street/place.ts';
 import { deadAt, livesAt } from '../street/lives.ts';
 import { Flag, type Earth } from '../shared/earth.ts';
 import { geographyOf, nearest, type Segment } from '../shared/geography.ts';
 import { cellAt } from '../shared/grid.ts';
-import type { PlaceContext, WorldSnapshot } from '../shared/world.ts';
+import type { WorldSnapshot } from '../shared/world.ts';
+import type { Aloft } from './aloft.ts';
 import { heard, type Land, type View } from './mix.ts';
 import type { Followed } from './person.ts';
+import { eased, survey } from './survey.ts';
+
+/** Milliseconds between one look over the country from above and the next, and seconds it takes to change. */
+const LOOK = 300;
+const SETTLE = 0.8;
 
 export interface Listening {
   readonly earth: Earth;
@@ -25,6 +31,11 @@ export class Ear {
   private landAt = -1e9;
   /** The sky over country with no town anywhere in view. */
   private sky: Weather | null = null;
+  /** What lies under the camera above the streets: as last looked over, and as heard on the way there. */
+  private seenBelow: Aloft | null = null;
+  private below: Aloft | null = null;
+  private lookedAt = -1e9;
+  private easedAt = 0;
   /** Where the followed one was when last seen to have moved. */
   private seen = { id: '', u: 0, v: 0, moved: -1e9 };
 
@@ -51,6 +62,23 @@ export class Ear {
       shore: shore && { pan: shore.pan, gain: shore.gain, lake: !(earth.flags[cell] & Flag.Coast) },
       open: !shore && !geography.onLand(lon, lat),
     };
+  }
+
+  /** What is under the camera while any of it is heard from above, eased so that nothing jumps. */
+  private above(source: Listening, frame: Pick<View, 'width' | 'height' | 'focus'>, px: number, now: number): Aloft | null {
+    if (px >= 8000) {
+      this.below = this.seenBelow = null;
+      return null;
+    }
+    if (!this.seenBelow || now - this.lookedAt > LOOK) {
+      this.lookedAt = now;
+      const { earth, camera, near, shown } = source;
+      // The street view's own sky, so that what is heard is the weather it would show there.
+      this.seenBelow = survey({ earth, camera, shown, minute: near.minute, sky: (cell) => near['skyAt'](cell) }, frame);
+    }
+    const dt = Math.max(0, Math.min(1, (now - this.easedAt) / 1000));
+    this.easedAt = now;
+    return (this.below = eased(this.below, this.seenBelow, 1 - Math.exp(-dt / SETTLE)));
   }
 
   private followed(source: Listening, paused: boolean, now: number): Followed | null {
@@ -84,9 +112,8 @@ export class Ear {
       this.landAt = now;
       this.land = this.under(source, frame);
       const [lon, lat] = camera.toWorld(frame.focus[0], frame.focus[1]);
-      // No town, no weather drawn: only the season, the warmth and the length of the day.
-      const place = { seed: '', cell: cellAt(lon, lat), year: near.date } as PlaceContext;
-      this.sky = { ...conditions(place, source.earth), sky: 'Clear' };
+      // With no town anywhere in view, the country has its own weather.
+      this.sky = near['skyAt'](cellAt(lon, lat));
     }
     return {
       ...frame,
@@ -99,6 +126,8 @@ export class Ear {
       fields: close ? near.fieldsInSight() : [],
       weather: close ? (near.focus?.stage.weather ?? this.sky) : null,
       land: close ? this.land : null,
+      // The planet is heard as from the farthest height, whatever its scale.
+      aloft: this.above(source, frame, px, now),
       follow: close ? this.followed(source, paused, now) : null,
     };
   }

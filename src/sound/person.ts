@@ -161,9 +161,12 @@ export function personSounds({ stage, walker, moving, paused }: Followed): Close
       bed('murmur', 0.2);
       deed(['prayer', 8]);
       deed(['chime', 9, 0.6]);
-    } else if (/market|ration|gathering/i.test(hour.title)) {
+    } else if (/at the market/i.test(hour.title)) {
       bed('market', 0.4);
       deed(['coins', 5, 0.6]);
+    } else if (/ration|gathering/i.test(hour.title)) {
+      // No stalls and no money: a camp's gathering or a queue for food is only people.
+      bed('murmur', 0.4);
     }
   } else if (hour.kind === 'rest') {
     deed(['cloth', 5, 0.7]);
