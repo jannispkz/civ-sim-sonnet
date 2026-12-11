@@ -46,8 +46,8 @@ describe('what is shown next', () => {
     expect(middle?.lead).toBe(battle);
     expect(middle?.how).toBe('down');
     d.over(100);
-    const end = lead('peace', 2, { threads: ['war:1'] });
-    d.hear([lead('peace', 2, { threads: ['war:8'] }), lead('collapse', 2, { threads: ['state:30'] }), end], 101);
+    const end = lead('peace', 2, { threads: ['war:1'], ends: true });
+    d.hear([lead('peace', 2, { threads: ['war:8'], ends: true }), lead('collapse', 2, { threads: ['state:30'], ends: true }), end], 101);
     expect(d.next(at(102, 1))?.lead).toBe(end);
   });
 

@@ -5,6 +5,7 @@
  * same calls of the session, and gives everything back at the first touch.
  */
 import type { Layer } from '../atlas/layers.ts';
+import { blocs } from '../atlas/camps.ts';
 import { wrapLon } from '../atlas/camera.ts';
 import { Flag } from '../shared/earth.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
@@ -14,6 +15,7 @@ import { FRESH_YEARS } from '../shared/war.ts';
 import { FAMINE_YEARS, PLAGUE_YEARS } from '../shared/scourge.ts';
 import { Strife, type Battle, type Body, type ChronicleEvent, type EventKind, type WarRecord } from '../shared/world.ts';
 import { peopleOn, settlements } from '../space/settlements.ts';
+import { reasons } from './diplomacy.ts';
 import { Director, placeOfScene, URGENT, type Lead, type Scene, type Stand } from './director.ts';
 import { count } from './format.ts';
 import type { Session } from './session.ts';
@@ -79,13 +81,19 @@ const LAYER_OF: Partial<Record<EventKind, Layer>> = {
   war: 'political',
   peace: 'political',
   revolution: 'political',
+  treaty: 'political',
   faith: 'faith',
 };
 
 /** Screen pixels a degree from which a speck of land in the ocean is seen with the coasts around it. */
 const OFFSHORE = 14;
 /** The same for news: wide for what is wide, near for what is one place. */
-const REACH: Partial<Record<EventKind, number>> = { city: 60, invention: 48, farming: 40, war: 44, revolution: 40, plague: 22, famine: 34, voyage: 24, empire: 20, collapse: 22, faith: 26 };
+const REACH: Partial<Record<EventKind, number>> = { city: 60, invention: 48, farming: 40, war: 44, revolution: 40, treaty: 16, plague: 22, famine: 34, voyage: 24, empire: 20, collapse: 22, faith: 26 };
+
+const COLD_WAR_OVER = /^The cold war .* is over/;
+
+/** The stories a war belongs to: its own, and that of the friend's war it was joined for. */
+const storyOf = (war: WarRecord): string[] => [`war:${war.id}`, ...(war.aid === undefined ? [] : [`war:${war.aid}`])];
 
 interface Show {
   scene: Scene | null;
@@ -112,6 +120,7 @@ export class SitBack extends Store {
 
   private show: Show | null = null;
   private own: Layer = 'natural';
+  private ownCamps = false;
   private pace = SLOW;
   private clock = 0;
   private last = 0;
@@ -180,6 +189,7 @@ export class SitBack extends Store {
     session.finding = false;
     session.powersOpen = false;
     this.own = session.layer;
+    this.ownCamps = session.camps;
     this.pace = session.near.pace;
     camera.cuts = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     session.setPace('watch');
@@ -215,7 +225,7 @@ export class SitBack extends Store {
     camera.halt();
     camera.cuts = false;
     session.near.setPace(this.pace);
-    session.setLayer(this.own);
+    this.layer(this.own, this.ownCamps);
     session.map?.setSelection(null);
     session.applyInsets();
     session.ui.emit();
@@ -278,7 +288,7 @@ export class SitBack extends Store {
     if (counts(event)) this.seen.add(kind);
     const threads = this.named(text);
     const war = kind === 'war' || kind === 'peace' ? this.warOf(event) : undefined;
-    if (war) threads.push(`war:${war.id}`);
+    if (war) threads.push(...storyOf(war));
     const holder = cell >= 0 ? live.cells.polity[cell] : 0;
     if (holder && !threads.includes(`state:${holder}`) && kind !== 'voyage') threads.push(`state:${holder}`);
     return {
@@ -292,6 +302,7 @@ export class SitBack extends Store {
       threads,
       first,
       great: Boolean(event.fork || event.act),
+      ends: kind === 'peace' || kind === 'collapse' || (kind === 'treaty' && COLD_WAR_OVER.test(text)),
       opens: war !== undefined && kind === 'war' && Math.abs(war.began - year) < 0.01,
       drama: cell >= 0 ? this.dramaOf(event) : undefined,
     };
@@ -341,7 +352,7 @@ export class SitBack extends Store {
       importance: 1,
       before: wild ? `${attacker} marches against ${defender}.` : `${attacker} marches on ${place}, which ${defender} holds.`,
       text: wild ? (b.repelled ? `${defender} beats off ${attacker}.` : `${attacker} takes the land from ${defender}.`) : b.repelled ? `${defender} beats off ${attacker} at ${place}.` : `${attacker} takes ${place} from ${defender}.`,
-      threads: [`war:${b.war}`, `state:${b.winner}`, `state:${b.loser}`],
+      threads: [...(war ? storyOf(war) : [`war:${b.war}`]), `state:${b.winner}`, `state:${b.loser}`],
       drama: { what: 'battle', years: FRESH_YEARS },
     };
   }
@@ -416,7 +427,7 @@ export class SitBack extends Store {
     this.rested = true;
     const { session } = this;
     const { camera } = session.shell;
-    if (session.layer !== this.own) session.setLayer(this.own);
+    this.layer(this.own, this.ownCamps);
     if (camera.scale > this.overview * 1.2) camera.flyTo(camera.lon, camera.lat, this.overview, 4);
     this.say(null, '', 'Quiet years go by.');
   }
@@ -457,15 +468,23 @@ export class SitBack extends Store {
     else this.onMap(show, lead!, place);
   }
 
-  private layer(layer: Layer): void {
+  private layer(layer: Layer, camps = false): void {
+    if (this.session.camps !== camps) this.session.setCamps(camps);
     if (this.session.layer !== layer) this.session.setLayer(layer);
+  }
+
+  /** Whether a piece of news is best seen with every state in the colour of the camp it stands in. */
+  private camped(lead: Lead): boolean {
+    const { live } = this.session;
+    const war = lead.kind === 'war' && live.warLog?.find((w) => lead.threads.includes(`war:${w.id}`));
+    return (lead.kind === 'treaty' || Boolean(war && war.great)) && blocs(live).length > 1;
   }
 
   private onMap(show: Show, lead: Lead, place: string): void {
     const { session } = this;
     const { camera } = session.shell;
     const layer = LAYER_OF[lead.kind] ?? 'natural';
-    this.layer(layer);
+    this.layer(layer, this.camped(lead));
     const more = this.aside(lead);
     this.say(lead.year, place, lead.text, more);
     const state = lead.threads.find((t) => t.startsWith('state:'));
@@ -514,6 +533,7 @@ export class SitBack extends Store {
       const faith = session.faith(id);
       if (faith) this.say(year, '', `${count(faith.followers)} people follow ${faith.name}.`, faith.founder ? `It goes back to ${faith.founder}, in ${formatYear(faith.founded)}.` : '');
     }
+    if (session.camps) session.setCamps(false);
     session.showOnMap(stand.how === 'state' ? 'state' : 'faith', id);
     this.stay(show, SHORTEST + 1, false);
   }
@@ -680,6 +700,11 @@ export class SitBack extends Store {
       if (lead.kind === 'peace') return verdict(war).side === null ? ending(war) : verdict(war).text;
       if ((war.began ?? lead.year) < lead.year) return war.ended === undefined ? `They have been at war since ${formatYear(war.began!)}. ${verdict(war).text}` : verdict(war).text;
       return beginning(war)?.text ?? '';
+    }
+    if (lead.kind === 'treaty') {
+      const tie = live.ties?.find((t) => t.kind === 'rivalry' && lead.threads.includes(`state:${t.a}`) && lead.threads.includes(`state:${t.b}`));
+      const why = tie ? reasons(tie) : '';
+      return why ? `What divides them: ${why}.` : '';
     }
     const state = session.polity(thread('state:'));
     if (!state) return '';

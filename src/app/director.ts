@@ -28,6 +28,8 @@ export interface Lead {
   threads: readonly string[];
   /** It can be watched from among the houses for less than so many years, there or in another town it has come to. */
   drama?: { what: Drama; years: number; cell?: number };
+  /** It is how a story comes out. */
+  ends?: boolean;
   /** It is the beginning of a war. */
   opens?: boolean;
   /** The first of its kind in this history. */
@@ -159,7 +161,7 @@ export class Director {
     if (lead.first) worth += 0.5;
     worth += this.pull(lead.threads);
     // How a story that was begun comes out is the best of it.
-    if ((lead.kind === 'peace' || lead.kind === 'collapse') && lead.threads.some((t) => this.told.has(t))) worth += 0.4;
+    if (lead.ends && lead.threads.some((t) => this.told.has(t))) worth += 0.4;
     // Something is better shown where it happened than told of the world as a whole.
     if (lead.cell < 0 && !lead.body && !lead.great) worth -= 0.1;
     worth -= 0.45 * worn(this.ago(now, (s) => s.kind === lead.kind), 45);

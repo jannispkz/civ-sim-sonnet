@@ -145,7 +145,9 @@ describe('sitting back', () => {
     test(`gives everything back at once to ${what}`, async () => {
       if (!sitback().on) sitback().start();
       const { camera } = shell;
+      // As a scene of a cold war would leave the map.
       session().setLayer('political');
+      session().setCamps(true);
       camera.flyTo(camera.lon + 40, camera.lat, camera.scale, 4);
       await page.frames(2);
       expect(camera.flying).toBe(true);
@@ -153,6 +155,7 @@ describe('sitting back', () => {
       expect(sitback().on).toBe(false);
       expect(camera.flying).toBe(false);
       expect(session().layer).toBe('natural');
+      expect(session().camps).toBe(false);
       await page.frames(3);
       expect(text('.sit-bar')).toContain('The map is yours.');
       find('.map')!.dispatchEvent(new window.PointerEvent('pointerup', { bubbles: true, clientX: 600, clientY: 300 }));
