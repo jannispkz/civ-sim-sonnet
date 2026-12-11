@@ -139,7 +139,7 @@ describe('sitting back', () => {
   for (const [what, touch] of [
     ['a key', () => key('ArrowLeft')],
     ['a press on the map', () => Promise.resolve(void find('.map')!.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, clientX: 600, clientY: 300 })))],
-    ['the wheel', () => Promise.resolve(void find('.map')!.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, deltaY: 1 })))],
+    ['the wheel', () => Promise.resolve(void find('.map')!.dispatchEvent(Object.assign(new window.WheelEvent('wheel', { bubbles: true, deltaY: 1 }), { clientX: 600, clientY: 300 })))],
     ['a button elsewhere', () => Promise.resolve(void find('.pace button')!.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true })))],
   ] as const) {
     test(`gives everything back at once to ${what}`, async () => {

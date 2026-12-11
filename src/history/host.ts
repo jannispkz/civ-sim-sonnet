@@ -4,7 +4,7 @@
  * way to load the Earth and a way to post), so the same code runs in the browser and in tests.
  */
 import type { Earth } from '../shared/earth.ts';
-import { stepLength, TODAY, watchYearsPerSecond } from '../shared/time.ts';
+import { stepLength, TODAY, watchYearsPerSecond, yearsOwed } from '../shared/time.ts';
 import { Attention } from '../shared/interest.ts';
 import { momentAmong, seenKinds } from '../shared/moments.ts';
 import type { ChronicleEvent, EventKind, HistoryStatus, Pace, StatsSample, WorldSnapshot } from '../shared/world.ts';
@@ -157,7 +157,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         const average = e.mode === 'wild' ? wildPace(e.world) : watchYearsPerSecond(e.year);
         const rate = pace === 'fast' ? average * FAST : attention.rate(average, Math.min(0.25, (began - last) / 1000));
         // After a long pause of the thread (a hidden tab) do not try to catch up all at once.
-        owed = Math.min(owed + ((began - last) / 1000) * rate, rate);
+        owed = yearsOwed(owed, (began - last) / 1000, rate, e.year);
         while (e.year < limit && owed >= stepLength(e.year) && performance.now() - began < SLICE) {
           owed -= stepLength(e.year);
           if (!stepOn()) continue;
