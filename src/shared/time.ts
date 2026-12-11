@@ -36,6 +36,15 @@ export function watchYearsPerSecond(year: number): number {
   return 0.26;
 }
 
+/**
+ * The years the clock owes the world after `seconds` more at `rate` years a second. Never more than
+ * a second's worth, so that a hidden tab does not catch up all at once, but always room for one whole
+ * step, or history would stand still wherever a second is worth less than that.
+ */
+export function yearsOwed(owed: number, seconds: number, rate: number, year: number): number {
+  return Math.min(owed + seconds * rate, Math.max(rate, stepLength(year)));
+}
+
 /** A short name for the age a year falls in, for the line under the date. After today each world names its own. */
 export function ageOf(year: number, after?: string): string {
   if (after && year > TODAY + 0.5) return after;
