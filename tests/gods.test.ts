@@ -340,7 +340,9 @@ describe('what each power does', () => {
   });
 
   test('a ruler history does not remember by name dies with their town too', () => {
-    const little = seated.find((s) => !s.id)!;
+    // Fire aims at the greatest town within 40 km, so take a seat with no other town that near.
+    const alone = (cell: number) => w0.s.cities.every((c) => c.ruined || w0.cityCell(c) === cell || km(w0.cityCell(c), cell) > 40);
+    const little = seated.find((s) => !s.id && alone(s.cell))!;
     const w = fresh();
     const result = w.act({ kind: 'smite', cell: little.cell });
     expect(result.ok && result.summary).toContain(`${little.ruler}, who ruled ${little.pol.name}, died in the fire.`);

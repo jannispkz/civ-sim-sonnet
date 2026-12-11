@@ -9,6 +9,8 @@ const earth = readEarth();
 const engine = createEngine(earth, 'hearth');
 engine.advanceTo(-600);
 const town = engine.snapshot().cities.reduce((a, b) => (b.population > a.population ? b : a));
+/** The outbreak the first test sets loose. */
+let loosed = -1;
 const all = (record: Scourges) => Array.from({ length: record.strikes.length / STRIDE }, (_, i) => scourgeAt(record, i * STRIDE));
 
 describe('the record of sickness and hunger', () => {
@@ -19,6 +21,7 @@ describe('the record of sickness and hunger', () => {
     const record = engine.snapshot().scourges!;
     const sent = all(record).filter((s) => s.sent);
     expect(sent.length).toBeGreaterThan(1);
+    loosed = sent[0].outbreak;
     expect(sent.every((s) => s.kind === 'plague' && s.name && s.dead > 0.01 && s.dead < 1)).toBe(true);
     expect(new Set(sent.map((s) => s.outbreak)).size).toBe(1);
     // Of one outbreak nobody is struck twice, however many provinces are within reach.
@@ -51,8 +54,10 @@ describe('the record of sickness and hunger', () => {
     expect(list.some((s) => s.kind === 'famine')).toBe(true);
     expect(list.every((s) => (s.kind === 'famine') === !s.name && (s.kind === 'famine') === s.outbreak < 0)).toBe(true);
     expect(list.every((s) => s.year > engine.year - 121 && s.year <= engine.year)).toBe(true);
-    expect(list.some((s) => s.sent)).toBe(false);
-    expect(record.sent).toEqual([]);
+    // The sickness may break out again centuries later, and is still the one that was sent. The
+    // outbreak that was set loose is forgotten.
+    expect(list.some((s) => s.outbreak === loosed)).toBe(false);
+    expect(record.sent).not.toContain(loosed);
     // It is saved with the world.
     expect(createEngine(earth, 'hearth', engine.save()).snapshot().scourges).toEqual(record);
     // Three centuries of history are slow on a busy machine.
