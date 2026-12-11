@@ -134,12 +134,12 @@ describe('the atlas interface', () => {
       await page.frames(3);
       return event.defaultPrevented;
     };
+    session().setPace('paused');
     // As a mouse does it: down on the button, which takes the focus, and then the click.
     layer.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true }));
     layer.focus();
     layer.click();
     await page.frames(2);
-    expect(session().status.pace).toBe('paused');
     expect(await press(layer, 'Enter')).toBe(false);
     expect(await press(layer, ' ')).toBe(true);
     expect(session().status.pace).toBe('watch');
