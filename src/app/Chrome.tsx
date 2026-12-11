@@ -8,7 +8,7 @@ import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { BranchOffer } from './Branching.tsx';
 import { count } from './format.ts';
 import { useStore } from './hooks.ts';
-import { FastIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
+import { FastIcon, FindIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
 import type { CardKind, Session } from './session.ts';
 import { SoundControl } from './SoundControl.tsx';
 import { clock } from './wiring.ts';
@@ -77,10 +77,33 @@ export function Masthead({ session }: { session: Session }) {
               </button>
             ))}
           </div>
-          <span class="pace-name">{session.status.finished && active === 'paused' && year < TODAY + 0.5 ? 'Today' : PACES.find((p) => p.pace === active)?.doing}</span>
+          <span class="pace-name">{session.race ? 'Racing' : session.status.finished && active === 'paused' && year < TODAY + 0.5 ? 'Today' : PACES.find((p) => p.pace === active)?.doing}</span>
         </div>
       )}
+      {!past && !near.close && <Leap session={session} />}
       {past && <BranchOffer session={session} />}
+    </div>
+  );
+}
+
+/** Under the pace: a way past the quiet years, or what is being run to just now. */
+function Leap({ session }: { session: Session }) {
+  const race = session.race;
+  if (!race) {
+    return (
+      <div class="leap">
+        <button class="small quiet" onClick={() => session.skip()} title="Run ahead until something worth seeing happens, and stop there (N)">
+          Skip to the next big moment
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div class="leap">
+      <span>{race.moments ? 'Looking for the next big moment' : `Running to ${formatYear(race.to)}`}</span>
+      <button class="small quiet" onClick={() => session.stopRace()}>
+        Stop
+      </button>
     </div>
   );
 }
@@ -113,6 +136,9 @@ export function Toolbar({ session, sound }: { session: Session; sound: Sound }) 
   const followed = session.register.followed().length;
   return (
     <div class="toolbar panel" data-tour="tools">
+      <button class={`square${session.finding ? ' on' : ''}`} onClick={() => session.toggleFind()} title="Find a place or a year (/)" aria-label="Find a place or a year">
+        <FindIcon />
+      </button>
       <button class={session.chronicleOpen ? 'on' : ''} onClick={() => session.toggleChronicle()} title="Chronicle (C)">
         Chronicle
       </button>
@@ -390,12 +416,32 @@ export function Herald({ session }: { session: Session }) {
   useStore(session.ui);
   const event = session.herald;
   if (!event) return null;
-  return (
-    <button class={`herald panel${event.fork ? ' fork' : ''}${event.act ? ` you g-${event.group ?? 'wrath'}` : ''}`} onClick={() => session.visit(event)} title="Go there">
+  const act = session.actOf(event);
+  const told = (
+    <>
       {event.fork && <span class="eyebrow">The world takes a turn</span>}
       {event.act && <span class="eyebrow">What you did</span>}
       <span class="herald-year">{formatYear(event.year)}</span>
       {event.text}
+    </>
+  );
+  const kind = `herald panel${event.fork ? ' fork' : ''}${event.act ? ` you g-${event.group ?? 'wrath'}` : ''}`;
+  // What the user did can also be asked about, so there are two things to press.
+  if (act) {
+    return (
+      <div class={kind}>
+        <button class="herald-text" onClick={() => session.visit(event)} title="See what happened">
+          {told}
+        </button>
+        <button class="small quiet" onClick={() => session.askOtherwise(act)} title="Run the history again without it, and compare the two here">
+          What would have happened otherwise?
+        </button>
+      </div>
+    );
+  }
+  return (
+    <button class={kind} onClick={() => session.visit(event)} title="See what happened">
+      {told}
     </button>
   );
 }

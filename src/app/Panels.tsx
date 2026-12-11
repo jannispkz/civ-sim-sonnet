@@ -11,6 +11,7 @@ import { area, capital, coordinates, count, list, money, percent } from './forma
 import { useStore } from './hooks.ts';
 import { CloseIcon } from './icons.tsx';
 import type { CardKind, Session } from './session.ts';
+import { StoryCard } from './Story.tsx';
 import { warBetween } from './wars.ts';
 
 function Row({ label, children }: { label: string; children: ComponentChildren }) {
@@ -452,5 +453,6 @@ export function SidePanel({ session }: { session: Session }) {
   if (card?.kind === 'state') return <StateCard session={session} id={card.id} />;
   if (card?.kind === 'faith') return <FaithCard session={session} id={card.id} />;
   if (card?.kind === 'culture') return <CultureCard session={session} id={card.id} />;
+  if (session.story) return <StoryCard session={session} />;
   return <PlacePanel session={session} />;
 }

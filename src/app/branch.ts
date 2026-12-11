@@ -125,6 +125,7 @@ export const beforeAct = (session: Session, record: ActRecord): CheckpointRef | 
 async function makeBranch(shell: Shell, parent: Session, year: number, exact: CheckpointRef | null, undone: ActRecord | null = null): Promise<Session | null> {
   let client: HistoryClient | undefined;
   try {
+    parent.stopRace();
     await parent.checkpoints.settled();
     const from = exact ?? parent.checkpoints.at(year);
     if (!from) throw new Error('This world has no moment saved that early.');
