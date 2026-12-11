@@ -1,11 +1,12 @@
 import { mix, roll } from '../shared/rng.ts';
-import { paintFigure, paintProp, room } from './art.ts';
+import { paintFigure, paintProp, room, type Wear } from './art.ts';
 import type { Walker } from './day.ts';
 import { type Brush, line, oval, poly, rect } from './draw.ts';
 import type { Point } from './layout.ts';
+import { eraOf } from './family.ts';
 import { ageAt, type Life } from './lives.ts';
 import { Movers, plume } from './movingArt.ts';
-import type { Ground, Prop, Weather } from './place.ts';
+import { GRAVEYARD, type Ground, type Prop, type Weather } from './place.ts';
 import { canvas, frozenOver, palette, type Patch, paintPatch, snowy } from './terrain.ts';
 
 export interface Slice {
@@ -35,7 +36,22 @@ const still = new Set(['tree', 'rock', 'grave', 'yard', 'field', 'lamp', 'cart',
 const LASTING = 1.1;
 
 /** Room a drawing needs either side of its spot and above it. */
+function wearOf(ground: Ground, w: Walker): Wear | undefined {
+  if (!w.dress && !w.frail) return undefined;
+  const era = eraOf(ground.place), formal = era === 'industrial' || era === 'modern';
+  const stoop = w.frail;
+  if (w.dress === 'mourning') {
+    // White is the colour of mourning in some lands, and undyed cloth or ash before there was black dye.
+    const coat = era === 'future' ? '#46586f' : ground.style.family === 'eaves' && !formal ? '#eceade' : formal ? '#2b2a30' : '#5f564c';
+    return { coat, stoop };
+  }
+  if (w.dress === 'bride') return formal || era === 'future' ? { coat: '#f6f1e4', veil: true, stoop } : { coat: '#b3362e', flowers: true, stoop };
+  if (w.dress === 'groom') return formal ? { coat: '#2f333c', flowers: true, stoop } : { coat: '#23707a', flowers: true, stoop };
+  return w.dress === 'guest' ? { flowers: w.p.female, stoop } : { stoop };
+}
+
 function margin(p: Prop): [number, number] {
+  if (p.label === 'ground') return [GRAVEYARD * 32 + 4, 8];
   switch (p.kind) {
     case 'arcology':
       return [100, 260];
@@ -69,7 +85,7 @@ function bake(ground: Ground, weather: Weather, group: Prop[], swap?: { prop: Pr
     x = Math.min(x, q.x - side);
     r = Math.max(r, q.x + side);
     y = Math.min(y, q.y - up);
-    b = Math.max(b, q.y + (p.kind === 'platform' || p.kind === 'landmark' || p.kind === 'arcology' || p.kind === 'pad' ? 60 : 36));
+    b = Math.max(b, q.y + (p.kind === 'platform' || p.kind === 'landmark' || p.kind === 'arcology' || p.kind === 'pad' ? 60 : p.label === 'ground' ? GRAVEYARD * 32 + 4 : 36));
   }
   x = Math.floor(x);
   y = Math.floor(y);
@@ -165,7 +181,7 @@ export class TownArt {
   private groups = new Map<number, Group>();
   private motions: Motion[] = [];
   private atlas!: HTMLCanvasElement;
-  private costumes = new WeakMap<Walker, Uint16Array>();
+  private costumes = new WeakMap<Walker, { look: string; poses: Uint16Array }>();
   private slots = new Map<string, number>();
   private dress = '';
   /** Figures still to be painted before the next frame: a crowd seen for the first time dresses over a few. */
@@ -180,7 +196,7 @@ export class TownArt {
   private pads: { x: number; y: number; elevator: boolean }[] = [];
   private streets: { points: Point[]; at: number[] }[] = [];
   private cut: { id: string; bucket: number; layer: Slice | null } | null = null;
-  private buildings: Prop[] = [];
+  private parlour: (Slice & { id: string }) | null = null;
   /** Pieces of wall an army has broken down, shown so until the story of it is told again. */
   private fallen: readonly Prop[] = [];
   private time = 0;
@@ -219,7 +235,7 @@ export class TownArt {
     if (before?.dress === dress) {
       this.atlas = before.atlas;
       this.slots = before.slots;
-    } else this.atlas = canvas(1024, 1800);
+    } else this.atlas = canvas(1024, 2304);
     this.time = before?.time ?? 0;
 
     if (before && before.ground !== ground && !quiet) {
@@ -272,9 +288,6 @@ export class TownArt {
 
     yield;
     const standing = ground.props.filter((p) => !p.drowned);
-    this.buildings = standing.filter((p) =>
-      ['tent', 'adobe', 'hut', 'cottage', 'villa', 'shack', 'terrace', 'apartment', 'tower', 'office', 'school', 'hospital', 'factory', 'hall', 'palace', 'mine'].includes(p.kind)
-    );
     const pos = (p: Prop) => ground.project(p.u, p.v);
     const wired = ground.place.has.electricity;
     this.lights = standing.filter((p) =>
@@ -308,7 +321,7 @@ export class TownArt {
   pick(walkers: Walker[], x: number, y: number, z: number) {
     let dist = Math.max(7, 15 / z) ** 2, chosen: Walker | undefined;
     for (const w of walkers) {
-      if (w.indoors) continue;
+      if (w.indoors || w.gone) continue;
       const d = (x - w.x) ** 2 + (y - w.y + 5) ** 2;
       if (d < dist) {
         dist = d;
@@ -317,29 +330,29 @@ export class TownArt {
     }
     return chosen;
   }
-  private drawFigure(c: Brush, w: Walker, minute: number, selected: boolean) {
-    const kind = w.plan[w.index].kind;
-    const mode = kind === 'travel' ? 'walk' : kind === 'work' ? 'work' : kind === 'sleep' ? 'sleep' : 'rest';
+  private drawFigure(c: Brush, w: Walker, minute: number, selected: boolean, now = selected) {
+    const { kind, abed } = w.plan[w.index];
+    const mode = abed || kind === 'sleep' ? 'sleep' : kind === 'travel' ? 'walk' : kind === 'work' ? 'work' : 'rest';
     const frame = mode === 'walk' || mode === 'work' ? Math.floor(minute * (mode === 'walk' ? 3 : .65) + w.phase) % 2 : 0;
     const pose = mode === 'walk' ? frame : mode === 'work' ? 2 + frame : mode === 'rest' ? 4 : 5;
-    let poses = this.costumes.get(w);
-    if (!poses) {
-      poses = new Uint16Array(6);
-      this.costumes.set(w, poses);
-    }
+    const look = (w.dress ?? '') + (w.frail ? '.frail' : '');
+    let costume = this.costumes.get(w);
+    if (costume?.look !== look) this.costumes.set(w, costume = { look, poses: new Uint16Array(6) });
+    const poses = costume.poses;
     let slot = poses[pose];
     if (!slot) {
-      const variant = w.p.key % 36, child = ageAt(w.p, this.ground.place.year) < 13;
+      // Those dressed for the day differ only in face and hair, which keeps the wardrobe small.
+      const variant = w.p.key % (w.dress ? 6 : 36), child = ageAt(w.p, this.ground.place.year) < 13;
       const tool = kind === 'work' || kind === 'travel' ? w.work.tool : 'none';
-      const id = [variant, pose, child, w.p.female, tool].join('.');
+      const id = [variant, pose, child, w.p.female, tool, look].join('.');
       slot = this.slots.get(id) ?? 0;
       if (!slot) {
-        if (!selected && this.tailor-- <= 0) return;
+        if (!now && this.tailor-- <= 0) return;
         slot = this.slots.size + 1;
         this.slots.set(id, slot);
         const brush = this.atlas.getContext('2d')!;
         brush.setTransform(1, 0, 0, 1, (slot % 64) * 16 + 6, (slot >> 6) * 18 + 15);
-        paintFigure(brush, variant, tool, mode, frame, child, w.p.female, this.ground.modern, this.ground.style);
+        paintFigure(brush, variant, tool, mode, frame, child, w.p.female, this.ground.modern, this.ground.style, wearOf(this.ground, w));
         if (this.ground.future.has('neural-links') && variant % 2 === 0 && mode !== 'sleep') rect(brush, '#7ff6ff', 0, child ? -12 : -15, 2, 1);
       }
       poses[pose] = slot;
@@ -550,9 +563,8 @@ export class TownArt {
     if (selected?.indoors && !calm) {
       const current = selected.plan[selected.index], home = current.at === selected.home;
       const id = selected.p.id + String(home);
-      if (this.cut?.id !== id && this.buildings.length) {
-        const at = home ? selected.home : selected.job;
-        const nearest = this.buildings.reduce((a, b) => Math.hypot(a.u - at.u, a.v - at.v) < Math.hypot(b.u - at.u, b.v - at.v) ? a : b);
+      const nearest = this.cut?.id !== id ? this.ground.houseAt(home ? selected.home : selected.job) : null;
+      if (nearest) {
         const b = bucket(nearest.u + nearest.v);
         this.cut = { id, bucket: b, layer: bake(this.ground, this.weather, this.groups.get(b)!.props, { prop: nearest, walker: selected, home }) };
       }
@@ -565,7 +577,7 @@ export class TownArt {
       const w = walkers[i];
       if (w.x < x0 - 7 || w.x > x1 + 7 || w.y < y0 - 3 || w.y > y1 + 15) continue;
       this.inView++;
-      if (w.indoors && w !== selected) continue;
+      if ((w.indoors || w.gone) && w !== selected) continue;
       this.drawn++;
       const b = bucket(w.depth);
       this.next[i] = this.heads[b];
@@ -613,6 +625,11 @@ export class TownArt {
     c.translate(Math.round(at.x), Math.round(at.y));
     paintProp(c, this.ground, { kind: 'grave', u: 0, v: 0, key: grave.key, variant: 0 }, this.weather);
     c.restore();
+    this.mark(c, at);
+  }
+
+  /** The ring and pointer that pick out the followed one where they are not up and about. */
+  mark(c: Brush, at: { x: number; y: number }) {
     c.strokeStyle = '#f9dda0';
     c.lineWidth = 1.3;
     c.beginPath();
@@ -621,9 +638,91 @@ export class TownArt {
     poly(c, '#f3d37d', at.x - 2.5, at.y - 13, at.x + 2.5, at.y - 13, at.x, at.y - 9);
   }
 
+  /** A baby is a bundle in somebody's keeping. */
+  private bundle(c: Brush, w: Walker) {
+    const x = Math.round(w.x), y = Math.round(w.y);
+    rect(c, '#59493c', x - 3, y - 1, 7, 2);
+    rect(c, '#e9dcc0', x - 3, y - 4, 6, 3);
+    rect(c, '#c9a77c', x + 2, y - 5, 3, 3);
+  }
+
+  /** A room with its roof off, painted once for each house looked into. */
+  private opened(house: Prop, work: Walker['work']): Slice {
+    const id = idOf(house);
+    if (this.parlour?.id !== id) {
+      const spot = this.ground.project(house.u, house.v);
+      const x = Math.round(spot.x) - 36, y = Math.round(spot.y) - 48;
+      const image = canvas(72, 56), c = image.getContext('2d')!;
+      c.translate(36, 48);
+      c.scale(1.5, 1.5);
+      room(c, this.ground, true, work);
+      this.parlour = { id, image, x, y };
+    }
+    return this.parlour;
+  }
+
+  /**
+   * The followed one's home with its roof off, over everything round it, with whoever of the
+   * household is in: round the table at a meal, on their bedding at night.
+   */
+  private drawHome(c: Brush, house: Prop, selected: Walker, mates: readonly Walker[], minute: number, night: number) {
+    const { image, x, y } = this.opened(house, selected.work);
+    c.drawImage(image, x, y);
+    const at = this.ground.project(house.u, house.v);
+    const kind = selected.plan[selected.index].kind;
+    const inside = [selected, ...mates.filter((w) => w.indoors && w.plan[w.index].at === w.home)].sort((a, b) => a.y - b.y);
+    const middle = { x: Math.round(at.x) - 1, y: Math.round(at.y) - 13 };
+    // A fire where there are no tables yet, and otherwise a board with something on it.
+    const set = () => {
+      if (kind !== 'meal' && kind !== 'social') return;
+      if (this.ground.camp) {
+        oval(c, '#6f6252', middle.x, middle.y, 5, 2.6);
+        poly(c, '#d98a3d', middle.x - 3, middle.y, middle.x, middle.y - 6, middle.x + 3, middle.y);
+        rect(c, '#f6cf6a', middle.x - 1, middle.y - 3, 2, 3);
+        return;
+      }
+      poly(c, '#7c5c40', middle.x - 10, middle.y, middle.x, middle.y - 5, middle.x + 10, middle.y, middle.x, middle.y + 5);
+      poly(c, '#a98258', middle.x - 10, middle.y - 2, middle.x, middle.y - 7, middle.x + 10, middle.y - 2, middle.x, middle.y + 3);
+      if (kind !== 'meal') return;
+      for (let i = 0; i < 4; i++) {
+        const bx = middle.x - 6 + i * 4, by = middle.y - 2 + (i % 2 ? -2 : 0);
+        rect(c, '#efe3c2', bx - 1, by - 1, 3, 2);
+        rect(c, '#b5703f', bx, by - 1, 1, 1);
+      }
+    };
+    let laid = false;
+    for (const w of inside) {
+      if (!laid && w.y > middle.y) {
+        set();
+        laid = true;
+      }
+      const { kind: doing, abed } = w.plan[w.index];
+      if (abed) {
+        // The sick lie on the bed under a blanket, with their head on the pillow.
+        rect(c, '#e9e1c8', w.x, w.y - 6, 6, 4);
+        this.drawFigure(c, w, minute, false, true);
+        rect(c, '#a8604a', w.x - 7, w.y - 3, 8, 4);
+        continue;
+      }
+      if (doing === 'sleep') rect(c, '#b99d6e', w.x - 5, w.y - 3, 11, 4);
+      if (ageAt(w.p, this.ground.place.year) < 1) this.bundle(c, w);
+      else this.drawFigure(c, w, minute, false, true);
+    }
+    if (!laid) set();
+    // Night falls indoors too, though the household keeps a light.
+    if (night > 0) poly(c, `rgba(27, 39, 66, ${night * 0.4})`, at.x, at.y + 3, at.x - 35, at.y - 14, at.x - 2, at.y - 31, at.x + 33, at.y - 13);
+  }
+
+  /** One of the company of the followed one, over whatever stands in front. */
+  drawOver(c: Brush, w: Walker, minute: number) {
+    this.drawFigure(c, w, minute, false, true);
+  }
+
   /** The followed person, marked out over everything round them. */
-  drawChosen(c: Brush, selected: Walker, minute: number) {
+  drawChosen(c: Brush, selected: Walker, minute: number, mates: readonly Walker[] = [], night = 0) {
     const x = Math.round(selected.x), y = Math.round(selected.y);
+    const house = selected.indoors && selected.plan[selected.index].at === selected.home ? this.ground.houseAt(selected.home) : null;
+    if (house) this.drawHome(c, house, selected, mates, minute, night);
     c.strokeStyle = '#fcdf8b';
     c.lineWidth = 1.3;
     c.beginPath();
@@ -638,7 +737,7 @@ export class TownArt {
         c.fillStyle = '#d5daaf';
         c.fillRect(x - 4 + i * 3, y - 3 - i * 1.5, 2, 2);
       }
-    } else this.drawFigure(c, selected, minute, true);
+    } else if (!house) this.drawFigure(c, selected, minute, true);
     poly(c, '#413e34', x - 3.5, y - 19, x + 3.5, y - 19, x, y - 15);
     poly(c, '#f3d37d', x - 2.5, y - 19, x + 2.5, y - 19, x, y - 16);
   }

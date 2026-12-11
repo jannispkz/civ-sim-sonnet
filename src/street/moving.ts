@@ -294,6 +294,8 @@ function fold(ground: Ground): Fold {
     const r = ground.radius + 2.5 + roll(ground.key, i, 232) * 6;
     const p = { u: Math.cos(angle) * r, v: Math.sin(angle) * r };
     if (ground.depth(p.u, p.v) > -3) continue;
+    // The beasts are not let in among the graves.
+    if (ground.graveyard && Math.hypot(ground.graveyard.u - p.u, ground.graveyard.v - p.v) < 6.5) continue;
     // Beside the fields, not in the standing crop.
     if (i < 60 && fields.some((f) => Math.hypot(f.u - p.u, f.v - p.v) < 2.6)) continue;
     if (pastures.some((q) => Math.hypot(q.u - p.u, q.v - p.v) < 5)) continue;

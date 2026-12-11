@@ -56,7 +56,7 @@ const COUNTRY = 1500;
 const REGION = 90;
 const GLOBE = 0;
 
-const MILD: Weather = { season: 'Summer', sky: 'Clear', dawn: 300, dusk: 1200, temperature: 20, weekday: 0, day: 0, month: 'Jun', date: 1 };
+const MILD: Weather = { when: 1900.5, season: 'Summer', sky: 'Clear', dawn: 300, dusk: 1200, temperature: 20, weekday: 0, day: 0, month: 'Jun', date: 1 };
 
 interface Look {
   place?: keyof typeof PLACES;

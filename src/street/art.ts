@@ -1,10 +1,11 @@
 import { Biome } from '../shared/earth.ts';
 import { mix, roll } from '../shared/rng.ts';
-import { block, type Brush, gable, line, openings, poly, rect, top } from './draw.ts';
+import { block, type Brush, gable, line, openings, oval, poly, rect, top } from './draw.ts';
+import { eraOf } from './family.ts';
 import { arcology, biodome, farmTower, fusion, maglevSpan, pad, platform, scrubber, seawall } from './future.ts';
 import { house, modern, shack, villaGarden } from './houses.ts';
 import { civic, landmark, sacred, seat, wallPiece } from './monuments.ts';
-import type { Ground, Prop, Weather } from './place.ts';
+import { GRAVEYARD, type Ground, type Prop, type Weather } from './place.ts';
 import { blend, type Style, tone } from './style.ts';
 import type { Work } from './work.ts';
 
@@ -136,12 +137,47 @@ function paintDrowned(c: Brush, g: Ground, p: Prop, weather: Weather) {
   line(c, '#b4d8cf', 1, -wide * 0.6, 5, -wide * 0.1, 8);
 }
 
+/** The ground set apart for the dead: trodden earth, then walled earth, then mown grass. */
+function paintBurialGround(c: Brush, g: Ground, key: number) {
+  const era = eraOf(g.place), size = GRAVEYARD * 32;
+  c.translate(0, size);
+  const green = era === 'modern' || era === 'future';
+  top(c, green ? '#8c9c63' : era === 'band' ? '#a89068' : '#a59a70', 0, 0, size, size);
+  for (let i = 0; i < 40; i++) {
+    const a = 2 + roll(key, i, 1) * (size - 4), b = 2 + roll(key, i, 2) * (size - 4);
+    rect(c, i % 3 ? (green ? '#6f834c' : '#7f7350') : '#d8cfa088', b - a, -(a + b) / 2, 1.6, 1);
+  }
+  if (era === 'band') {
+    // A ring of stones is all that marks it.
+    for (let i = 0; i < 22; i++) {
+      const t = i / 22 * Math.PI * 2;
+      rect(c, '#8d897a', Math.cos(t) * size * 0.78 - 1, -size / 2 + Math.sin(t) * size * 0.39 - 1, 2.4, 1.8);
+    }
+    return;
+  }
+  // A low wall or rail, open on the side that faces the town.
+  const post = era === 'industrial' || era === 'modern' ? '#53564f' : era === 'future' ? '#cfd8d2' : '#9a937c';
+  for (let s = 0; s <= size; s += size / 12) {
+    rect(c, post, -s - 1, -s / 2 - 3, 1.6, 3.5);
+    rect(c, post, s - 1, -s / 2 - 3, 1.6, 3.5);
+    rect(c, post, s - size - 1, -(size + s) / 2 - 3, 1.6, 3.5);
+  }
+}
+
 export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   const k = p.kind, key = p.key, style = g.style;
   if (p.drowned) return paintDrowned(c, g, p, weather);
   const accent = key % 3 ? style.accent : style.second;
   const w = 14 + key % 7, d = 12 + (key >>> 5) % 6;
+  if (p.label === 'ground') return paintBurialGround(c, g, key);
   if (k === 'grave') {
+    if (eraOf(g.place) === 'future') {
+      // Ashes go into the roots of a tree.
+      top(c, '#7d6c4e', 2, 1, 4, 4);
+      rect(c, '#6b563c', -0.5, -6, 1.4, 6);
+      oval(c, key % 3 ? '#6f8c52' : '#8aa25c', 0, -7.5, 3.2, 3.4);
+      return;
+    }
     top(c, '#998969', 1, 1, 3, 6);
     block(c, -1, -2, 2, 2.4, g.radius > 5 ? 3.7 : 1.9, '#a6a18b', '#838574', '#bdb8a0');
     return;
@@ -384,6 +420,14 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   }
 }
 
+/** What is put on for a special day, and how age or sickness bends a back. */
+export interface Wear {
+  coat?: string;
+  veil?: boolean;
+  flowers?: boolean;
+  stoop?: boolean;
+}
+
 export function paintFigure(
   c: Brush,
   key: number,
@@ -394,12 +438,13 @@ export function paintFigure(
   female: boolean,
   modern: boolean,
   style?: Style,
+  wear?: Wear,
 ) {
   // Each people favours its own colours and its own way of covering the head.
   const cloth = style ? [style.accent, style.second, style.roof.front, style.accent, '#e8ddc0', style.second] : brights;
   const skin = ['#a57550', '#bb8a63', '#d0a47c', '#94694e', '#c49873', '#af805c'][mix(key, 8) % 6];
   const hair = ['#53463a', '#423d34', '#736047', '#544c40', '#554439'][mix(key, 3) % 5];
-  const coat = cloth[mix(key, 6) % cloth.length];
+  const coat = wear?.coat ?? cloth[mix(key, 6) % cloth.length];
   if (mode === 'sleep') {
     rect(c, '#665c4d', -3, -2, 6, 2);
     rect(c, coat, -3, -3, 4, 2);
@@ -416,6 +461,8 @@ export function paintFigure(
   rect(c, '#504134', -2 - stride, -1, 2, 1);
   rect(c, '#504134', 1 + stride, 0, 2, 1);
   rect(c, coat, -2, -9, 5, 6);
+  // A long gown reaches the ground.
+  if (wear?.coat && female) rect(c, coat, -3, -5, 7, 3);
   if (modern) {
     rect(c, '#dad8bb', 0, -9, 2, 2);
     rect(c, '#59645e', -2, -4, 5, 1);
@@ -427,12 +474,22 @@ export function paintFigure(
   }
   rect(c, skin, 2, -7 - lift, 2, 3);
   rect(c, skin, -3, -7, 1, 3);
+  // The head hangs forward over a stick.
+  if (wear?.stoop) {
+    rect(c, '#816445', 4, -7, 1, 7);
+    c.translate(1, 2);
+  }
   rect(c, skin, -1, -13, 4, 4);
   rect(c, hair, -1, -14, 4, 2);
   rect(c, hair, -2, -13, 2, 3);
   if (female) rect(c, hair, -2, -11, 2, 3);
   rect(c, '#59493c', 2, -12, 1, 1);
-  if (style && !modern && mix(key, 9) % 3) {
+  if (wear?.veil) {
+    rect(c, '#fbf8ee', -2, -15, 6, 2);
+    rect(c, '#fbf8ee', -3, -13, 2, 7);
+  } else if (wear?.flowers) {
+    for (let i = 0; i < 3; i++) rect(c, i % 2 ? '#f3d37d' : '#f4efe2', -1 + i * 2, -15, 1.4, 1.4);
+  } else if (style && !modern && !wear?.coat && mix(key, 9) % 3) {
     if (style.family === 'eaves' || style.climate === 'rainforest') {
       rect(c, '#c9a55a', -3, -14, 8, 1);
       rect(c, '#c9a55a', -1, -16, 4, 2);
@@ -482,7 +539,7 @@ export function room(c: Brush, ground: Ground, home: boolean, work: Work) {
     top(c, work.site === 'hospital' ? '#b3c9c1' : '#bb885f', -8, -9, 9, 7);
     top(c, '#e1d7b6', -2, -12, 7, 3);
   }
-  if (!home && (work.site === 'mill' || work.title === 'Weaver')) {
+  if (!home && (work.title === 'Mill hand' || work.title === 'Weaver')) {
     block(c, -5, -5, 9, 13, 3, '#816c52', '#625f50', '#a3946e');
     line(c, '#696a59', 1.8, -13, -10, -13, -18, 0, -24, 0, -16);
     for (let i = 0; i < 6; i++) {

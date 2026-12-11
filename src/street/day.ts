@@ -1,10 +1,15 @@
 import { FATES, SICK_SHARE } from '../shared/acts.ts';
 import { mix, roll } from '../shared/rng.ts';
+import { Clan, household, seatAt } from './family.ts';
 import { ageAt, type Families, type Life } from './lives.ts';
 import { dryLine } from './layout.ts';
+import { door, doorstep, occasions, type Rite } from './occasions.ts';
 import type { Ground, Point, Weather } from './place.ts';
+import type { CultureInfo } from '../shared/world.ts';
 import { occupation, type Work } from './work.ts';
 
+/** Where the bed stands in the opened room. */
+const BED = { x: -12, y: -14 };
 export const clock = (minute: number) => String(Math.floor(minute / 60) % 24).padStart(2, '0') + ':' + String(Math.floor(minute % 60)).padStart(2, '0');
 export type Action = 'sleep' | 'meal' | 'travel' | 'work' | 'social' | 'rest';
 export interface Hour {
@@ -15,6 +20,12 @@ export interface Hour {
   kind: Action;
   at: Point;
   ride?: 'rail' | 'car';
+  /** Too ill, or too far into labour, to be anywhere but in bed. */
+  abed?: boolean;
+  /** The procession or ceremony this hour is part of. */
+  rite?: Rite;
+  /** The new grave this hour is spent beside. */
+  grave?: Point;
 }
 export interface Walker {
   p: Life;
@@ -31,22 +42,28 @@ export interface Walker {
   depth: number;
   indoors: boolean;
   ride?: 'rail' | 'car';
+  /** The home they share with the rest of their household, and their family. */
+  house: number;
+  clan: Clan;
+  /** Their place at the table while their household is the one on show. */
+  seat?: number;
+  /** What they have put on for the day, and whether age or sickness has them stooped over a stick. */
+  dress?: 'mourning' | 'bride' | 'groom' | 'guest';
+  frail?: boolean;
+  /** Dead by the date on show, and so no longer in the streets. */
+  gone?: boolean;
   /** The street route of the journey under way: points and the distance walked to reach each. */
   path?: { of: Hour; ground: Ground; points: number[] };
 }
 
-function doorstep(ground: Ground, p: Point, key: number, spread = 0.6): Point {
-  const at = { u: p.u + (roll(key, 1) - 0.5) * spread, v: p.v + (roll(key, 2) - 0.5) * spread };
-  return ground.depth(at.u, at.v) < -0.5 && dryLine((u, v) => ground.depth(u, v), at, p) ? at : p;
-}
-export function resident(p: Life, families: Families, ground: Ground, weather: Weather): Walker {
+export function resident(p: Life, families: Families, ground: Ground, weather: Weather, culture: CultureInfo = ground.place.culture): Walker {
   const work = occupation(p, ground.place);
-  const homeKey = families.homeKey(p, ground.place.year);
-  const home = doorstep(ground, ground.site('home', homeKey), p.key, 0.7);
+  const house = families.homeKey(p, ground.place.year);
+  const home = door(ground, house);
   const yard = ground.site(work.site, mix(p.key, 99));
   const open = ['field', 'wild', 'square', 'water', 'dock', 'market', 'pen'].includes(work.site);
   const job = work.site === 'home' ? home : doorstep(ground, yard, p.key, open ? (work.site === 'dock' ? 1.5 : 2.6) : .95);
-  const walker = { p, work, home, job, plan: [], index: 0, phase: roll(p.key, 33) * 6.28, x: 0, y: 0, u: 0, v: 0, depth: 0, indoors: false };
+  const walker = { p, work, home, job, house, clan: new Clan(families, culture), plan: [], index: 0, phase: roll(p.key, 33) * 6.28, x: 0, y: 0, u: 0, v: 0, depth: 0, indoors: false };
   planDay(walker, ground, weather);
   return walker;
 }
@@ -60,18 +77,31 @@ const INFANT: Record<Action, string> = {
   social: 'All the faces I know are here.',
 };
 export function planDay(w: Walker, ground: Ground, weather: Weather) {
-  const { p, work, home, job } = w;
+  const { p, work, clan } = w;
   const place = ground.place;
+  const date = weather.when;
   const salt = mix(p.key, weather.day);
+  // Marrying takes them to another door.
+  const house = clan.families.homeKey(p, date);
+  if (house !== w.house) {
+    const moved = door(ground, house);
+    if (w.job === w.home) w.job = moved;
+    w.home = moved;
+    w.house = house;
+  }
+  const { home, job } = w;
+  // Those under one roof rise, eat and lie down together.
+  const hearth = mix(house, weather.day);
+  const mates = household(clan.families, p, clan.around(p, date), date);
   const dawn = Math.max(270, Math.min(500, weather.dawn));
   const industrial = ground.industrial || ground.modern;
-  const shift = Math.round((roll(p.key, Math.floor(p.born), 54) - 0.44) * (industrial ? 200 : 106) + (roll(salt, 2) - .5) * 22);
+  const shift = Math.round((roll(house, 54) - 0.44) * (industrial ? 200 : 106) + (roll(hearth, 2) - .5) * 22);
   const wake = Math.round((industrial ? 370 : dawn) + shift);
   let start = wake + 96;
   const lunch = Math.max(start + 100, 715 + shift);
   const finish = Math.max(lunch + 130, Math.round((industrial ? 985 : Math.min(weather.dusk - 110, 985)) + shift));
   const weekly = place.techniques.includes('writing');
-  const restDay = weekly && weather.weekday === 0 && !['Nurse', 'Driver', 'Herder'].includes(work.title);
+  const restDay = weekly && weather.weekday === 0 && !['Nurse', 'Driver', 'Herder', 'Innkeeper', 'Care worker'].includes(work.title);
   const age = ageAt(p, place.year);
   const plague = boutOn(p, weather.day);
   const sick = !!plague || (illYear(p, place.year) && roll(p.key, weather.day, 6) < (place.strife.plague ? 0.78 : 0.28));
@@ -81,13 +111,14 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const playing = work.title === 'Child', pupil = work.title === 'Pupil';
   // Elders who stay in, and healers, have nowhere to go of a morning.
   const stays = work.site === 'home';
-  const familyTime = restDay || (place.strife.war && roll(salt, 32) < 0.23);
+  const familyTime = restDay || (place.strife.war && roll(hearth, 32) < 0.23);
+  const alone = !mates.length;
   const market = doorstep(ground, ground.site('market', salt), salt, 1.5);
   const prayer = place.faith && place.faith.kind !== 'secular' && (restDay || roll(salt, 31) < 0.18);
   const gathering = doorstep(ground, ground.site(prayer ? 'shrine' : 'square', salt), salt, 1.6);
   const drives = place.has.car > roll(p.key, 48) && place.transport.road;
   const travel = sheltered || familyTime
-    ? 'Walking with family'
+    ? (alone ? 'Stepping out' : 'Walking with family')
     : stays
     ? 'Seeing to the house'
     : playing
@@ -114,9 +145,9 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const add = (start: number, title: string, why: string, thought: string, kind: Action, at: Point, ride?: Hour['ride']) =>
     w.plan.push({ start, title, why, thought, kind, at, ride });
   w.plan = [];
-  add(0, 'Sleeping', 'The household is resting through the night.', 'The house is quiet.', 'sleep', home);
-  add(wake, 'Washing and waking', 'The household is stirring for the day.', 'I heard somebody else get up first.', 'rest', home);
-  add(wake + 24, 'Sharing breakfast', 'There is a little time to eat together.', 'Save a little for later.', 'meal', home);
+  add(0, 'Sleeping', alone ? 'A night alone under their own roof.' : 'The household is resting through the night.', 'The house is quiet.', 'sleep', home);
+  add(wake, 'Washing and waking', alone ? 'The day begins when they do.' : 'The household is stirring for the day.', alone ? 'Nobody else will fetch the water for me.' : 'I heard somebody else get up first.', 'rest', home);
+  add(wake + 24, alone ? 'Eating breakfast' : 'Sharing breakfast', alone ? 'A bite to eat before the day.' : 'There is a little time to eat together.', 'Save a little for later.', 'meal', home);
   const stops = ground.stops;
   const commute = travel === 'Taking the train' && stops.length > 1;
   if (commute) {
@@ -160,7 +191,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : sick
     ? 'Recovering at home'
     : familyTime
-    ? 'Visiting with family'
+    ? (alone ? 'Taking the day off' : 'Visiting with family')
     : wetWork
     ? 'Mending equipment under cover'
     : work.title === 'Farmer'
@@ -173,7 +204,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : sick
     ? 'Illness has interrupted the usual routine.'
     : familyTime
-    ? 'The household has set aside the day together.'
+    ? (alone ? 'A day with no work in it.' : 'The household has set aside the day together.')
     : wetWork
     ? 'The weather has interrupted work outdoors.'
     : work.why;
@@ -182,7 +213,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : sick
     ? 'A drink of water would help.'
     : familyTime
-    ? (little ? 'I like it when everyone is home.' : 'It has been a while since we sat together.')
+    ? (alone ? 'A slow morning suits me.' : little ? 'I like it when everyone is home.' : 'It has been a while since we sat together.')
     : wetWork
     ? 'At least it is dry in here.'
     : work.thought;
@@ -255,21 +286,29 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   add(
     finish + 82,
     sheltered ? 'Waiting for supper' : 'Returning home',
-    'The household will eat together this evening.',
-    'I wonder who got home first.',
+    alone ? 'Supper waits to be made.' : 'The household will eat together this evening.',
+    alone ? 'It will be good to shut the door.' : 'I wonder who got home first.',
     sheltered ? 'rest' : 'travel',
     home,
   );
-  add(finish + 126, 'Sharing supper', 'Tonight the household shares a meal of ' + meal + '.', 'This tastes better after a long day.', 'meal', home);
+  add(
+    finish + 126,
+    alone ? 'Eating supper' : 'Sharing supper',
+    alone ? 'A meal of ' + meal + ', eaten alone.' : 'Tonight the household shares a meal of ' + meal + '.',
+    alone ? 'It is quiet with only me to eat it.' : 'This tastes better after a long day.',
+    'meal',
+    home,
+  );
   add(
     finish + 180,
-    age < 16 ? 'Listening to a story' : 'Talking with family',
-    'The evening belongs to the household.',
-    age < 16 ? 'I want to hear how it ends.' : 'I remember hearing that story as a child.',
-    'social',
+    alone ? 'Sitting up a while' : age < 16 ? 'Listening to a story' : 'Talking with family',
+    alone ? 'The evening is their own.' : 'The evening belongs to the household.',
+    alone ? 'I could call on a neighbour tomorrow.' : age < 16 ? 'I want to hear how it ends.' : 'I remember hearing that story as a child.',
+    alone ? 'rest' : 'social',
     home,
   );
   add(Math.min(1415, finish + (industrial ? 300 : 250)), 'Sleeping', 'Rest restores energy for tomorrow.', 'The house is quiet.', 'sleep', home);
+  occasions(w, ground, date);
   // The smallest have no thoughts of chores, trains or old stories.
   if (young) for (const h of w.plan) h.thought = sick && h.kind !== 'sleep' ? 'I want to be held.' : INFANT[h.kind];
   w.index = 0;
@@ -291,7 +330,7 @@ export function illYear(p: Life, year: number) {
 }
 
 /** The way along the streets, as flat triples of u, v and distance so far. */
-function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
+export function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
   const paths = ground.paths;
   const points = [from.u, from.v, 0];
   const push = (u: number, v: number) => {
@@ -311,6 +350,38 @@ function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
   }
   push(to.u, to.v);
   return points;
+}
+
+/** Where one is, a share of the way along such a way. */
+export function along(points: readonly number[], share: number): Point {
+  const s = share * points[points.length - 1];
+  let n = 3;
+  while (n < points.length - 3 && points[n + 2] < s) n += 3;
+  const span = points[n + 2] - points[n - 1];
+  const f = span > 0 ? Math.max(0, Math.min(1, (s - points[n - 1]) / span)) : 1;
+  return { u: points[n - 3] + (points[n] - points[n - 3]) * f, v: points[n - 2] + (points[n + 1] - points[n - 2]) * f };
+}
+
+const processions = new WeakMap<Rite, number[]>();
+/** The one way a procession takes, from the house to where it is bound. */
+export function processionOf(ground: Ground, rite: Rite) {
+  let found = processions.get(rite);
+  if (!found) processions.set(rite, found = streetPath(rite.from, rite.at, ground, 0));
+  return found;
+}
+/**
+ * Where one walks in a procession: behind the bier, or behind the couple, a little to one side. They
+ * fall into line as they leave the house and break ranks as they arrive.
+ */
+function inProcession(w: Walker, ground: Ground, hour: Hour, from: Point, share: number): Point {
+  const points = processionOf(ground, hour.rite!), long = points[points.length - 1] || 1;
+  const leads = w.dress === 'bride' || w.dress === 'groom';
+  const back = leads ? 0 : 0.5 + roll(w.p.key, 331) * 2.2;
+  const side = leads ? (w.dress === 'bride' ? 0.18 : -0.18) : (roll(w.p.key, 332) - 0.5) * 0.5;
+  const line = along(points, Math.max(0, share * long - back * Math.min(1, (1 - share) * 5)) / long);
+  const joining = Math.max(0, 1 - share / 0.08), leaving = Math.max(0, (share - 0.9) / 0.1);
+  const mix = (a: number, b: number, c: number) => a + (b - a) * joining + (c - a) * leaving;
+  return { u: mix(line.u + side, from.u, hour.at.u), v: mix(line.v - side, from.v, hour.at.v) };
 }
 
 // Each doorway connects to a street. Trips follow those streets in order, even at fast speed.
@@ -336,21 +407,23 @@ export function position(w: Walker, minute: number, ground: Ground) {
     ({ u, v } = ground.rail(from + (ground.railAt(to) - from) * f));
   } else if (current.kind === 'travel' && i > 0) {
     if (w.path?.of !== current || w.path.ground !== ground) w.path = { of: current, ground, points: streetPath(plan[i - 1].at, to, ground, w.phase) };
-    const points = w.path.points;
-    const s = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start) * points[points.length - 1];
-    let n = 3;
-    while (n < points.length - 3 && points[n + 2] < s) n += 3;
-    const span = points[n + 2] - points[n - 1];
-    const f = span > 0 ? Math.max(0, Math.min(1, (s - points[n - 1]) / span)) : 1;
-    u = points[n - 3] + (points[n] - points[n - 3]) * f;
-    v = points[n - 2] + (points[n + 1] - points[n - 2]) * f;
+    ({ u, v } = along(w.path.points, (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start)));
+    if (current.rite) ({ u, v } = inProcession(w, ground, current, plan[i - 1].at, (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start)));
   } else if (current.kind !== 'sleep') {
     const phase = minute * 0.07 + w.phase;
     const spread = current.kind === 'work' ? 0.31 : 0.13;
     u += Math.sin(phase) * spread;
     v += Math.cos(phase * 0.73) * spread;
   }
+  // The household on show has its places round the table in the opened room.
+  const room = w.seat !== undefined && w.indoors && current.at === w.home ? ground.houseAt(w.home) : null;
+  if (room) ({ u, v } = room);
   const pos = ground.project(u, v);
+  if (room) {
+    const seat = current.abed ? BED : seatAt(w.seat!);
+    pos.x += seat.x;
+    pos.y += seat.y;
+  }
   w.u = u;
   w.v = v;
   w.x = pos.x;
@@ -364,7 +437,11 @@ export function needs(w: Walker, minute: number) {
   const wake = w.plan[1].start;
   return {
     Food: Math.max(10, Math.round(99 - (minute - meal) * 0.17)),
-    Energy: current.kind === 'sleep'
+    Energy: current.abed
+      ? 12
+      : w.frail
+      ? Math.max(12, Math.round(52 - (minute - wake) / 20))
+      : current.kind === 'sleep'
       ? Math.min(99, 40 + Math.round((minute - w.plan.at(-1)!.start + 1440) % 1440 * .14))
       : Math.max(12, Math.round(97 - (minute - wake) / 14)),
     Company: current.kind === 'social' || current.kind === 'meal' ? 96 : 56 + w.p.key % 28,

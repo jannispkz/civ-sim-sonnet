@@ -166,6 +166,17 @@ const jobs = {
     'book',
   ),
   pupil: job('Pupil', 'school', 'Practising a lesson', 'The teacher has set the class a new exercise.', 'I think I can do this one by myself.', 'book'),
+  baker: job('Baker', 'workshop', 'Setting the loaves to bake', 'Half the street takes its bread from this oven.', 'The heat is in the stones. Now.', 'basket'),
+  innkeeper: job('Innkeeper', 'market', 'Serving those off the road', 'Travellers want a meal and somewhere to sleep.', 'That one has not paid for yesterday.', 'pot'),
+  carter: job('Carter', 'square', 'Loading the cart', 'Grain and timber have to be across town by noon.', 'The near wheel is creaking again.', 'staff'),
+  washer: job('Washer', 'water', 'Beating the wash clean', 'Other households pay to have their linen done.', 'My hands will not be warm till evening.', 'basket'),
+  servant: job('Servant', 'hall', 'Seeing to a great house', 'There are floors, fires and water to be carried.', 'They never notice unless it is missed.', 'pot'),
+  shopkeeper: job('Shop assistant', 'market', 'Filling the shelves', 'The morning has emptied half of them.', 'Somebody will want the one at the very back.', 'bag'),
+  cook: job('Cook', 'market', 'Getting the orders out', 'The midday rush has no patience.', 'Two more, and then I sit down.', 'pot'),
+  carer: job('Care worker', 'hospital', 'Helping someone to wash and dress', 'Those who cannot manage alone are waiting.', 'Slowly. We have time for this.', 'bag'),
+  assembler: job('Assembler', 'mill', 'Fitting parts on the line', 'The next one is already on its way along.', 'That screw never sits straight the first time.', 'hammer'),
+  mechanic: job('Mechanic', 'workshop', 'Taking an engine apart', 'Its owner cannot get to work without it.', 'There is the worn one.', 'hammer'),
+  electrician: job('Electrician', 'workshop', 'Tracing a fault in the wiring', 'A whole house is sitting in the dark.', 'Test it before you touch it.', 'bag'),
   child: job('Child', 'square', 'Playing a chasing game', 'The other children have finished their chores.', 'One more turn before we go home.', 'none'),
   infant: job('Small child', 'home', 'Being cared for', 'Someone at home is looking after the little one.', 'A familiar voice is close by.', 'none'),
   elder: job('Elder', 'home', 'Helping at home', 'The household shares its lighter work.', 'I have done this since I was small.', 'basket'),
@@ -181,7 +192,17 @@ const SHARES = new Map<Work, Share>([
   [jobs.potter, byHand],
   [jobs.weaver, byHand],
   [jobs.miner, [0.4, ['factories', 0.6], ['automobile', 0.25], ['computing', 0.08], ['robotics', 0]]],
-  [jobs.mill, [1, ['ai', 0.6], ['robotics', 0.1]]],
+  [jobs.mill, [1, ['automobile', 0.6], ['computing', 0.25], ['robotics', 0.05]]],
+  [jobs.assembler, [1, ['ai', 0.6], ['robotics', 0.1]]],
+  [jobs.mechanic, [0.6, ['robotics', 0.3]]],
+  [jobs.electrician, [0.4, ['robotics', 0.2]]],
+  [jobs.baker, [0.8, ['factories', 0.4], ['computing', 0.15], ['robotics', 0.05]]],
+  [jobs.innkeeper, [0.5, ['computing', 0.3]]],
+  [jobs.carter, [0.7]],
+  [jobs.washer, [0.6]],
+  [jobs.servant, [0.7, ['automobile', 0.25], ['computing', 0.05], ['robotics', 0]]],
+  [jobs.shopkeeper, [1, ['ai', 0.6], ['robotics', 0.2]]],
+  [jobs.cook, [0.6]],
   [jobs.builder, [1, ['factories', 0.7], ['robotics', 0.3]]],
   [jobs.porter, [1, ['automobile', 0.4], ['containers', 0.1], ['robotics', 0]]],
   [jobs.driver, [1, ['robotics', 0.1]]],
@@ -255,10 +276,23 @@ export function occupation(p: Life, place: PlaceContext): Work {
     if (has('pottery')) options.push(jobs.potter);
     if (has('weaving')) options.push(jobs.weaver);
     if (has('iron') || has('copper')) options.push(jobs.miner);
-    if (has('factories')) options.push(jobs.mill, jobs.mill);
+    // The mills are most of industry until engines are built by the line.
+    const engines = has('automobile') || has('computing');
+    if (has('factories')) options.push(jobs.mill, engines ? jobs.assembler : jobs.mill);
+    if (has('factories') && engines) options.push(jobs.mechanic);
+    if (has('factories') && engines && place.has.electricity > 0) options.push(jobs.electrician);
   } else {
-    // A band of foragers has nobody to sell to.
-    options.push(place.settlement?.kind === 'camp' || (!place.settlement && !has('farming')) ? jobs.healer : jobs.merchant);
+    // A band of foragers has nobody to sell to, and nobody to bake or wash for.
+    const band = place.settlement?.kind === 'camp' || (!place.settlement && !has('farming'));
+    options.push(band ? jobs.healer : jobs.merchant);
+    if (!band) {
+      if (has('farming')) options.push(jobs.baker, jobs.innkeeper);
+      if (has('wheel') && !has('automobile')) options.push(jobs.carter);
+      if (has('weaving') && !has('electricity')) options.push(jobs.washer);
+      if (has('masonry') && place.polity) options.push(jobs.servant);
+      if (has('factories')) options.push(jobs.shopkeeper, jobs.cook);
+      if (has('germ-theory') && has('electricity')) options.push(jobs.carer);
+    }
     if (place.transport.port) options.push(jobs.porter, jobs.porter);
     if (place.polity) options.push(jobs.soldier);
     if (place.faith && place.faith.kind !== 'secular') options.push(jobs.priest);

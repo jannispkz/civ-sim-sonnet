@@ -5,9 +5,11 @@ import { Flag } from '../src/shared/earth.ts';
 import { cellAt } from '../src/shared/grid.ts';
 import { type HistoryClient, type PlaceContext, TECHNIQUES } from '../src/shared/world.ts';
 import { planDay, position, type Walker } from '../src/street/day.ts';
+import { DAY, declineOf, eraOf, household, howDied } from '../src/street/family.ts';
+import { buried } from '../src/street/occasions.ts';
 import { exampleHistory, examplePlace, examples } from '../src/street/examples.ts';
 import { ageAt, deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
-import { conditions, Ground, townLine } from '../src/street/place.ts';
+import { conditions, Ground, GRAVEYARD, townLine } from '../src/street/place.ts';
 import { askAfterNotables, createRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
 import { nextTarget, SPEEDS, yearsPerSecond } from '../src/street/time.ts';
@@ -107,6 +109,7 @@ describe('street history and families', () => {
     const world = JSON.stringify(client.snapshot), save = await client.save(), place = await client.place(examples[1].cell);
     const before = JSON.stringify(place);
     const signatures = [];
+    const seated = new Set<string>();
     for (const watched of [true, false]) {
       const stage = new Stage(place, earth, new StreetRegister(client.seed));
       if (watched) stage.select(stage.interesting()!);
@@ -115,9 +118,15 @@ describe('street history and families', () => {
         stage.tick(.1);
         for (const w of stage.walkers) position(w, stage.minute, stage.ground);
       }
+      if (watched) for (const w of stage.walkers) if (w.seat !== undefined) seated.add(w.p.id);
       signatures.push(stage.walkers.map((w) => [w.p.id, w.p.death, w.x, w.y, w.plan[w.index].title]));
     }
-    expect(signatures[0]).toEqual(signatures[1]);
+    // Following someone brings their family into the streets, strangers make room, and their household
+    // takes its places at home. Nobody else changes.
+    const unwatched = new Map(signatures[1].map((s) => [s[0], s]));
+    const both = signatures[0].filter((s) => unwatched.has(s[0]) && !seated.has(s[0] as string));
+    expect(both.length).toBeGreaterThan(signatures[0].length - 20);
+    expect(both).toEqual(both.map((s) => unwatched.get(s[0])!));
     expect(JSON.stringify(place)).toBe(before);
     expect(JSON.stringify(client.snapshot)).toBe(world);
     expect(await client.save()).toEqual(save);
@@ -276,6 +285,36 @@ describe('work and days that fit the era and the age', () => {
     expect(share(modern, 'Mill hand')).toBeGreaterThan(share(later, 'Mill hand'));
   });
 
+  test('no one trade takes over a town, and each age has trades of its own', () => {
+    for (const stage of [medieval, modern]) {
+      expect(share(stage, 'Merchant')).toBeLessThan(.15);
+      expect(share(stage, 'Mill hand')).toBeLessThan(.08);
+    }
+    for (const title of ['Baker', 'Innkeeper', 'Carter', 'Washer', 'Servant']) expect(count(medieval, title)).toBeGreaterThan(0);
+    for (const title of ['Shop assistant', 'Cook', 'Care worker', 'Assembler', 'Mechanic', 'Electrician']) {
+      expect(count(modern, title)).toBeGreaterThan(0);
+      expect(count(medieval, title) + count(camp, title)).toBe(0);
+    }
+    expect(count(camp, 'Baker') + count(camp, 'Servant') + count(modern, 'Carter') + count(modern, 'Washer')).toBe(0);
+  });
+
+  test('someone followed before there were as many trades keeps their own', () => {
+    const place = modern.place;
+    const hand = modern.walkers.find((w) => !w.p.notable && !w.p.served && w.work.title === 'Mill hand' && ageAt(w.p, place.year) >= 20 && ageAt(w.p, place.year) < 30)!.p;
+    const other = modern.walkers.find((w) => !w.p.notable && !w.p.served && w.work.title === 'Cook' && ageAt(w.p, place.year) >= 20 && ageAt(w.p, place.year) < 30)!.p;
+    const book = new StreetRegister(place.seed);
+    book.remember(hand, modern.families, place);
+    book.remember(other, modern.families, place);
+    const old = JSON.parse(book.serialize());
+    delete old.works;
+    // The shorter list had them at something that today's pick would not give them.
+    old.people.find((row: number[]) => row.slice(0, 4).join('.') === other.id)[11] = old.names.push('Merchant') - 1;
+    const loaded = new StreetRegister(place.seed, JSON.stringify(old));
+    expect(occupation(loaded.get(hand.id)!, place).title).toBe('Mill hand');
+    expect(occupation(loaded.get(other.id)!, place).title).toBe('Merchant');
+    expect(occupation(new StreetRegister(place.seed, loaded.serialize()).get(other.id)!, place).title).toBe('Merchant');
+  });
+
   test('captions and thoughts fit the age, and nobody is at a market that is not there', () => {
     expect(camp.ground.market).toBe(false);
     expect(ancient.ground.market).toBe(true);
@@ -317,12 +356,14 @@ describe('work and days that fit the era and the age', () => {
     const place = ancient.place;
     const grown = ancient.walkers.filter((w) => !w.p.notable && !w.p.served && ageAt(w.p, place.year) >= 18 && ageAt(w.p, place.year) < 30);
     const trader = grown.find((w) => w.work.title === 'Merchant')!.p;
-    const woman = grown.find((w) => w.p.female && w.work.title === 'Merchant' && w.p.id !== trader.id)!.p;
+    const serving = ['Merchant', 'Baker', 'Innkeeper', 'Carter', 'Washer', 'Servant'];
+    const woman = grown.find((w) => w.p.female && serving.includes(w.work.title) && w.p.id !== trader.id)!.p;
     const book = new StreetRegister(place.seed);
     book.remember(trader, ancient.families, place);
     book.remember(woman, ancient.families, place);
     const old = JSON.parse(book.serialize());
     delete old.trades;
+    delete old.works;
     const work = (id: string, title: string) => {
       old.people.find((row: number[]) => row.slice(0, 4).join('.') === id)[11] = old.names.push(title) - 1;
     };
@@ -335,6 +376,237 @@ describe('work and days that fit the era and the age', () => {
     loaded = new StreetRegister(place.seed, loaded.serialize());
     expect(occupation(loaded.get(trader.id)!, place).title).toBe('Scribe');
   });
+});
+
+describe('family at home', () => {
+  const eras = [examplePlace(0), examplePlace(2), examplePlace(4), examplePlace(5)];
+  const at = (w: Walker, kind: string, last = false) => {
+    const found = w.plan.filter((h) => h.kind === kind);
+    return found[last ? found.length - 1 : 0]?.start;
+  };
+
+  test('the followed one\'s household is in the streets, however many of them the town was drawn with', () => {
+    for (const place of eras) {
+      const stage = new Stage(place, earth, new StreetRegister(place.seed));
+      const count = stage.walkers.length;
+      let looked = 0;
+      for (const { p } of stage.walkers.filter((w) => !w.p.notable).slice(0, 60)) {
+        stage.select(p);
+        const kin = stage.families.kin(p, place.culture, place.year);
+        const mates = household(stage.families, p, kin, place.year);
+        expect(stage.housemates().map((w) => w.p.id).sort()).toEqual(mates.map((k) => k.person.id).sort());
+        // Every partner and every parent of a young child is there to be met.
+        for (const k of mates) expect(stage.people.has(k.person.id)).toBe(true);
+        looked += mates.length;
+        expect(stage.walkers.length).toBe(count);
+        expect(stage.people.size).toBe(count);
+      }
+      expect(looked).toBeGreaterThan(40);
+    }
+  });
+
+  test('those under one roof rise, eat and go to bed together, in every season', () => {
+    for (const place of eras) {
+      const stage = new Stage(place, earth, new StreetRegister(place.seed));
+      for (const day of [0, 1, 91, 182, 274]) {
+        const weather = conditions(place, earth, day);
+        const homes = new Map<number, Walker[]>();
+        for (const w of stage.walkers) {
+          planDay(w, stage.ground, weather);
+          homes.set(w.house, [...(homes.get(w.house) ?? []), w]);
+        }
+        let shared = 0;
+        for (const [first, ...rest] of homes.values()) {
+          // The last meal of any day is two hours before the end of the list, whatever the day holds.
+          const supper = (w: Walker) => w.plan.at(-3)!.start;
+          for (const other of rest) {
+            expect(other.home).toEqual(first.home);
+            expect(other.plan[1].start).toBe(first.plan[1].start);
+            expect(supper(other)).toBe(supper(first));
+            expect(at(other, 'sleep', true)).toBe(at(first, 'sleep', true));
+            shared++;
+          }
+        }
+        expect(shared).toBeGreaterThan(20);
+      }
+    }
+  });
+
+  test('at supper they sit round one table in the opened house', () => {
+    const place = examplePlace(2), stage = new Stage(place, earth, new StreetRegister(place.seed));
+    const w = stage.walkers.find((w) => !w.p.notable && household(stage.families, w.p, stage.families.kin(w.p, place.culture, place.year), place.year).length >= 2)!;
+    stage.select(w.p);
+    const supper = w.plan.find((h) => h.title === 'Sharing supper')!;
+    const table = [w, ...stage.housemates()];
+    for (const one of table) position(one, supper.start + 5, stage.ground);
+    const house = stage.ground.houseAt(w.home)!;
+    const spot = stage.ground.project(house.u, house.v);
+    for (const one of table) {
+      expect(one.indoors).toBe(true);
+      expect(one.plan[one.index].kind).toBe('meal');
+      expect(Math.hypot(one.x - spot.x, (one.y - spot.y + 13) * 2)).toBeLessThan(30);
+    }
+    expect(new Set(table.map((one) => one.x + ',' + one.y)).size).toBe(table.length);
+  });
+
+  test('whoever lives alone does not eat with a family that is not there', () => {
+    const place = examplePlace(2), stage = new Stage(place, earth, new StreetRegister(place.seed));
+    const alone = stage.walkers.filter((w) => !household(stage.families, w.p, stage.families.kin(w.p, place.culture, place.year), place.year).length);
+    expect(alone.length).toBeGreaterThan(0);
+    for (const w of alone) {
+      for (const h of w.plan) expect(h.title + h.why + h.thought).not.toMatch(/Sharing (supper|breakfast)|household shares|with family|somebody else|who got home/);
+    }
+  });
+});
+
+describe('the days that change a life', () => {
+  const eras = [examplePlace(0), examplePlace(2), examplePlace(4), examplePlace(5)];
+  const open = (place: PlaceContext) => new Stage(place, earth, new StreetRegister(place.seed));
+  /** Follows `p` and shows the first day on which `moment` has come. */
+  const goTo = (stage: Stage, p: Life, moment: number) => {
+    stage.jumpTo(moment, 600);
+    stage.date = stage.skip!.date;
+    stage.dawn();
+    stage.select(p);
+    return stage.people.get(p.id)!;
+  };
+  const kinOf = (stage: Stage, p: Life) => stage.families.kin(p, stage.place.culture, stage.place.year + 14);
+  const ordered = (stage: Stage) => {
+    for (const w of stage.walkers) {
+      expect(w.plan[0].start).toBe(0);
+      for (let i = 1; i < w.plan.length; i++) expect(w.plan[i].start).toBeGreaterThan(w.plan[i - 1].start);
+      expect(w.plan.at(-1)!.start).toBeLessThan(1440);
+    }
+  };
+  /** Looks through the town for somebody to whom something is about to happen. */
+  function find<T>(stage: Stage, look: (p: Life) => T | undefined | false | null): [Life, T] {
+    for (const { p } of stage.walkers) {
+      if (p.notable || deadAt(p, stage.place.year)) continue;
+      const found = look(p);
+      if (found) return [p, found];
+    }
+    throw new Error('nobody in ' + stage.place.year);
+  }
+  const coming = (stage: Stage, moment: number) => moment > stage.place.year + 0.5 && moment < stage.place.year + 12;
+
+  test('a wedding is walked to, vowed and feasted by the two who marry', () => {
+    for (const place of eras) {
+      const stage = open(place);
+      const [p, partner] = find(stage, (p) => {
+        if (!coming(stage, p.marriage) || livesAt(p, p.marriage + DAY) !== place.cell || deadAt(p, p.marriage + 2 * DAY)) return null;
+        const other = stage.families.partnerOf(p, place.culture);
+        return other && !deadAt(other, p.marriage + 2 * DAY) ? other : null;
+      });
+      const w = goTo(stage, p, p.marriage), other = stage.people.get(partner.id)!;
+      ordered(stage);
+      expect(w.dress).toBe(p.female ? 'bride' : 'groom');
+      const rite = w.plan.find((h) => h.rite)!.rite!;
+      expect(rite.kind).toBe('wedding');
+      expect(rite.era).toBe(eraOf(place));
+      expect(other.plan.find((h) => h.rite)!.rite).toEqual(rite);
+      for (const one of [w, other]) {
+        position(one, rite.arrives + 5, stage.ground);
+        expect(one.indoors).toBe(false);
+        expect(Math.hypot(one.u - rite.at.u, one.v - rite.at.v)).toBeLessThan(1);
+      }
+      expect(w.plan.map((h) => h.title)).toContain('At the wedding feast');
+    }
+  });
+
+  test('a death in the family is buried at the burial ground, and mourned after', () => {
+    for (const place of eras) {
+      const stage = open(place);
+      const [p, dead] = find(stage, (p) =>
+        kinOf(stage, p).find(({ person, relation }) =>
+          (relation === 'Mother' || relation === 'Father' || relation === 'Partner') && person.death !== null && !person.struck &&
+          coming(stage, person.death) && livesAt(person, person.death) === place.cell && livesAt(p, person.death) === place.cell &&
+          ageAt(p, person.death) >= 5 && !deadAt(p, person.death + 40 * DAY) && !declineOf(p, person.death + DAY) &&
+          !(Math.abs(p.marriage - person.death) < 2 * DAY)
+        )?.person);
+      const w = goTo(stage, p, dead.death!);
+      ordered(stage);
+      expect(w.dress).toBe('mourning');
+      const rite = w.plan.find((h) => h.rite)!.rite!;
+      expect(rite).toMatchObject({ kind: 'funeral', key: dead.key });
+      position(w, rite.arrives + 20, stage.ground);
+      const ground = stage.ground.graveyard!;
+      expect(Math.hypot(w.u - ground.u, w.v - ground.v)).toBeLessThan(5);
+      expect(w.plan.some((h) => h.title.includes(dead.name.split(' ')[0]))).toBe(true);
+      expect(stage.gatherings().rites).toContainEqual(rite);
+      // The dead are not about the streets.
+      expect(stage.people.get(dead.id)?.gone ?? true).toBe(true);
+
+      const later = goTo(stage, p, dead.death! + 2 * DAY);
+      ordered(stage);
+      expect(later.dress).toBe('mourning');
+      expect(later.plan.some((h) => h.rite?.key === dead.key)).toBe(false);
+    }
+  });
+
+  test('a natural death has a cause, and can be seen coming over weeks', () => {
+    for (const place of eras) {
+      const stage = open(place);
+      const [p, days] = find(stage, (p) => {
+        if (p.death === null || p.struck || !coming(stage, p.death) || ageAt(p, p.death) < 20) return null;
+        const days = (p.death - (declineOf(p, p.death - DAY)?.ailment.days ?? 0) * DAY);
+        return livesAt(p, p.death) === place.cell && livesAt(p, days) === place.cell && p.marriage < days ? declineOf(p, p.death - DAY)!.ailment.days : null;
+      });
+      expect(howDied(p)).toMatch(/^of /);
+      const early = goTo(stage, p, p.death! - days * 0.8 * DAY);
+      expect(early.frail).toBe(true);
+      ordered(stage);
+      const last = goTo(stage, p, p.death! - 2 * DAY);
+      ordered(stage);
+      expect(last.plan.every((h) => h.abed)).toBe(true);
+      position(last, 700, stage.ground);
+      expect(last.indoors).toBe(true);
+    }
+  });
+
+  test('a birth keeps the mother from her work, and the day is about the child', () => {
+    for (const place of eras) {
+      const stage = open(place);
+      const [p, child] = find(stage, (p) =>
+        p.female && kinOf(stage, p).find(({ person, relation }) =>
+          (relation === 'Son' || relation === 'Daughter') && coming(stage, person.born) && livesAt(p, person.born) === place.cell &&
+          !deadAt(p, person.born + 60 * DAY) && !deadAt(person, person.born + 60 * DAY) && !declineOf(p, person.born + DAY)
+        )?.person);
+      const w = goTo(stage, p, child.born);
+      ordered(stage);
+      expect(w.plan.map((h) => h.title)).toContain('In labour');
+      expect(w.plan.some((h) => h.title === 'Holding ' + child.name.split(' ')[0] + ' for the first time')).toBe(true);
+      expect(w.plan.some((h) => h.kind === 'work')).toBe(false);
+    }
+  });
+
+  test('the burial ground is open ground that nothing is built or grown on', () => {
+    for (let i = 0; i < examples.length; i++) {
+      const ground = new Ground(examplePlace(i), earth);
+      if (!ground.sites.has('burial')) continue;
+      const at = ground.graveyard!;
+      expect(at).not.toBeNull();
+      const over = ground.props.filter((p) => p.kind !== 'grave' && Math.abs(p.u - at.u) < GRAVEYARD && Math.abs(p.v - at.v) < GRAVEYARD);
+      expect(over.map((p) => p.kind)).toEqual([]);
+      for (const site of ground.sites.get('burial')!) expect(ground.wet(site.u, site.v)).toBe(false);
+    }
+  });
+
+  test('plans stay whole on every one of a family\'s days', () => {
+    for (const place of eras) {
+      const stage = open(place);
+      let days = 0;
+      for (const { p } of stage.walkers.filter((w) => !w.p.notable && !deadAt(w.p, place.year)).slice(0, 12)) {
+        const dates = [p, ...kinOf(stage, p).map((k) => k.person)].flatMap((q) => [q.born, q.marriage, q.death, q.death === null || !buried(q) ? null : q.death - 2 * DAY])
+          .filter((d): d is number => d !== null && d > place.year && d < place.year + 20);
+        for (const date of dates) {
+          goTo(stage, p, date);
+          ordered(stage);
+          days++;
+        }
+      }
+      expect(days).toBeGreaterThan(5);
+    }
+  }, 30_000);
 });
 
 describe('the header of a struck town', () => {

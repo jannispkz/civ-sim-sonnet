@@ -4,7 +4,7 @@ import { cellLat } from '../shared/grid.ts';
 import { hashString, mix, roll } from '../shared/rng.ts';
 import type { ChronicleEvent, PlaceContext } from '../shared/world.ts';
 import { type Landmark, LANDMARKS } from './monuments.ts';
-import { EXTENT, type Paths, type Layout, layoutFor, OLD_QUARTER, type Plot, type Point, type Quarter } from './layout.ts';
+import { dryLine, EXTENT, type Paths, type Layout, layoutFor, OLD_QUARTER, type Plot, type Point, type Quarter } from './layout.ts';
 import { type Style, styleFor } from './style.ts';
 import type { Site } from './work.ts';
 
@@ -84,6 +84,8 @@ export interface Prop extends Point {
   charred?: boolean;
 }
 export interface Weather {
+  /** The date this day is, in years. */
+  when: number;
   season: string;
   sky: string;
   dawn: number;
@@ -119,6 +121,7 @@ export function conditions(place: PlaceContext, earth: Earth, offset = 0): Weath
   const damp = roll(key, place.cell, day, 4) < Math.min(0.65, earth.rain[place.cell] / 3600);
   const sky = damp ? (temperature < 1 ? 'Snow' : 'Rain') : roll(key, place.cell, day, 5) < 0.27 ? 'Cloudy' : 'Clear';
   return {
+    when: place.year + offset / yearDays(place.year),
     season,
     sky,
     temperature,
@@ -189,6 +192,12 @@ export function pastOf(events: readonly ChronicleEvent[], cell: number, year: nu
 const LATER = ['robotics', 'gene-medicine', 'maglev', 'rockets', 'vertical-farming', 'fusion', 'climate-engineering', 'arcologies', 'sea-cities', 'neural-links', 'space-colonies'] as const;
 export type Later = (typeof LATER)[number];
 
+/** Half the width of the burial ground, in street widths. */
+export const GRAVEYARD = 2.2;
+
+/** What has a roof that can be lifted to look inside. */
+const ROOFED: ReadonlySet<Building> = new Set<Building>(['tent', 'adobe', 'hut', 'cottage', 'villa', 'shack', 'terrace', 'apartment', 'tower', 'office', 'school', 'hospital', 'factory', 'hall', 'palace', 'mine']);
+
 export class Ground {
   readonly key: number;
   readonly biome: number;
@@ -223,9 +232,12 @@ export class Ground {
   readonly arcology: boolean;
   readonly spaceport: boolean;
   readonly paths: Paths;
+  /** The middle of the burial ground, where the town has one clear of everything. */
+  graveyard: Point | null = null;
   /** Places along the railway where one can board. */
   stops: number[] = [];
   private cleared: { u: number; v: number; r: number }[] = [];
+  private opened = new WeakMap<Point, Prop | null>();
 
   /** `spot` is where the town stands on the map. Then the countryside round it is the map's own. */
   constructor(readonly place: PlaceContext, readonly earth: Earth, readonly past: Past = { reach: 0, burned: false }, readonly spot?: Spot) {
@@ -316,6 +328,24 @@ export class Ground {
       if (at < list.length) return list[at];
     }
     return list[key % list.length];
+  }
+  /** The building a doorstep belongs to, or null where there is none to open. */
+  houseAt(door: Point): Prop | null {
+    let found = this.opened.get(door);
+    if (found === undefined) {
+      found = null;
+      let near = Infinity;
+      for (const p of this.props) {
+        if (p.drowned || !ROOFED.has(p.kind)) continue;
+        const d = Math.hypot(p.u - door.u, p.v - door.v);
+        if (d < near) {
+          near = d;
+          found = p;
+        }
+      }
+      this.opened.set(door, found);
+    }
+    return found;
   }
   /** The railway runs straight through, along the shore or the valley. */
   rail(t: number): Point {
@@ -655,13 +685,55 @@ export class Ground {
     if (this.camp && p.techniques.includes('pottery')) this.raise('kiln', { u: -4.5, v: 1.5 }, 'kiln');
     if (this.camp && p.faith && p.faith.kind !== 'secular') this.raise('shrine', { u: -1.4, v: -1.8 }, 'shrine');
     if (p.keeps.length && !this.sites.has('pen')) this.raise('pen', { u: -4.8, v: 2 }, 'pen');
-    for (let i = 0; i < 8; i++) {
-      const u = -this.radius - 0.6 - (i % 2) * 0.7, v = 2 + Math.floor(i / 2) * 0.9;
-      if (this.wet(u, v)) continue;
-      this.add('grave', u, v);
-      this.addSite('burial', { u: u + 0.28, v: v + 0.27 });
-    }
+    this.burialGround();
     if (this.camp && this.water && p.techniques.includes('boats')) this.harbourWorks();
+  }
+
+  /**
+   * The dead lie on open ground of their own beyond the last houses, towards the near side of the
+   * view where it can be had, so that nothing stands over those who gather there. The old stones are
+   * at the back, and the front is left for new graves.
+   */
+  private burialGround() {
+    const at = this.graveyard = this.plotForDead();
+    // The mark of the ground is laid from its far corner, so that all who stand on it are drawn over it.
+    if (at) this.add('grave', at.u - GRAVEYARD, at.v - GRAVEYARD, { label: 'ground' });
+    const middle = at ?? { u: -this.radius - 1.5, v: 3.4 };
+    for (const [row, v] of [-1.5, -0.6, 0.5, 1.5].entries()) {
+      for (const u of [-1.5, -0.5, 0.5, 1.5]) {
+        const spot = { u: middle.u + u, v: middle.v + v };
+        if (this.wet(spot.u, spot.v)) continue;
+        if (row < 2) this.add('grave', spot.u, spot.v);
+        else this.addSite('burial', { u: spot.u + 0.28, v: spot.v + 0.27 });
+      }
+    }
+  }
+
+  private plotForDead(): Point | null {
+    const maglev = this.future.has('maglev');
+    const fits = (at: Point) => {
+      for (const du of [-GRAVEYARD, 0, GRAVEYARD]) for (const dv of [-GRAVEYARD, 0, GRAVEYARD]) if (this.depth(at.u + du, at.v + dv) > -0.6) return false;
+      const node = this.paths.nodes[this.paths.node(at, 12)];
+      if (!node || !dryLine((u, v) => this.depth(u, v), node, at)) return false;
+      if (this.place.transport.rail && Math.abs(this.layout.frame(at.u, at.v).d - 4.6) < GRAVEYARD * 2) return false;
+      if (maglev) for (let t = -EXTENT; t <= EXTENT; t += 1) if (this.shades(at, this.maglev(t))) return false;
+      return this.free(at) && this.props.every((p) => Math.abs(p.u - at.u) > GRAVEYARD + 0.6 || Math.abs(p.v - at.v) > GRAVEYARD + 0.6);
+    };
+    // In degrees round from the u axis; 45 is straight towards the viewer.
+    for (const bearing of [45, 20, 70, -5, 95, -35, 125, 180, 270, 225]) {
+      for (const beyond of [4.5, 6, 3.5]) {
+        const angle = bearing * Math.PI / 180, r = this.reach + beyond;
+        const at = { u: Math.cos(angle) * r, v: Math.sin(angle) * r };
+        if (fits(at)) return at;
+      }
+    }
+    return null;
+  }
+
+  /** Whether something standing at `p` would cover part of a burial ground at `ground`. */
+  private shades(ground: Point, p: Point, spread = 0) {
+    const du = p.u - ground.u, dv = p.v - ground.v, across = du - dv, down = du + dv;
+    return Math.abs(across) < GRAVEYARD * 2 + 1.5 + spread && down > -GRAVEYARD * 2 - 1 - spread && down < GRAVEYARD * 2 + 5 + spread;
   }
 
   /** Steps from the centre towards a compass bearing until the water begins. */
@@ -721,7 +793,7 @@ export class Ground {
     const open = (from: number, salt: number): Point | null => {
       for (let n = 0; n < 24; n++) {
         const angle = roll(this.key, salt, n) * 6.2832, u = Math.cos(angle) * from, v = Math.sin(angle) * from;
-        if (this.depth(u, v) < -3) return { u, v };
+        if (this.depth(u, v) < -3 && !(this.graveyard && this.shades(this.graveyard, { u, v }, 5))) return { u, v };
       }
       return null;
     };
@@ -775,7 +847,7 @@ export class Ground {
           const at = layout.at(s, d), dist = Math.hypot(at.u, at.v);
           if (dist < this.reach + 1.5 || dist > this.reach + 10 || this.depth(at.u, at.v) > -2) continue;
           const key = mix(this.key, Math.round(s * 10), Math.round(d * 10));
-          if (roll(key, 6) > share) continue;
+          if (roll(key, 6) > share || (this.graveyard && this.shades(this.graveyard, at, 1.5))) continue;
           this.add('field', at.u, at.v, { label: p.grows[key % p.grows.length] });
           this.addSite('field', at);
           sown++;
@@ -794,7 +866,7 @@ export class Ground {
     for (let i = 0; i < 5400; i++) {
       const u = roll(this.key, i, 61) * 90 - 45, v = roll(this.key, i, 62) * 90 - 45;
       const d = Math.hypot(u, v);
-      if (d < inside || d > outside || this.wet(u, v)) continue;
+      if (d < inside || d > outside || this.wet(u, v) || (this.graveyard && this.shades(this.graveyard, { u, v }))) continue;
       const grove = 0.55 + Math.sin(u * 0.33) * Math.sin(v * 0.27) * 0.45;
       if (roll(this.key, i, 63) < forest * grove) this.add('tree', u, v);
       else if (i % 24 === 0) this.add('rock', u, v);

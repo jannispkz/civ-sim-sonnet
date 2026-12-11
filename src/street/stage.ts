@@ -3,7 +3,9 @@ import type { Spot } from '../shared/geography.ts';
 import { mix } from '../shared/rng.ts';
 import type { ActRecord, Battle, ChronicleEvent, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
+import { household } from './family.ts';
 import { deadAt, Families, type Life, livesAt, whereAt } from './lives.ts';
+import { gatherings } from './occasions.ts';
 import type { Ordeal } from './ordeal.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
@@ -18,12 +20,17 @@ export class Stage {
   day = 0;
   rate = 1;
   selected: Life | undefined;
+  /** A day and hour the card has asked to be shown, until the view has gone there. */
+  skip?: { date: number; minute: number };
   weather: Weather;
   /** The war the town is in just now, as it is seen and heard (see `siege.ts`). */
   war: Siege | null = null;
   /** The sickness or famine the town is living through, as it is seen and heard (see `ordeal.ts`). */
   ordeal: Ordeal | null = null;
   private choice = 0;
+  /** The day everyone's plans are for, counted from the town's own. */
+  private planned = 0;
+  private shown?: { count: number; of: ReturnType<typeof gatherings> };
 
   constructor(
     readonly place: PlaceContext,
@@ -57,7 +64,7 @@ export class Stage {
     // Keep room for remembered households when a later census has a different age structure.
     const lives = [...all.filter((p) => p.notable), ...extra, ...all.filter((p) => !p.notable)].slice(0, count);
     for (const p of lives) {
-      const w = resident(p, this.families, this.ground, this.weather);
+      const w = this.resident(p);
       this.walkers.push(w);
       this.people.set(w.p.id, w);
       if (this.walkers.length % 20 === 0) yield;
@@ -66,6 +73,27 @@ export class Stage {
       const p = register.get(follow) ?? this.people.get(follow)?.p;
       if (p) this.select(p);
     }
+  }
+  private resident(p: Life) {
+    return resident(p, this.families, this.ground, this.weather, this.register.culture(p, this.place.culture));
+  }
+  /** Gives everyone the plans of the day on show, if they do not have them yet. */
+  dawn() {
+    if (this.planned === this.day) return;
+    this.planned = this.day;
+    this.look();
+    for (const w of this.walkers) planDay(w, this.ground, this.weather);
+    this.gather();
+  }
+  /** Asks for the day on which `moment` falls, at an hour of it. */
+  jumpTo(moment: number, minute: number) {
+    const days = yearDays(this.place.year);
+    this.skip = { date: this.place.year + Math.ceil((moment - this.place.year) * days) / days, minute };
+  }
+  /** The processions, ceremonies and new graves of the day on show. */
+  gatherings() {
+    if (this.shown?.count !== this.walkers.length) this.shown = { count: this.walkers.length, of: gatherings(this.walkers) };
+    return this.shown.of;
   }
   /** The date on show, in years. It can sit a little before or after the year history has reached. */
   get date() {
@@ -80,16 +108,49 @@ export class Stage {
   }
   select(p: Life) {
     this.selected = this.register.get(p.id) ?? p;
-    p = this.selected;
+    this.gather();
+    this.register.remember(this.selected, this.families, this.place);
+  }
+  /**
+   * Brings the followed one and their family into the streets, and seats those of their household
+   * round one table. The town holds no more people for it: strangers make room.
+   */
+  gather() {
+    this.shown = undefined;
+    for (const w of this.walkers) w.seat = undefined;
+    const p = this.selected;
+    if (!p || !this.walkers.length) return;
     // Whoever lives here by the date on show, which can run a little ahead of the town as it was asked about.
     const year = Math.max(this.place.year, this.date);
-    if (!p.notable && !deadAt(p, year) && livesAt(p, year) === this.place.cell && whereAt(p, year) === this.place.cell && !this.people.has(p.id) && this.walkers.length) {
-      const w = resident(p, this.families, this.ground, this.weather), i = this.walkers.length - 1;
-      this.people.delete(this.walkers[i].p.id);
-      this.walkers[i] = w;
-      this.people.set(p.id, w);
+    const here = (q: Life) => q.born <= year && !deadAt(q, year) && livesAt(q, year) === this.place.cell && whereAt(q, year) === this.place.cell;
+    const kin = this.families.kin(p, this.register.culture(p, this.place.culture), year)
+      .map((k) => ({ ...k, person: this.register.get(k.person.id) ?? k.person }));
+    const wanted = [p, ...kin.map((k) => k.person)].filter(here);
+    const keep = new Set(wanted.map((q) => q.id));
+    const followed = new Set(this.register.watched().map((q) => q.id));
+    let next = this.walkers.length - 1;
+    for (const q of wanted) {
+      // Someone history remembers is in the street only if history says so.
+      if (this.people.has(q.id) || q.notable) continue;
+      while (next >= 0 && (keep.has(this.walkers[next].p.id) || followed.has(this.walkers[next].p.id) || this.walkers[next].p.notable)) next--;
+      if (next < 0) break;
+      const w = this.resident(q);
+      this.people.delete(this.walkers[next].p.id);
+      this.walkers[next--] = w;
+      this.people.set(q.id, w);
     }
-    this.register.remember(this.selected, this.families, this.place);
+    if (!here(p)) return;
+    const mates = household(this.families, p, kin, year).sort((a, b) => a.person.born - b.person.born);
+    let seat = 0;
+    for (const q of [p, ...mates.map((k) => k.person)]) {
+      const w = this.people.get(q.id);
+      if (w) w.seat = seat++;
+    }
+  }
+  /** Those who share the followed one's table, as far as they are in these streets. */
+  housemates(): Walker[] {
+    const id = this.selected?.id;
+    return this.walkers.filter((w) => w.seat !== undefined && w.p.id !== id);
   }
   interesting() {
     if (!this.walkers.length) return;
@@ -113,7 +174,7 @@ export class Stage {
     // The plan is read by the clock because nobody has taken a step yet when the street opens.
     const doing = (w: Walker) => w.plan.findLast((hour) => hour.start <= this.minute) ?? w.plan[0];
     const busy = (w: Walker) => doing(w).kind === 'work' || doing(w).kind === 'travel';
-    const others = this.walkers.filter((w) => w.p.id !== this.selected?.id);
+    const others = this.walkers.filter((w) => w.p.id !== this.selected?.id && !w.gone);
     const jobs = others.filter((w) => w.work.title === target && busy(w));
     const riding = jobs.filter((w) => doing(w).ride === 'rail');
     const active = others.filter(busy);
@@ -126,8 +187,7 @@ export class Stage {
     if (this.minute < 1440) return false;
     this.day += Math.floor(this.minute / 1440);
     this.minute %= 1440;
-    this.look();
-    for (const w of this.walkers) planDay(w, this.ground, this.weather);
+    this.dawn();
     return true;
   }
 }
