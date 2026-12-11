@@ -1,5 +1,5 @@
 /** Where people live and work, from thatch to curtain glass, each in the manner of its builders. */
-import { block, type Brush, cone, cylinder, dome, eaves, gable, hip, line, type Opening, openings, oval, poly, rect, solid, top, vault } from './draw.ts';
+import { block, type Brush, cone, cylinder, dome, eaves, gable, glazed, glazing, hip, line, type Opening, openings, oval, pane, poly, rect, solid, top, vault } from './draw.ts';
 import type { Prop, Weather } from './place.ts';
 import { blend, type Style, type Tone, tone } from './style.ts';
 
@@ -83,8 +83,8 @@ export function house(c: Brush, style: Style, p: Prop, weather: Weather) {
     const height = tall ? h : h + 1;
     cylinder(c, x, y, r, height, wall);
     if (!primitive) line(c, style.accent, 2, x - r, y - height + 4, x, y - height + 4 + r * 0.5, x + r, y - height + 4);
-    for (let row = 0; row < height - 8; row += 6) for (let k = -1; k <= 1; k++) rect(c, glass, x + k * r * 0.55 - 1, y - height + 7 + row, 2, 3);
-    rect(c, blend(trim, '#241a14', 0.5), x - 3.5, y + r * 0.5 - 6, 3.5, 6);
+    for (let row = 0; row < height - 8; row += 6) for (let k = -1; k <= 1; k++) rect(c, pane(glass), x + k * r * 0.55 - 1, y - height + 7 + row, 2, 3);
+    rect(c, pane(blend(trim, '#241a14', 0.5)), x - 3.5, y + r * 0.5 - 6, 3.5, 6);
     cone(c, x, y - height, r + 3, (9 + key % 5) * style.pitch + (style.climate === 'desert' ? 4 : 0), roof);
     return;
   }
@@ -166,7 +166,7 @@ export function shack(c: Brush, style: Style, p: Prop, early: boolean) {
     const w = 7 + (key >>> n) % 4, d = 7 + (key >>> (n + 3)) % 4, h = 5 + (key >>> (n + 5)) % 3;
     const wall = tone(walls[(key >>> (n * 2)) % walls.length]);
     solid(c, 0, 0, w, d, h, wall);
-    rect(c, '#40342a', -4.5, -6.5, 2.6, 4.5);
+    rect(c, pane('#40342a'), -4.5, -6.5, 2.6, 4.5);
     const roof = roofs[(key >>> (n * 3 + 1)) % roofs.length];
     poly(c, roof, -w - 1.5, -w / 2 - h, 1, -h + 1, d + 1, -d / 2 - h - 2.5, d - w, -(w + d) / 2 - h - 2.5);
     for (let i = 2; i < d; i += 2.5) line(c, blend(roof, '#2c2a30', 0.3), 0.6, i, -i / 2 - h - i * 0.2, i - w, -(w + i) / 2 - h - i * 0.2);
@@ -178,6 +178,7 @@ type Modern = 'apartment' | 'office' | 'tower';
 
 function glassSlab(c: Brush, w: number, d: number, h: number, glass: string, line_: string) {
   block(c, 0, 0, w, d, h, glass, blend(glass, '#1d2a3c', 0.35), blend(glass, '#eef6f4', 0.45));
+  glazing(c, w, d, h);
   for (let y = 4; y < h; y += 4) line(c, line_, 0.7, -w, -w / 2 - y, 0, -y, d, -d / 2 - y);
   for (let i = 4; i < w; i += 5) line(c, line_, 0.5, -i, -i / 2, -i, -i / 2 - h);
   poly(c, '#ffffff38', -w * 0.75, -w * 0.375 - h * 0.15, -w * 0.45, -w * 0.225 - h * 0.15, -w * 0.15, -w * 0.075 - h * 0.85, -w * 0.45, -w * 0.225 - h * 0.85);
@@ -228,13 +229,13 @@ export function modern(c: Brush, style: Style, p: Prop) {
     eaves(c, w, d, h, 6, style.roof);
     if (key % 3 === 0) {
       rect(c, '#c43b34', d * 0.55, -d * 0.28 - h + 6, 4, 12);
-      for (let n = 0; n < 3; n++) rect(c, '#ffe8a0', d * 0.55 + 1, -d * 0.28 - h + 8 + n * 3.5, 2, 2);
+      for (let n = 0; n < 3; n++) rect(c, pane('#ffe8a0'), d * 0.55 + 1, -d * 0.28 - h + 8 + n * 3.5, 2, 2);
     }
   } else if (family === 'dome') {
     const white = tone(blend('#f3efe4', style.wall.front, 0.15));
     if (kind === 'tower') {
       cylinder(c, cx, cy, 8, h, white);
-      for (let y = 5; y < h - 4; y += 6) line(c, '#4f7d91', 2, cx - 8, cy - y, cx, cy - y + 4, cx + 8, cy - y);
+      for (let y = 5; y < h - 4; y += 6) line(c, pane('#4f7d91'), 2, cx - 8, cy - y, cx, cy - y + 4, cx + 8, cy - y);
       dome(c, cx, cy - h, 9, style.roof, 1.3);
       return;
     }
@@ -262,6 +263,12 @@ export function modern(c: Brush, style: Style, p: Prop) {
     const r = kind === 'tower' ? 8 : 9 + key % 3;
     cylinder(c, cx, cy, r, h, body);
     for (let y = 5; y < h - 2; y += 6) line(c, kind === 'apartment' ? style.accent : light, kind === 'apartment' ? 2.2 : 0.8, cx - r, cy - y, cx, cy - y + r * 0.5, cx + r, cy - y);
+    glazed(() => {
+      for (let y = 8; y < h - 2; y += 6) for (let k = -2; k <= 2; k++) {
+        const seen = pane('');
+        if (seen) rect(c, seen, cx + k * r * 0.38 - 1, cy - y + r * (0.46 - Math.abs(k) * 0.14), 2, 2.4);
+      }
+    });
     cylinder(c, cx, cy - h, r + 1.5, 2.5, style.roof);
     if (kind === 'tower') cone(c, cx, cy - h - 2.5, r * 0.7, 12, style.roof);
   } else if (family === 'vault') {

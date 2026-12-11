@@ -413,6 +413,10 @@ export class OrdealArt implements Veil {
     return this.ordeal.beast(key, this.t);
   }
 
+  dark(p: Prop): boolean {
+    return this.ordeal.shut.some((s) => s.prop === p && this.t >= s.at);
+  }
+
   stir(): number {
     return 1 - this.ordeal.emptied(this.t) * 0.85;
   }

@@ -13,6 +13,7 @@ import { mix, roll } from '../shared/rng.ts';
 import type { Route, WorldSnapshot } from '../shared/world.ts';
 import { paintProp } from './art.ts';
 import type { Ground, Prop, Weather } from './place.ts';
+import { halo } from './lights.ts';
 import { houses } from './renderer.ts';
 import { blend } from './style.ts';
 import { canvas, frozenOver, ICE, rgb, WATER } from './terrain.ts';
@@ -265,13 +266,25 @@ export class Countryside {
   }
 
   /** Lights in the windows of the outskirts last drawn. */
-  drawLamps(c: CanvasRenderingContext2D): void {
+  drawLamps(c: CanvasRenderingContext2D, minute: number, strength: number): void {
     c.setTransform(1, 0, 0, 1, 0, 0);
-    c.fillStyle = '#ffd37c';
+    // Out here too most are abed long before midnight.
+    const share = minute < 720 ? (minute < 330 ? 0.2 : 0.5) : minute < 1260 ? 1 : minute < 1360 ? 0.55 : 0.2;
+    const pool = halo('#ffa845');
+    c.globalAlpha = strength;
+    c.fillStyle = '#ffc46a';
     for (const { piece, x, y, z } of this.lit) {
-      const size = Math.max(1, 5 * z);
-      for (let i = 0; i < piece.lamps.length; i += 2) c.fillRect(x + piece.lamps[i] * z, y + piece.lamps[i + 1] * z, size, size);
+      const size = Math.max(1, 2.6 * z), wide = 15 * z;
+      for (let i = 0; i < piece.lamps.length; i += 3) {
+        if (piece.lamps[i + 2] > share) continue;
+        const px = x + piece.lamps[i] * z, py = y + piece.lamps[i + 1] * z;
+        c.globalAlpha = strength * 0.45;
+        c.drawImage(pool, px - wide, py - wide * 0.35, wide * 2, wide);
+        c.globalAlpha = strength;
+        c.fillRect(px, py, size, size * 1.3);
+      }
     }
+    c.globalAlpha = 1;
   }
 
   /** Paints one piece of outskirts, with room round it for what reaches over its edges. */
@@ -377,7 +390,7 @@ export class Countryside {
         if (!kinds.length) continue;
         const house = kinds[key % kinds.length];
         c.drawImage(house.image, x + house.x, y + house.y);
-        if (roll(key, 8) < (town.ground.modern ? 0.45 : 0.12)) lamps.push(x - 6, y - 14);
+        if (roll(key, 8) < (town.ground.modern ? 0.5 : 0.3)) lamps.push(x - 6, y - 14, roll(key, 10));
       }
     }
     return { image, lamps };

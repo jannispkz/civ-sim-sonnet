@@ -4,6 +4,7 @@ import type { Walker } from './day.ts';
 import { type Brush, line, oval, poly, rect } from './draw.ts';
 import type { Point } from './layout.ts';
 import { eraOf } from './family.ts';
+import { type Night, TownLights } from './lights.ts';
 import { ageAt, type Life } from './lives.ts';
 import { Movers, plume } from './movingArt.ts';
 import { GRAVEYARD, type Ground, type Prop, type Weather } from './place.ts';
@@ -16,6 +17,8 @@ export interface Slice {
 }
 interface Group {
   props: Prop[];
+  /** Those of them painted into the slice: not what is still going up. */
+  shown: Prop[];
   signature: string;
   slice: Slice | null;
 }
@@ -138,6 +141,8 @@ export interface Veil {
   over(c: Brush): void;
   /** Whether a beast of the town's is still there to be seen. */
   beast?(key: number): boolean;
+  /** Whether no light is to be seen in a building: it is shut up, or on fire. */
+  dark?(p: Prop): boolean;
 }
 
 /** What of a town can be seen, in its own art pixels from its middle. */
@@ -188,7 +193,7 @@ export class TownArt {
   private tailor = 0;
   private heads = new Int32Array(SIZE);
   private next = new Int32Array(64);
-  private lights: { x: number; y: number }[] = [];
+  private lamps!: TownLights;
   /** The carts, boats, herds and smoke. */
   readonly movers = new Movers();
   /** Nothing rides a line that was never built. */
@@ -275,9 +280,9 @@ export class TownArt {
       const shown = rising.size ? props.filter((p) => !rising.has(idOf(p))) : props;
       const signature = shown.map(idOf).join(';');
       const kept = before?.groups.get(b);
-      if (!fresh && kept?.signature === signature) this.groups.set(b, { props, signature, slice: kept.slice });
+      if (!fresh && kept?.signature === signature) this.groups.set(b, { props, shown, signature, slice: kept.slice });
       else {
-        this.groups.set(b, { props, signature, slice: bake(ground, weather, shown) });
+        this.groups.set(b, { props, shown, signature, slice: bake(ground, weather, shown) });
         baked += shown.length;
         if (baked >= 8) {
           baked = 0;
@@ -287,13 +292,8 @@ export class TownArt {
     }
 
     yield;
-    const standing = ground.props.filter((p) => !p.drowned);
     const pos = (p: Prop) => ground.project(p.u, p.v);
-    const wired = ground.place.has.electricity;
-    this.lights = standing.filter((p) =>
-      p.kind === 'fire' || p.kind === 'arcology' || p.kind === 'fusion' ||
-      (wired > 0 && ['office', 'apartment', 'tower', 'factory', 'station', 'hospital', 'villa', 'terrace', 'cottage', 'platform', 'lamp'].includes(p.kind) && p.variant < wired)
-    ).map(pos);
+    this.lamps = new TownLights(ground, bucket);
     this.guideway = ground.props.some((p) => p.kind === 'maglev');
     this.pads = ground.props.filter((p) => p.kind === 'pad').map((p) => ({ ...pos(p), elevator: p.label === 'elevator' }));
     // Cars keep to unbroken stretches of dry street.
@@ -526,6 +526,7 @@ export class TownArt {
     const down = new Set(this.fallen.map(idOf));
     const shown = group.props.filter((p) => !rising.has(idOf(p))).map((p) => (down.has(idOf(p)) ? { ...p, broken: true } : p));
     group.slice = bake(this.ground, this.weather, shown);
+    group.shown = shown;
     group.signature = shown.map(idOf).join(';');
   }
 
@@ -543,7 +544,7 @@ export class TownArt {
   }
 
   /** Everything that stands or moves on the ground. `walkers` is empty from too far to tell people apart. */
-  draw(c: Brush, seen: Seen, walkers: Walker[], minute: number, selected: Walker | undefined, dt: number, calm = false, weather = this.weather, veils: readonly Veil[] = []) {
+  draw(c: Brush, seen: Seen, walkers: Walker[], minute: number, selected: Walker | undefined, dt: number, calm = false, weather = this.weather, veils: readonly Veil[] = [], night?: Omit<Night, 'time'>) {
     this.time += dt;
     let stir = 1;
     for (const veil of veils) {
@@ -584,6 +585,10 @@ export class TownArt {
       this.heads[b] = i;
     }
     const robots = this.ground.future.has('robotics');
+    const lit = night && { ...night, time: this.time };
+    if (lit) this.lamps.begin(lit);
+    else this.lamps.rest();
+    const dark = (p: Prop) => veils.some((veil) => veil.dark?.(p));
     const spared = (key: number) => veils.every((veil) => veil.beast?.(key) ?? true);
     this.movers.gather(this.ground, weather, minute, stir > 0 ? seen : { ...seen, z: 0 }, bucket, this.time, spared);
     for (let i = 0; i < SIZE; i++) {
@@ -591,6 +596,7 @@ export class TownArt {
       if (layer && layer.y < y1 && layer.y + layer.image.height > y0 && layer.x < x1 && layer.x + layer.image.width > x0) {
         c.drawImage(layer.image, layer.x, layer.y);
       }
+      if (lit) this.lamps.row(i, this.groups.get(i), lit, dark);
       if (this.motions.length) for (const m of this.motions) if (m.bucket === i) this.move(c, m);
       c.globalAlpha = alpha * stir;
       this.movers.draw(c, i, this.time);
@@ -611,12 +617,6 @@ export class TownArt {
     this.skies(c);
     c.globalAlpha = alpha;
     for (const veil of veils) veil.over(c);
-  }
-
-  /** Windows and fires, painted over the dark. */
-  drawLights(c: Brush) {
-    c.fillStyle = this.ground.future.size ? '#9ff0f4' : '#f0c779';
-    for (const l of this.lights) c.fillRect(l.x - 3, l.y - 9, 2.4, 2.4);
   }
 
   drawGrave(c: Brush, grave: Life) {
