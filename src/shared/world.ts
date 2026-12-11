@@ -98,6 +98,7 @@ export interface PolityInfo {
   /** Degrees, for the map colour. */
   hue: number;
   government: Government;
+  /** Map cell of the capital, with or without a town in it. */
   capital: number;
   ruler: string;
   founded: number;

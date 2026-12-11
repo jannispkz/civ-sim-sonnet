@@ -421,11 +421,8 @@ export function stateShapes(snapshot: WorldSnapshot, land: Int32Array): StateSha
     const x = Math.floor((lon + 180) / 0.25);
     const y = Math.min(719, Math.max(0, Math.floor((90 - lat) / 0.25)));
     if (owner[y * WIDTH + (((x % WIDTH) + WIDTH) % WIDTH)] !== polity.id) {
-      const capital = snapshot.cities.find((c) => c.id === polity.capital);
-      if (capital) {
-        lon = cellLon(capital.cell);
-        lat = cellLat(capital.cell) + 0.6;
-      }
+      lon = cellLon(polity.capital);
+      lat = cellLat(polity.capital) + 0.6;
     }
     shapes.push({ polity, lon, lat, width: Math.max(0.25, spreadX * 3.46), height: Math.max(0.25, spreadY * 3.46), cells: count });
   }

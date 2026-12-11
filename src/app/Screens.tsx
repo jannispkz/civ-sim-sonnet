@@ -15,10 +15,10 @@ export const MODES: { mode: Mode; title: string; text: string }[] = [
   { mode: 'real', title: 'Like real history', text: 'People and inventions keep close to the real dates. Names, states and wars are new.' },
 ];
 
-/** The five most recent worlds with their branches under them. */
-function listed(worlds: readonly WorldMeta[]) {
+/** The most recent worlds with their branches under them, as many as asked for. */
+function listed(worlds: readonly WorldMeta[], families: number) {
   let roots = 0;
-  return inFamilies(worlds).filter((row) => (roots += row.depth === 0 ? 1 : 0) <= 5);
+  return inFamilies(worlds).filter((row) => (roots += row.depth === 0 ? 1 : 0) <= families);
 }
 
 const SEEDS = ['hearth', 'ember', 'saltmarsh', 'loom', 'kiln', 'granary', 'ford', 'meridian', 'lantern', 'harvest', 'obsidian', 'monsoon', 'caravan', 'estuary', 'threshing', 'solstice'];
@@ -27,7 +27,10 @@ export function StartScreen({ shell }: { shell: Shell }) {
   useStore(shell.store);
   const [seed, setSeed] = useState('hearth');
   const [mode, setMode] = useState<Mode>('wild');
+  const [showAll, setShowAll] = useState(false);
   const busy = shell.busy !== null;
+  const recent = listed(shell.worlds, 5);
+  const older = shell.worlds.length - recent.length;
   const another = () => setSeed(`${SEEDS[Math.floor(Math.random() * SEEDS.length)]} ${Math.floor(Math.random() * 900 + 100)}`);
   return (
     <div class="start">
@@ -83,7 +86,7 @@ export function StartScreen({ shell }: { shell: Shell }) {
           <section class="saved">
             <h3>Continue a saved world</h3>
             <ul>
-              {listed(shell.worlds).map(({ world, depth }) => (
+              {(showAll ? listed(shell.worlds, Infinity) : recent).map(({ world, depth }) => (
                 <li key={world.id} class={depth > 0 ? 'branch' : ''} style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 18}px` } : undefined}>
                   <button class="world" onClick={() => void shell.resume(world.id)} disabled={busy}>
                     <strong>{world.parent ? (depth > 0 ? `Branch from ${formatYear(world.parent.year)}` : worldTitle(world, shell.worlds)) : world.seed}</strong>
@@ -100,6 +103,11 @@ export function StartScreen({ shell }: { shell: Shell }) {
                 </li>
               ))}
             </ul>
+            {older > 0 && (
+              <button class="quiet small" onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>
+                {showAll ? 'Show fewer' : `Show all ${shell.worlds.length} worlds`}
+              </button>
+            )}
           </section>
         )}
       </div>

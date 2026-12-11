@@ -11,6 +11,7 @@ const page = openPage(1280, 720);
 const { render } = await import('preact');
 const { App } = await import('../src/app/App.tsx');
 const { PeopleSheet } = await import('../src/app/Sheets.tsx');
+const { StartScreen } = await import('../src/app/Screens.tsx');
 const { Session, Shell } = await import('../src/app/session.ts');
 const { memoryVault } = await import('../src/app/storage.ts');
 const { connect } = await import('../src/history/client.ts');
@@ -124,6 +125,38 @@ describe('the atlas interface', () => {
     expect(session().status.pace).toBe('paused');
   });
 
+  test('keeps Space for time after a click, and for the button reached with Tab', async () => {
+    const layer = all('.layers button')[0];
+    /** A key pressed while something has the focus. Says whether the page took it for itself. */
+    const press = async (on: EventTarget, k: string) => {
+      const event = new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+      on.dispatchEvent(event);
+      await page.frames(3);
+      return event.defaultPrevented;
+    };
+    // As a mouse does it: down on the button, which takes the focus, and then the click.
+    layer.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true }));
+    layer.focus();
+    layer.click();
+    await page.frames(2);
+    expect(session().status.pace).toBe('paused');
+    expect(await press(layer, 'Enter')).toBe(false);
+    expect(await press(layer, ' ')).toBe(true);
+    expect(session().status.pace).toBe('watch');
+    expect(document.activeElement).not.toBe(layer);
+    expect(await press(document.body, ' ')).toBe(true);
+    expect(session().status.pace).toBe('paused');
+
+    // Tab brings the focus back to the same button, which now answers to both keys itself.
+    await press(document.body, 'Tab');
+    layer.focus();
+    expect(await press(layer, ' ')).toBe(false);
+    expect(await press(layer, 'Enter')).toBe(false);
+    expect(session().status.pace).toBe('paused');
+    expect(document.activeElement).toBe(layer);
+    layer.blur();
+  });
+
   test('turns the sound off and on, by the speaker and by M, and remembers it', async () => {
     await click('Turn sound off');
     expect(shell.sound.muted).toBe(true);
@@ -211,6 +244,19 @@ describe('the atlas interface', () => {
     expect(find('.card h2')?.textContent).toContain(polity.name);
     expect(find('.card')?.textContent).toContain(polity.ruler);
     expect(find('.place')).toBeNull();
+    const capitalRow = () => all('.card .row').find((row) => row.querySelector('dt')?.textContent === 'Capital')!.querySelector('dd')!;
+    // The city asked about is a capital, so it is the one its state's card names, and can be gone to.
+    expect(capitalRow().querySelector('button')?.textContent).toBe(city.name);
+    // A capital with no town on its cell says so.
+    const info = session().polity(polity.id)!;
+    const seat = info.capital;
+    info.capital = 0;
+    session().ui.emit();
+    await page.frames(3);
+    expect(capitalRow().textContent).toBe('No town');
+    info.capital = seat;
+    session().ui.emit();
+    await page.frames(3);
     await key('Escape');
     expect(find('.card')).toBeNull();
     expect(find('.place h2')?.textContent).toBe(city.name);
@@ -582,6 +628,36 @@ describe('the atlas interface', () => {
     expect(far.own.today).toBe(false);
     expect(far.own.sawToday).toBe(true);
     for (const own of [once.own, near.own, far.own]) own.close();
+  });
+
+  test('lists the five latest worlds, and the older ones when asked', async () => {
+    const meta = (n: number, parent?: string) => ({ id: `w${n}`, seed: `seed ${n}`, year: -9000, population: 5_000_000, states: 0, finished: false, savedAt: n, ...(parent ? { parent: { id: parent, year: -9500 } } : null) });
+    const resumed: string[] = [];
+    // Eight worlds, newest first, and a branch of the oldest.
+    const worlds = [8, 7, 6, 5, 4, 3, 2, 1].map((n) => meta(n)).concat(meta(0, 'w1'));
+    const books = { store: { subscribe: () => () => {} }, worlds, busy: null, error: null, resume: async (id: string) => void resumed.push(id) };
+    const start = document.createElement('div');
+    render(<StartScreen shell={books as unknown as typeof shell} />, start);
+    const names = () => [...start.querySelectorAll('.saved .world strong')].map((e) => e.textContent);
+    const toggle = () => [...start.querySelectorAll<HTMLElement>('.saved button')].find((b) => b.hasAttribute('aria-expanded'))!;
+    expect(names()).toEqual(['seed 8', 'seed 7', 'seed 6', 'seed 5', 'seed 4']);
+    expect(toggle().textContent).toBe('Show all 9 worlds');
+
+    toggle().click();
+    await page.frames(3);
+    expect(names()).toEqual(['seed 8', 'seed 7', 'seed 6', 'seed 5', 'seed 4', 'seed 3', 'seed 2', 'seed 1', `Branch from ${formatYear(-9500)}`]);
+    [...start.querySelectorAll<HTMLElement>('.saved .world')][7].click();
+    expect(resumed).toEqual(['w1']);
+
+    toggle().click();
+    await page.frames(3);
+    expect(names().length).toBe(5);
+    render(null, start);
+
+    // Five or fewer need no control.
+    render(<StartScreen shell={{ ...books, worlds: worlds.slice(0, 5) } as unknown as typeof shell} />, start);
+    expect(toggle()).toBeUndefined();
+    render(null, start);
   });
 
   test('forgets a saved world when asked', async () => {

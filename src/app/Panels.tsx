@@ -291,7 +291,9 @@ const gone = (session: Session, what: string) => (
 function StateCard({ session, id }: { session: Session; id: number }) {
   const state = session.polity(id);
   if (!state) return gone(session, 'State');
-  const seat = session.city(state.capital);
+  // The capital is a map cell. Its town may have fallen, leaving only ruins or open country.
+  const town = session.cityAt(state.capital);
+  const seat = town?.ruined ? undefined : town;
   const overlord = session.polity(state.overlord);
   const cities = session.shown.cities
     .filter((c) => c.polity === id && !c.ruined)
@@ -311,7 +313,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
                 {seat.name}
               </button>
             ) : (
-              'None'
+              'No town'
             )}
           </Row>
           <Row label="Founded">{formatYear(state.founded)}</Row>
