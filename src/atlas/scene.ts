@@ -3,13 +3,13 @@
  * it can be tested under Bun.
  */
 import type { Geography } from '../shared/geography.ts';
-import { CELLS, WIDTH, cellAreaKm2, cellLat, cellLon } from '../shared/grid.ts';
+import { CELLS, WIDTH, cellAreaKm2, cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { mix, roll } from '../shared/rng.ts';
 import type { CityInfo, PolityInfo, Route, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { Strife } from '../shared/world.ts';
 import type { StaticLayers } from './bake.ts';
 import { wrapLon } from './camera.ts';
-import { tint, type Rgb } from './layers.ts';
+import { mapColours, type ColourKind } from './colours.ts';
 
 const RAD = Math.PI / 180;
 
@@ -429,12 +429,103 @@ export function stateShapes(snapshot: WorldSnapshot, land: Int32Array): StateSha
   return shapes;
 }
 
+/** One stretch of country that is all of one faith or culture. */
+export interface Patch {
+  id: number;
+  lon: number;
+  lat: number;
+  /** Rough width and height in degrees. */
+  width: number;
+  height: number;
+  cells: number;
+}
+
+/** A faith or culture is named in so many places at most, and only where it covers a fair part of what its largest does. */
+const NAMED_PATCHES = 3;
+const NAMED_SHARE = 0.2;
+const NAMED_CELLS = 24;
+
+/**
+ * Where to write the names of faiths and cultures. Unlike a state, one of them often lies in several
+ * pieces far apart, whose common middle may be anywhere: each large piece is named where it is.
+ */
+export function patches(ids: Uint16Array, land: Int32Array): Patch[] {
+  const seen = new Uint8Array(CELLS);
+  const queue = new Int32Array(CELLS);
+  const found = new Map<number, (Patch & { members: Int32Array })[]>();
+  for (let i = 0; i < land.length; i++) {
+    const start = land[i];
+    const id = ids[start];
+    if (id === 0 || seen[start]) continue;
+    seen[start] = 1;
+    queue[0] = start;
+    let end = 1;
+    const ref = cellLon(start);
+    let sx = 0, sxx = 0, sy = 0, syy = 0;
+    for (let head = 0; head < end; head++) {
+      const c = queue[head];
+      const x = c % WIDTH;
+      const dx = wrapLon(cellLon(c) - ref);
+      const lat = cellLat(c);
+      sx += dx;
+      sxx += dx * dx;
+      sy += lat;
+      syy += lat * lat;
+      for (const n of [x === 0 ? c + WIDTH - 1 : c - 1, x === WIDTH - 1 ? c - WIDTH + 1 : c + 1, c - WIDTH, c + WIDTH]) {
+        if (n < 0 || n >= CELLS || seen[n] || ids[n] !== id) continue;
+        seen[n] = 1;
+        queue[end++] = n;
+      }
+    }
+    const list = found.get(id) ?? [];
+    if (!found.has(id)) found.set(id, list);
+    // Only the largest few can come to be named.
+    if (list.length === NAMED_PATCHES && end <= list[NAMED_PATCHES - 1].cells) continue;
+    const mx = sx / end;
+    const my = sy / end;
+    list.push({
+      id,
+      lon: wrapLon(ref + mx),
+      lat: my,
+      width: Math.max(0.25, Math.sqrt(Math.max(0, sxx / end - mx * mx)) * 3.46),
+      height: Math.max(0.25, Math.sqrt(Math.max(0, syy / end - my * my)) * 3.46),
+      cells: end,
+      members: queue.slice(0, end),
+    });
+    list.sort((a, b) => b.cells - a.cells);
+    if (list.length > NAMED_PATCHES) list.pop();
+  }
+  const out: Patch[] = [];
+  for (const list of found.values()) {
+    for (const { members, ...patch } of list) {
+      if (patch.cells < list[0].cells && (patch.cells < NAMED_CELLS || patch.cells < list[0].cells * NAMED_SHARE)) continue;
+      // The middle of a crescent lies outside it: the name goes to the cell of it nearest by.
+      if (ids[cellAt(patch.lon, patch.lat)] !== patch.id) {
+        const k = Math.cos(patch.lat * RAD);
+        let best = Infinity;
+        let at = members[0];
+        for (const c of members) {
+          const d = (wrapLon(cellLon(c) - patch.lon) * k) ** 2 + (cellLat(c) - patch.lat) ** 2;
+          if (d < best) {
+            best = d;
+            at = c;
+          }
+        }
+        patch.lon = cellLon(at);
+        patch.lat = cellLat(at);
+      }
+      out.push(patch);
+    }
+  }
+  return out;
+}
+
 /** The colour table the shader looks ids up in: 256 by 256, id 0 is clear. */
-export function fillPalette(out: Uint8Array, entries: readonly { id: number; hue: number }[], kind: 'political' | 'faith' | 'culture'): void {
+export function fillPalette(out: Uint8Array, entries: readonly { id: number; name: string; hue: number }[], kind: ColourKind): void {
   out.fill(0);
   for (const e of entries) {
     if (e.id <= 0 || e.id > 65535) continue;
-    const [r, g, b]: Rgb = tint(e.hue, kind);
+    const [r, g, b] = mapColours.rgb(kind, e);
     out[e.id * 4] = r;
     out[e.id * 4 + 1] = g;
     out[e.id * 4 + 2] = b;

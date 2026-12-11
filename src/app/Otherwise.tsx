@@ -1,6 +1,6 @@
 /** What would have happened otherwise: the place an act touched, with it and without it, side by side. */
 import { useRef, useState } from 'preact/hooks';
-import { tint } from '../atlas/layers.ts';
+import { mapColours } from '../atlas/colours.ts';
 import { Flag, type Earth } from '../shared/earth.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { formatYear } from '../shared/time.ts';
@@ -23,7 +23,7 @@ function paint(canvas: HTMLCanvasElement, earth: Earth, world: WorldSnapshot, ce
   const view = windowOf(cell, km, W / H);
   const x = (lon: number) => (((((lon - view.lon + 540) % 360) - 180) / view.width + 0.5) * W);
   const y = (lat: number) => ((view.lat - lat) / view.height + 0.5) * H;
-  const hues = new Map(world.polities.map((p) => [p.id, tint(p.hue, 'political')]));
+  const hues = new Map(world.polities.map((p) => [p.id, mapColours.rgb('political', p)]));
   const image = g.createImageData(W, H);
   const { cells } = world;
   for (let j = 0; j < H; j++) {

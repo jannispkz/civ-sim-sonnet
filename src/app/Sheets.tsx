@@ -1,13 +1,15 @@
 /** The sheets that open over the middle of the map: statistics, people, shortcuts and the menu. */
 import type { ComponentChildren } from 'preact';
-import { TODAY, formatYear } from '../shared/time.ts';
+import { useState } from 'preact/hooks';
+import { START_YEAR, TODAY, formatYear } from '../shared/time.ts';
 import { worldTitle } from './branches.ts';
-import { ago, area, count, money, percent } from './format.ts';
+import { heightOf, nearestSample, valueAxis } from './chart.ts';
+import { ago, area, count, money, percent, short } from './format.ts';
 import { useMountEffect, useStore } from './hooks.ts';
 import { CloseIcon } from './icons.tsx';
 import type { SeriesKey } from './series.ts';
 import type { Session, Shell } from './session.ts';
-import { positionOf, timelineEnd } from './timeline.ts';
+import { positionOf, timelineEnd, yearAtPosition } from './timeline.ts';
 
 export function Sheet({ title, sub, onClose, wide, kind, children }: { title: string; sub?: string; onClose: () => void; wide?: boolean; kind?: string; children: ComponentChildren }) {
   return (
@@ -28,67 +30,174 @@ export function Sheet({ title, sub, onClose, wide, kind, children }: { title: st
   );
 }
 
-const CHARTS: { key: Exclude<SeriesKey, 'millionCities'>; title: string; show: (value: number) => string; log?: boolean }[] = [
-  { key: 'population', title: 'People', show: count, log: true },
-  { key: 'states', title: 'States', show: (v) => String(Math.round(v)) },
-  { key: 'largestStateKm2', title: 'Largest state', show: area },
-  { key: 'urbanShare', title: 'Living in towns', show: percent },
-  { key: 'lifeExpectancy', title: 'Life expectancy', show: (v) => `${Math.round(v)} years` },
-  { key: 'literacy', title: 'Can read', show: percent },
-  { key: 'incomePerHead', title: 'Income a head', show: money, log: true },
-  { key: 'internetShare', title: 'Online', show: percent },
-  { key: 'warming', title: 'Warming', show: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} °C` },
+interface ChartSpec {
+  key: Exclude<SeriesKey, 'millionCities'>;
+  title: string;
+  /** A value in full, for the reading. */
+  show: (value: number) => string;
+  /** A round value, short, for the axis. */
+  mark: (value: number) => string;
+  /** What the axis counts, where the marks do not say it. */
+  unit?: string;
+  log?: boolean;
+  /** Only whole numbers make sense. */
+  whole?: boolean;
+}
+
+const share = (v: number): string => `${Number((v * 100).toFixed(1))}%`;
+
+const CHARTS: ChartSpec[] = [
+  { key: 'population', title: 'People', show: count, mark: short, log: true },
+  { key: 'states', title: 'States', show: (v) => String(Math.round(v)), mark: short, whole: true },
+  { key: 'largestStateKm2', title: 'Largest state', show: area, mark: short, unit: 'km²' },
+  { key: 'urbanShare', title: 'Living in towns', show: percent, mark: share },
+  { key: 'lifeExpectancy', title: 'Life expectancy', show: (v) => `${Math.round(v)} years`, mark: short, unit: 'years' },
+  { key: 'literacy', title: 'Can read', show: percent, mark: share },
+  { key: 'incomePerHead', title: 'Income a head', show: money, mark: (v) => `$${short(v)}`, log: true },
+  { key: 'internetShare', title: 'Online', show: percent, mark: share },
+  { key: 'warming', title: 'Warming', show: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} °C`, mark: (v) => `${v > 0 ? '+' : ''}${Number(v.toFixed(2))}`, unit: '°C' },
 ];
 
 const W = 250;
-const H = 78;
+const H = 100;
 const GUIDES = [-4000, 1, 1500, 1900];
 
-function Chart({ session, chart }: { session: Session; chart: (typeof CHARTS)[number] }) {
+/** The years named under a chart: those of the guides that have room for their names. */
+function namedYears(end: number): { year: number; at: number; text: string }[] {
+  const named = [{ year: START_YEAR, at: 0, text: formatYear(START_YEAR) }];
+  // The first name is long and starts at the edge, so the next one has to stand well clear of it.
+  let room = 0.27;
+  for (const year of [...GUIDES, TODAY]) {
+    const at = positionOf(year, end);
+    if (at < room) continue;
+    named.push({ year, at, text: year === TODAY ? 'today' : year === 1 ? '1 CE' : formatYear(year) });
+    room = at + 0.16;
+  }
+  return named;
+}
+
+/** The year being read off the charts, and the chart it is read on. */
+interface Reading {
+  index: number;
+  key: string;
+}
+
+function Chart({ session, chart, reading, read }: { session: Session; chart: ChartSpec; reading: Reading | null; read: (next: Reading | null) => void }) {
   const { years, values } = session.series;
   const data = values[chart.key];
   const end = timelineEnd(session.status.year);
-  const scale = (v: number) => (chart.log ? Math.log10(Math.max(v, 1)) : v);
-  let low = Infinity;
-  let high = -Infinity;
-  for (const v of data) {
-    low = Math.min(low, scale(v));
-    high = Math.max(high, scale(v));
-  }
-  if (!chart.log) low = Math.min(low, 0);
-  if (!(high > low)) high = low + 1;
+  const axis = valueAxis(data, chart.log ?? false, chart.whole);
   const x = (year: number) => positionOf(year, end) * W;
-  const y = (v: number) => H - 3 - ((scale(v) - low) / (high - low)) * (H - 8);
-  // There is a sample for every step of history, far more than the chart has room for.
-  let line = '';
+  const y = (v: number) => H - heightOf(axis, v) * H;
+  // There is a sample for every step of history, far more than the chart has room for. Years
+  // with no value leave a gap.
+  const pieces: { line: string; from: number; to: number }[] = [];
+  let open = false;
   let drawn = -1;
   for (let i = 0; i < years.length; i++) {
+    if (!Number.isFinite(data[i])) {
+      open = false;
+      continue;
+    }
     const px = x(years[i]);
-    if (px - drawn < 0.5 && i < years.length - 1) continue;
+    if (open && px - drawn < 0.5 && i < years.length - 1) continue;
     drawn = px;
-    line += `${line ? 'L' : 'M'}${px.toFixed(1)} ${y(data[i]).toFixed(1)}`;
+    const point = `${px.toFixed(1)} ${y(data[i]).toFixed(1)}`;
+    if (open) {
+      const piece = pieces[pieces.length - 1];
+      piece.line += `L${point}`;
+      piece.to = px;
+    } else pieces.push({ line: `M${point}`, from: px, to: px });
+    open = true;
   }
-  const at = years.length ? session.series.indexAt(session.year) : -1;
-  const now = at >= 0 ? data[at] : session.shown.stats[chart.key];
+  const here = years.length ? session.series.indexAt(session.year) : -1;
+  const at = reading ? Math.min(reading.index, years.length - 1) : here;
+  const value = at >= 0 ? data[at] : session.shown.stats[chart.key];
+  const text = Number.isFinite(value) ? chart.show(value) : 'no record';
+  const left = at >= 0 ? positionOf(years[at], end) : 0;
+
+  const point = (e: PointerEvent) => {
+    if (!years.length) return;
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    read({ key: chart.key, index: nearestSample(years, yearAtPosition((e.clientX - box.left) / box.width, end)) });
+  };
+  // The arrows step along the chart by a hundredth of its width, ten times that with Shift.
+  const step = (e: KeyboardEvent) => {
+    const way = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if ((!way && e.key !== 'Home' && e.key !== 'End') || !years.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    let index = e.key === 'Home' ? 0 : years.length - 1;
+    if (way) {
+      index = nearestSample(years, yearAtPosition(positionOf(years[at], end) + way * (e.shiftKey ? 0.1 : 0.01), end));
+      if (index === at) index = Math.max(0, Math.min(years.length - 1, at + way));
+    }
+    read({ key: chart.key, index });
+  };
+
   return (
     <figure class="chart">
       <figcaption>
-        <span>{chart.title}</span>
-        <strong>{chart.show(now)}</strong>
+        <span>
+          {chart.title}
+          {(chart.unit || chart.log) && <small>{[chart.unit, chart.log && 'log scale'].filter(Boolean).join(', ')}</small>}
+        </span>
+        <strong>{text}</strong>
       </figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${chart.title} over time`}>
-        {[...GUIDES, ...(end > TODAY ? [TODAY] : [])].map((year) => (
-          <line key={year} x1={x(year)} x2={x(year)} y1="0" y2={H} class={year === TODAY ? 'guide now' : 'guide'} />
-        ))}
-        <line x1="0" x2={W} y1={H - 0.5} y2={H - 0.5} class="axis" />
-        {years.length > 1 && (
-          <>
-            <path d={`${line}L${x(years[years.length - 1]).toFixed(1)} ${H}L${x(years[0]).toFixed(1)} ${H}Z`} class="fill" />
-            <path d={line} class="line" />
-          </>
-        )}
-        {at >= 0 && <circle cx={x(years[at])} cy={y(data[at])} r="2.6" class="mark" />}
-      </svg>
+      <div class="chart-body">
+        <div class="chart-y" aria-hidden="true">
+          {axis.ticks.map((tick) => (
+            <span key={tick} style={{ bottom: `${heightOf(axis, tick) * 100}%` }}>
+              {chart.mark(tick)}
+            </span>
+          ))}
+        </div>
+        <div
+          class="chart-plot"
+          role="slider"
+          tabIndex={0}
+          aria-label={`${chart.title} over time`}
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, years.length - 1)}
+          aria-valuenow={Math.max(0, at)}
+          aria-valuetext={at >= 0 ? `${formatYear(years[at])}: ${text}` : text}
+          onPointerMove={point}
+          onPointerDown={point}
+          // A finger lifted leaves the reading up; a mouse that goes away takes it along.
+          onPointerLeave={(e) => e.pointerType !== 'touch' && read(null)}
+          onKeyDown={step}
+          onBlur={() => read(null)}
+        >
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+            {axis.ticks.map((tick) => (
+              <line key={`y${tick}`} x1="0" x2={W} y1={y(tick)} y2={y(tick)} class={tick === axis.low ? 'axis' : 'guide'} />
+            ))}
+            {[...GUIDES, ...(end > TODAY ? [TODAY] : [])].map((year) => (
+              <line key={year} x1={x(year)} x2={x(year)} y1="0" y2={H} class={year === TODAY ? 'guide now' : 'guide'} />
+            ))}
+            {pieces.map((piece) => (
+              <g key={piece.from}>
+                <path d={`${piece.line}L${piece.to.toFixed(1)} ${H}L${piece.from.toFixed(1)} ${H}Z`} class="fill" />
+                <path d={piece.line} class="line" />
+              </g>
+            ))}
+            {reading && at >= 0 && <line x1={x(years[at])} x2={x(years[at])} y1="0" y2={H} class="cross" />}
+          </svg>
+          {at >= 0 && Number.isFinite(value) && <i class="chart-dot" style={{ left: `${left * 100}%`, bottom: `${heightOf(axis, value) * 100}%` }} />}
+          {reading?.key === chart.key && at >= 0 && (
+            <span class={`chart-tip${left > 0.55 ? ' before' : ''}`} style={{ left: `${left * 100}%` }}>
+              <strong>{text}</strong> {formatYear(years[at])}
+            </span>
+          )}
+        </div>
+        <div class="chart-x" aria-hidden="true">
+          {namedYears(end).map((named) => (
+            <span key={named.year} class={named.at > 0.92 ? 'end' : undefined} style={{ left: `${named.at * 100}%` }}>
+              {named.text}
+            </span>
+          ))}
+        </div>
+      </div>
     </figure>
   );
 }
@@ -96,11 +205,14 @@ function Chart({ session, chart }: { session: Session; chart: (typeof CHARTS)[nu
 export function StatsSheet({ session }: { session: Session }) {
   useStore(session.world);
   useStore(session.clock);
+  const [reading, read] = useState<Reading | null>(null);
+  const { years } = session.series;
+  const year = reading && years.length ? years[Math.min(reading.index, years.length - 1)] : session.year;
   return (
-    <Sheet title="The world in numbers" sub={`${formatYear(session.year)}. Each chart runs from 10,000 BCE to the present, with marks at 4000 BCE, 1 CE, 1500 and 1900${session.status.year > TODAY + 1 ? ', and a bright one at today' : ''}.`} onClose={() => session.openSheet(null)} wide>
+    <Sheet title="The world in numbers" sub={`${formatYear(year)}. Point at a chart, or use the arrow keys on it, to read any year.`} onClose={() => session.openSheet(null)} wide>
       <div class="charts">
         {CHARTS.map((chart) => (
-          <Chart key={chart.key} session={session} chart={chart} />
+          <Chart key={chart.key} session={session} chart={chart} reading={reading} read={read} />
         ))}
       </div>
     </Sheet>

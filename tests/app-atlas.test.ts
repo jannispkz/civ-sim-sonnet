@@ -3,7 +3,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { ATLAS_SCALE, Camera, MAX_SCALE } from '../src/atlas/camera.ts';
 import { plots } from '../src/atlas/ground.ts';
 import { Labels } from '../src/atlas/labels.ts';
-import { RAMPS, densityToUnit, incomeToUnit, rampColor, tint, unitToIncome } from '../src/atlas/layers.ts';
+import { RAMPS, densityToUnit, incomeToUnit, rampColor, unitToIncome } from '../src/atlas/layers.ts';
 import { geographyOf } from '../src/shared/geography.ts';
 import { buildRoutes, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, townReach } from '../src/atlas/scene.ts';
 import { readEarth } from '../src/earth/node.ts';
@@ -311,6 +311,5 @@ describe('colour scales', () => {
     expect(rampColor(RAMPS.population, 0)).toEqual(RAMPS.population[0]);
     const end = rampColor(RAMPS.population, 1);
     for (let k = 0; k < 3; k++) expect(end[k]).toBeCloseTo(RAMPS.population[4][k], 0);
-    for (const hue of [0, 62, 200, 310]) for (const channel of tint(hue)) expect(channel).toBeGreaterThan(60);
   });
 });

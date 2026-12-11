@@ -3,6 +3,7 @@
  * each other along a border, and the quads the war shader draws. Everything here reads the world
  * and changes nothing, and needs no browser, so it can be tested under Bun.
  */
+import { mapColours } from './colours.ts';
 import { Flag, type Earth } from '../shared/earth.ts';
 import { WIDTH, cellAt, cellIndex, cellLat, cellLon, cellX, cellY, distanceKm } from '../shared/grid.ts';
 import { mix, roll } from '../shared/rng.ts';
@@ -934,7 +935,8 @@ const CIVIL: Rgb = [201, 178, 138];
 const WAR_RED: Rgb = [214, 60, 44];
 
 export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontStation[], world: Pick<WorldSnapshot, 'polities'>, arms: Arms, wars: readonly Standoff[] = []): WarQuads {
-  const hues = new Map(world.polities.map((p) => [p.id, p.hue]));
+  // Armies wear the colour their state has on the map.
+  const hues = new Map(world.polities.map((p) => [p.id, mapColours.hue('political', p)]));
   // Layers from the ground up.
   const ground: number[] = [];
   const troops: number[] = [];
