@@ -485,7 +485,7 @@ function carry(w: World, r: Reckoning, g: number, start: Int32Array, around: Int
     }
     const all = mass[m] + paid;
     if (all <= 0) continue;
-    flow[g * L + lane] = all;
+    flow[g * L + lane] = laneB[lane] === m ? all : -all;
     mass[back] += all;
     // What this stretch adds to the price is wages and profit for the carriers of both its ends.
     const added = all * (1 - cost[back] / cost[m]);
@@ -693,7 +693,7 @@ function overSea(w: World, r: Reckoning, g: number, mart: number): boolean {
     let least = NEVER;
     let wetLane = false;
     for (let lane = 0; lane < r.L; lane++) {
-      if (r.flow[g * r.L + lane] <= 0 || (r.laneA[lane] !== at && r.laneB[lane] !== at)) continue;
+      if (r.flow[g * r.L + lane] === 0 || (r.laneA[lane] !== at && r.laneB[lane] !== at)) continue;
       const other = r.laneA[lane] === at ? r.laneB[lane] : r.laneA[lane];
       if (r.from[g * r.M + other] !== source || r.price[g * r.M + other] >= r.price[g * r.M + at] || r.price[g * r.M + other] >= least) continue;
       least = r.price[g * r.M + other];

@@ -11,6 +11,7 @@ import { PERILS, breakLines, drift, fallLines, joltLine, pullLines, rulerTraits,
 import { Standing } from './Diplomacy.tsx';
 import { KIND_NAMES } from './Chronicle.tsx';
 import { area, capital, coordinates, count, list, money, percent } from './format.ts';
+import { TradeSection } from './Commerce.tsx';
 import { useStore } from './hooks.ts';
 import { CloseIcon } from './icons.tsx';
 import type { CardKind, Session } from './session.ts';
@@ -74,7 +75,7 @@ function describeCity(city: CityInfo): string {
   return `${SETTLEMENT[city.kind]}${marks.length ? `, ${list(marks)}` : ''}`;
 }
 
-function Detail({ place }: { place: PlaceContext }) {
+function Detail({ session, place }: { session: Session; place: PlaceContext }) {
   const { economy, health, land, transport, has } = place;
   const ways = [transport.road ? 'road' : '', transport.rail ? 'railway' : '', transport.port ? 'port' : '', transport.airport ? 'airport' : ''].filter(Boolean);
   const homes = (
@@ -129,6 +130,7 @@ function Detail({ place }: { place: PlaceContext }) {
           </dl>
         </section>
       )}
+      {place.trade && place.population >= 1 && <TradeSection session={session} trade={place.trade} town />}
       {place.notables.length > 0 && (
         <section>
           <h3>Notable people</h3>
@@ -243,7 +245,7 @@ export function PlacePanel({ session }: { session: Session }) {
             </Row>
           </dl>
         </section>
-        {past ? <p class="note">You are looking at the past. The map remembers who lived where; the detail of daily life is kept only for the present.</p> : place ? <Detail place={place} /> : <p class="note">Asking after this place.</p>}
+        {past ? <p class="note">You are looking at the past. The map remembers who lived where; the detail of daily life is kept only for the present.</p> : place ? <Detail session={session} place={place} /> : <p class="note">Asking after this place.</p>}
         <Events session={session} cell={cell} />
       </div>
     </aside>
@@ -500,6 +502,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
         </dl>
       </section>
       {state.affairs && <Condition session={session} state={state} affairs={state.affairs} />}
+      {state.trade && <TradeSection session={session} trade={state.trade} />}
       <Standing session={session} id={id} />
       {cities.length > 0 && (
         <section>

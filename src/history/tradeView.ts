@@ -2,7 +2,7 @@
  * Trade as the outside sees it: the lanes and what they carry, the straits, and the books of a
  * state or a town. It reads the last reckoning (trade.ts) and changes nothing.
  */
-import { GOODS, GOOD_COUNT, STRAITS, goodsIn, type Flow, type Lane, type Origin, type Purse, type StraitId, type TradeInfo, type WorldTrade } from '../shared/goods.ts';
+import { GOODS, GOOD_COUNT, goodsIn, type Flow, type Lane, type Origin, type Purse, type Source, type StraitId, type TradeInfo, type WorldTrade } from '../shared/goods.ts';
 import { EdgeKind } from './geo.ts';
 import { yieldOf } from './goods.ts';
 import { LIVES_BY, crownOf } from './straits.ts';
@@ -16,6 +16,8 @@ const STATE_LIVES = 0.06;
 const TOWN_LIVES = 0.12;
 /** Goods listed on a card. */
 const LISTED = 5;
+/** Markets named as the source of a good. */
+const SOURCES = 5;
 
 /** Three figures are as exact as any of this is. */
 function round(x: number): number {
@@ -30,15 +32,15 @@ export function worldTrade(w: World, course: (e: number) => number[]): WorldTrad
   if (!r) return undefined;
   const { L } = r;
   const total = new Float64Array(L);
-  for (let g = 0; g < GOOD_COUNT; g++) for (let lane = 0; lane < L; lane++) total[lane] += r.flow[g * L + lane];
+  for (let g = 0; g < GOOD_COUNT; g++) for (let lane = 0; lane < L; lane++) total[lane] += Math.abs(r.flow[g * L + lane]);
   const order = [...total.keys()].filter((lane) => total[lane] > 0).sort((a, b) => total[b] - total[a] || a - b).slice(0, LANES);
   const lanes = order.map((lane): Lane => {
     const goods: Flow[] = [];
     for (let g = 0; g < GOOD_COUNT; g++) {
       const value = r.flow[g * L + lane];
-      if (value > 0.002 * r.total[g]) goods.push([g, round(value)]);
+      if (Math.abs(value) > 0.002 * r.total[g] && round(Math.abs(value)) > 0) goods.push([g, round(Math.abs(value)) * Math.sign(value)]);
     }
-    goods.sort((a, b) => b[1] - a[1]);
+    goods.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
     return { points: wayOf(w, r, lane, course), sea: w.geo.edgeKind[r.laneLink[lane]] >= EdgeKind.Coast, goods };
   });
   return {
@@ -48,7 +50,23 @@ export function worldTrade(w: World, course: (e: number) => number[]): WorldTrad
       .map((x) => ({ id: x.id, holder: x.holder, trade: round(x.trade), ...(x.state ? { state: x.state } : null), ...(x.since === undefined ? null : { since: x.since }) })),
     canals: (w.s.straits ?? []).filter((x) => x.dug !== undefined).map((x) => x.id),
     goods: GOODS.map((_, g): Flow => [g, round(r.total[g])]).filter(([, value]) => value > 0),
+    sources: GOODS.flatMap((_, g) => sourcesOf(w, r, g)),
   };
+}
+
+/** The markets that send out most of a good. */
+function sourcesOf(w: World, r: Reckoning, g: number): Source[] {
+  const base = g * r.M;
+  const sellers: number[] = [];
+  for (let m = 0; m < r.M; m++) if (r.sells[base + m] > 0.04 * r.total[g]) sellers.push(m);
+  return sellers
+    .sort((a, b) => r.sells[base + b] - r.sells[base + a] || a - b)
+    .slice(0, SOURCES)
+    .flatMap((m): Source[] => {
+      const value = round(r.sells[base + m]);
+      const p = r.marts[m];
+      return value > 0 ? [{ good: g, place: w.placeName(p), lon: Math.round(w.geo.pLon[p] * 100) / 100, lat: Math.round(w.geo.pLat[p] * 100) / 100, value }] : [];
+    });
 }
 
 /** The whole way of a lane: out of one mart's country, over the crossing, and in to the other mart. */
@@ -247,6 +265,3 @@ export function placeTrade(w: World, p: number): TradeInfo | undefined {
     money,
   };
 }
-
-/** For tests and those who ask by name: the straits as bits, in the order of `STRAITS`. */
-export const straitIndex = (id: StraitId): number => STRAITS.indexOf(id);

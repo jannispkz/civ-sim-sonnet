@@ -1643,6 +1643,52 @@ kbd {
   margin-top: 9px;
 }
 
+/* Trade and money */
+.trade > p {
+  margin-top: 6px;
+}
+.goods li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  padding: 2px 0;
+  font-size: 13.5px;
+}
+.goods .swatch {
+  width: 9px;
+  height: 9px;
+}
+.goods-worth {
+  margin-left: auto;
+}
+.legend-trade {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 14px;
+}
+.good-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+}
+.good-pick select {
+  max-width: 230px;
+  padding: 3px 6px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  font: inherit;
+}
+.good-pick option {
+  color: #241d15;
+  background: #f4ecda;
+}
+
 /* Start */
 .start {
   position: absolute;

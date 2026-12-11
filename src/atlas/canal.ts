@@ -1,8 +1,8 @@
 /**
- * The two great ship canals. History does not dig them: the map does, once the world as it stands
- * has the works to, so that a world that got there early or never did is shown as it is.
+ * The two great ship canals, as the map draws them and fleets pass them. History digs them where
+ * trade pays for the work. In a world saved before it did, the map still judges by the works to be seen.
  */
-import type { Route } from '../shared/world.ts';
+import type { Route, WorldSnapshot } from '../shared/world.ts';
 import { wrapLon } from './camera.ts';
 
 export type CanalId = 'suez' | 'panama';
@@ -60,6 +60,11 @@ export function openCanals(routes: readonly Route[]): CanalId[] {
     return false;
   });
   return rails ? ['suez'] : [];
+}
+
+/** The canals ships can pass: those history has dug, or, where it kept no count, as the ways of travel tell it. */
+export function canalsOf(world: Pick<WorldSnapshot, 'routes' | 'trade'>): CanalId[] {
+  return world.trade ? CANALS.map((canal) => canal.id).filter((id) => world.trade!.canals.includes(id)) : openCanals(world.routes);
 }
 
 /** The open canals as line segments, eight floats each, as the map draws rivers. */

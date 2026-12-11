@@ -84,7 +84,7 @@ export interface Lane {
   /** Longitude, latitude pairs. */
   points: number[];
   sea: boolean;
-  /** What passes, the most valuable first. */
+  /** What passes, the most valuable first. A negative value goes against the order of the points. */
   goods: Flow[];
 }
 
@@ -124,6 +124,15 @@ export interface TradeInfo {
   money?: Purse;
 }
 
+/** A market that sends out much of a good, and what it earns by it. */
+export interface Source {
+  good: number;
+  place: string;
+  lon: number;
+  lat: number;
+  value: number;
+}
+
 /** The trade of the whole world, as a snapshot carries it. */
 export interface WorldTrade {
   lanes: Lane[];
@@ -132,4 +141,6 @@ export interface WorldTrade {
   canals: StraitId[];
   /** Dollars a year of each good that is traded between markets. */
   goods: Flow[];
+  /** Where each good comes from, the greatest first. */
+  sources: Source[];
 }

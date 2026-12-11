@@ -1,6 +1,6 @@
 /** The map layers, and the colour scales that the shader and the legends share. */
 
-export const LAYERS = ['natural', 'political', 'population', 'faith', 'culture', 'wealth', 'night'] as const;
+export const LAYERS = ['natural', 'political', 'population', 'faith', 'culture', 'wealth', 'night', 'trade'] as const;
 export type Layer = (typeof LAYERS)[number];
 
 export const LAYER_TITLES: Record<Layer, string> = {
@@ -11,6 +11,7 @@ export const LAYER_TITLES: Record<Layer, string> = {
   culture: 'Culture',
   wealth: 'Wealth',
   night: 'Night',
+  trade: 'Trade',
 };
 
 export const LAYER_HINTS: Record<Layer, string> = {
@@ -21,6 +22,7 @@ export const LAYER_HINTS: Record<Layer, string> = {
   culture: 'Peoples and their languages',
   wealth: 'Income a head',
   night: 'The lights people burn after dark',
+  trade: 'What is carried where',
 };
 
 export type Rgb = [number, number, number];

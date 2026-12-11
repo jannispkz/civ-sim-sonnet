@@ -8,6 +8,7 @@ import { battlesNow } from '../shared/war.ts';
 import type { Sound } from '../sound/sound.ts';
 import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { BranchOffer } from './Branching.tsx';
+import { TradeKeys } from './Commerce.tsx';
 import { count } from './format.ts';
 import { useStore } from './hooks.ts';
 import { FastIcon, FindIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
@@ -375,6 +376,8 @@ export function Legend({ session }: { session: Session }) {
         ]}
       />
     );
+  } else if (layer === 'trade') {
+    body = <TradeKeys session={session} />;
   } else if (layer === 'night') {
     body = (
       <Scale
