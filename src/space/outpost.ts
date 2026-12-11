@@ -236,7 +236,7 @@ export function outpost(settlement: Settlement, seed: string, future: FutureInfo
     // Panels help out where there is sun enough part of the time.
     const panelsAt = toward(-Math.PI * 0.82, core + 60);
     const rows = clamp(Math.ceil(people / 90), 2, 24);
-    for (let i = 0; i < rows; i++) add('array', panelsAt[0] + (i % 4) * 17 - 25, panelsAt[1] + Math.floor(i / 4) * 11, 7, 'Solar array', body === 'mars' ? 'Dust settles on it and has to be swept off.' : 'Dead for the two weeks of every night.');
+    for (let i = 0; i < rows; i++) add('array', panelsAt[0] + (i % 4) * 17 - 25, panelsAt[1] + Math.floor(i / 4) * 11, 7, 'Solar array', body === 'mars' ? 'Dust settles on it and has to be swept off.' : isPolar(settlement) ? 'The sun here rarely sets, so these still earn their keep beside the reactor.' : 'Dead for the two weeks of every night.');
     hire('panels', [panelsAt[0] - 25, panelsAt[1] + 5], [panelsAt[0] + 20, panelsAt[1] + 5]);
   }
 

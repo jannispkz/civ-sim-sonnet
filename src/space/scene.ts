@@ -12,7 +12,7 @@ import { CLOSEST, OrbitCamera } from './camera.ts';
 import { GlobePainter, type Lamp } from './globe.ts';
 import { surfaceOf } from './load.ts';
 import { TASK_WORDS, along, isPolar, outpost, workerAt, type Outpost } from './outpost.ts';
-import { drawOutpost, heightOf, pickAt, sunFor, toGround, toScreen, type GroundView } from './outpostArt.ts';
+import { SQUASH, drawOutpost, heightOf, pickAt, sunFor, toGround, toScreen, type GroundView } from './outpostArt.ts';
 import { launchWindow, powerOf, settlements, supplied, type Settlement } from './settlements.ts';
 
 export interface SpaceWorld {
@@ -192,10 +192,10 @@ export class SpaceScene {
     if (target) {
       this.phase = 'down';
       this.view.x = 0;
-      this.view.y = 0;
       const span = target.stage === 'landing' ? 130 : target.stage === 'city' ? 600 : 280;
       this.baseScale = clamp(Math.min(this.view.width, this.view.height) / span, 0.9, 9);
       this.view.scale = this.baseScale;
+      this.view.y = this.under(this.baseScale);
       this.camera.flyTo(target.site.lat, target.site.lon, this.camera.whole * Math.min(9, CLOSEST), 1.1);
     } else {
       this.phase = 'orbit';
@@ -294,6 +294,11 @@ export class SpaceScene {
 
   // ---------------------------------------------------------------- on the ground
 
+  /** On a phone the panel lies over the lower half, so what is looked at is held higher up. In metres. */
+  private under(scale: number): number {
+    return this.view.width < 600 ? (this.view.height * 0.12) / (scale * SQUASH) : 0;
+  }
+
   private build(world: SpaceWorld, target: Settlement): Outpost {
     const key = [world.seed, target.id, target.population, target.stage, Math.floor(world.year * 6), supplied(world.future), powerOf(target, world.future)].join('|');
     if (!this.plan || key !== this.planKey) {
@@ -365,7 +370,8 @@ export class SpaceScene {
 
   /** Moves the view on the ground to a part of the settlement. */
   lookAt(x: number, y: number): void {
-    this.goal = { x, y, scale: clamp(this.baseScale * 1.7, 2, 8) };
+    const scale = clamp(this.baseScale * 1.7, 2, 8);
+    this.goal = { x, y: y + this.under(scale), scale };
   }
 
   // ---------------------------------------------------------------- the hand
