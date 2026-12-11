@@ -192,8 +192,12 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
 - A sickness is heard as it is seen: coughing behind shut doors, a bell tolling for the dead, the
   spade, the dead cart or a far ambulance, someone weeping, and a market that falls quiet. A famine is
   a dry quiet: a thin wind, a scoop in an empty bin, few animals and no one crying their wares.
-- Higher up the town fades out until only a soft wind is left. Paused, nobody walks or works. While
-  the years race, nobody is followed by ear.
+- Higher up the town fades into the sound of what lies under the view: sea, surf and rivers, woods,
+  birds, rain and the season's wind, a faint stir of villages or the hum of lit country, ships,
+  trains and aircraft where there are such, and far drums or guns, a tolling or a dry wind where
+  there is war, plague or famine. Over a whole region and out at the globe it grows thinner and
+  quieter.
+- Paused, nobody walks or works. While the years race, nobody is followed by ear.
 - Each god power has a sound of its own.
 
 All of it is synthesized in `src/sound` with the Web Audio API. It reads the view and changes
