@@ -2,10 +2,10 @@
  * The timeline is laid out by watching time, not by years: ten thousand slow years of foragers
  * and one crowded century get the room they take to watch.
  */
-import { START_YEAR, TODAY, watchYearsPerSecond } from '../shared/time.ts';
+import { START_YEAR, TODAY, WATCHING, watchYearsPerSecond } from '../shared/time.ts';
 
 /** The years at which the watching speed changes. */
-const BREAKS = [START_YEAR, -3999, 1, 1500, 1800, 1914, 1950, TODAY];
+const BREAKS = WATCHING.map(([from]) => from);
 const STARTS: number[] = [0];
 for (let i = 1; i < BREAKS.length; i++) STARTS.push(STARTS[i - 1] + (BREAKS[i] - BREAKS[i - 1]) / watchYearsPerSecond(BREAKS[i - 1]));
 
