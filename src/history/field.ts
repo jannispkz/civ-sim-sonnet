@@ -19,8 +19,14 @@ const ROOM = 0.011;
 const CAMEL = 1 << 4;
 /** The bit of `World.crops` that stands for maize. */
 const MAIZE = 8;
-/** Share of forest land that is shut to farmers without iron. */
-const WOODS_SHUT = 0.95;
+/** What a district's first fields yield against what the same land gives once its farmers have learnt it, and the years that takes with tools of stone and bronze. */
+const FIRST_FIELDS = 0.5;
+const LEARNING = 2500;
+/** Share of a harvest lost to resting the ground: with no plough beast to turn it and dung it, and more again in warm country away from silt. */
+const HOE_REST = 0.2;
+const WARM_REST = 0.35;
+/** What the first maize gave against bred maize. Breeding took thousands of years, longer still for days of changing length. */
+const FIRST_MAIZE = 0.4;
 
 const SALT_FRONT = 11;
 
@@ -73,6 +79,9 @@ export function farmMultiplier(w: World, p: number): number {
   // Maize, beans and squash sown together by hand feed more from a tropical plot than any one
   // of them alone, and with no beast to feed there is nothing else the plot is for.
   if (gardens(w, p)) m *= 1.7;
+  // Farming new to a district is thin: a few plots among the woods, with seed bred for somewhere else.
+  // A province that has not yet started has `farmSince` far in the future.
+  if (!w.uses(p, T.iron)) m *= FIRST_FIELDS + (1 - FIRST_FIELDS) * ramp(w.s.year - w.farmSince[p], 0, LEARNING);
   return m * (1 + w.intens[p]) * (1 - 0.55 * sickly);
 }
 
@@ -83,9 +92,13 @@ export function recomputeCapacity(w: World, p: number): void {
   const crops = w.crops[p];
   const mult = farms ? farmMultiplier(w, p) * BASE_DENSITY : 0;
   const irrigated = w.uses(p, T.irrigation);
+  const ploughed = w.uses(p, T.plough) && (w.beasts[p] & DRAFT_BEASTS) !== 0 && geo.pDisease[p] < 0.55;
+  const rested = w.uses(p, T.fertiliser);
+  const bred = ramp(w.s.year, -6000, 1500);
+  const maize = FIRST_MAIZE + (1 - FIRST_MAIZE) * (Math.abs(geo.pLat[p]) > 25 ? bred * bred : bred);
   // Stone axes and digging sticks work silt, burnt-off scrub and light soil. Standing forest
   // and its heavy ground wait for iron, which is why the first farmers crowd the valleys.
-  const felled = w.uses(p, T.iron) ? 0 : WOODS_SHUT;
+  const felled = w.uses(p, T.iron) ? 0 : 1;
   // Taking a second crop off the same field in a year is the work of long-settled, practised farmers.
   const twice = Math.min(1, w.intens[p] / 1.5);
   let herding = 0;
@@ -106,13 +119,15 @@ export function recomputeCapacity(w: World, p: number): void {
       const base = l * 8;
       for (let k = 0; k < 8; k++) {
         if (!(crops & (1 << k))) continue;
-        const v = geo.cropSuit[base + k] * CROP_YIELD[k];
+        const v = geo.cropSuit[base + k] * CROP_YIELD[k] * (1 << k === MAIZE ? maize : 1);
         if (v > crop) crop = v;
       }
     }
     const canal = irrigated ? geo.canal[l] : 0;
     const fields = geo.area[l] * geo.soil[l] * (1 - felled * geo.wooded[l]) * (crop / 255) * mult * (canal > 0 ? canal * (geo.season[l] + twice * geo.secondWet[l]) : geo.season[l] + twice * geo.second[l]);
-    const full = Math.max(fields, geo.herd[l] * herding);
+    // Ploughing and the dung of the beast that ploughs keep most of the ground in use. Sacks of fertiliser keep all of it.
+    const resting = rested ? 1 : (1 - WARM_REST * geo.fallow[l] * (ploughed ? 0.25 : 1)) * (ploughed ? 1 : 1 - HOE_REST);
+    const full = Math.max(fields * resting, geo.herd[l] * herding);
     w.farmK[l] = full;
     const a = w.farm[l] / 255;
     const wild = geo.forage[l];
@@ -225,7 +240,7 @@ export function spreadFarming(w: World, dt: number): void {
   const { geo, farm } = w;
   if (pace.length !== geo.P) pace = new Uint8Array(geo.P);
   // Chance that a cell beside a field is first cleared, for each pace of clearing.
-  for (let k = 1; k < startChance.length; k++) startChance[k] = 1 - pow(0.5, (dt * k) / 80);
+  for (let k = 1; k < startChance.length; k++) startChance[k] = 1 - pow(0.5, (dt * k) / 50);
   const year = w.s.year;
   for (let p = 0; p < geo.P; p++) pace[p] = clearing(w, p);
   for (let p = 0; p < geo.P; p++) {
@@ -244,9 +259,9 @@ export function spreadFarming(w: World, dt: number): void {
         if (kind < 2 && since < 1e8) near = true;
         // Farmers also leapfrog: a few families move a valley on, upriver or along the coast,
         // once their own village is a couple of generations old.
-        // Across open water they only go where nobody lives yet (see `landfalls` in voyages.ts).
+        // Longer passages by boat are rarer, but it was boats that took farming to many a far shore.
         if (from >= 0 || w.pPop[p] < 20 || kind > EdgeKind.Coast || w.edgeDays[e] > 1e8 || year - since < HOP_AFTER || !fitsProvince(w, p, q)) continue;
-        const hop = (kind === 1 ? 1 / 300 : 1 / 600) * pace[q] * sameSky(geo.edgeAlong[e], geo.pLat[p]);
+        const hop = (kind === EdgeKind.River ? 1 / 100 : 1 / 200) * pace[q] * sameSky(geo.edgeAlong[e], geo.pLat[p]) * thrive(w, q, geo.sites[p * SITES]);
         if (w.roll(SALT_FRONT + 3, p, q) < dt * hop) from = q;
       }
       if (from >= 0) {
@@ -283,7 +298,7 @@ export function spreadFarming(w: World, dt: number): void {
         }
       }
       // The land is cleared at the pace of whoever is clearing it: the farmers next door.
-      if (teacher < 0 || w.roll(SALT_FRONT, l) >= startChance[pace[geo.prov[teacher]]] * (tropical ? 1 : along)) continue;
+      if (teacher < 0 || w.roll(SALT_FRONT, l) >= startChance[pace[geo.prov[teacher]]] * (tropical ? 1 : along) * thrive(w, geo.prov[teacher], l)) continue;
       if (!mine) {
         if (!arrive(w, p, geo.prov[teacher], l)) continue;
         changed = true;
@@ -318,6 +333,18 @@ export function sameSky(along: number, lat: number): number {
 /** The same for the eight neighbours of a cell, in the order of `Geo.near`: east, west, the two on the meridian, the diagonals. */
 const ALONG = [1, 1, 0.08, 0.08, 0.5, 0.5, 0.5, 0.5];
 
+/**
+ * How readily the farmers of a province move onto a piece of land: at once where their best crop
+ * or their herds do well, slowly where they would barely get their seed back.
+ */
+function thrive(w: World, from: number, cell: number): number {
+  const geo = w.geo;
+  let best = w.uses(from, T.herding) && geo.herd[cell] > 2 * geo.forage[cell] + 1 ? 0.6 : 0;
+  for (let k = 0; k < 8; k++) if (w.crops[from] & (1 << k)) best = Math.max(best, geo.cropSuit[cell * 8 + k] / 255);
+  const share = Math.min(1, best / 0.85);
+  return share * share;
+}
+
 const startChance = new Float64Array(17);
 let pace = new Uint8Array(0);
 
@@ -334,7 +361,7 @@ function arrive(w: World, p: number, from: number, cell: number): boolean {
 }
 
 /** Years a village stands before its children found the next one a province away. */
-const HOP_AFTER = 200;
+const HOP_AFTER = 70;
 
 /** Whether anything the farmers of one province grow or herd would do well in another. */
 function fitsProvince(w: World, p: number, from: number): boolean {

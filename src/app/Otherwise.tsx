@@ -120,7 +120,8 @@ function Compared({ session, record }: { session: Session; record: ActRecord }) 
   const { result, worlds, progress, failed } = twins;
   const what = capital(inSentence(record));
   const close = () => session.openSheet(null);
-  // The first act in a world like real history also ends the steering that kept it so.
+  // Older versions ended the steering of a world like real history with its first act, and worlds
+  // saved then are still free. An act done now leaves the steering on, so nothing is said.
   const freed = session.live.wild?.freed === record.year && session.acts[0]?.event === record.event;
   return (
     <Sheet title="What would have happened otherwise?" sub={`${what}, ${formatYear(record.year)}.${result ? ` Compared in ${formatYear(result.year)}.` : ''}`} onClose={close} wide>

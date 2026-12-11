@@ -7,7 +7,7 @@ import { gardens, recomputeCapacity, refreshUse } from './field.ts';
 import { catchUp, increase, longevity, modern as isModern, prosperity, since, wantedBirths } from './future.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
 import { COAL, OIL, T } from './techs.ts';
-import { wildHarvest, wildLand } from './wild.ts';
+import { unsteered, wildHarvest, wildLand } from './wild.ts';
 import type { World } from './world.ts';
 
 const SALT_INSTITUTIONS = 97;
@@ -95,7 +95,9 @@ export function society(w: World, dt: number, turn: number, every: number): void
   let capacityPace = pow(births, 0.75) * cool * (1 - 0.04 * ramp(s.warming, 1, 4));
   // After today the pace keeper has let go, and a hot enough world feeds fewer.
   if (s.future) capacityPace = s.future.capacity * cool * (1 - 0.04 * ramp(s.warming, 1, 4) - 0.16 * ramp(s.warming, 2.2, 6));
-  if (s.wild) capacityPace = (s.wild.freed?.capacity ?? pow(births, 0.75)) * cool * (1 - 0.04 * ramp(s.warming, 1, 4) - 0.16 * ramp(s.warming, 2.2, 6)) * wildHarvest(w);
+  if (unsteered(w)) capacityPace = (s.wild!.freed?.capacity ?? pow(births, 0.75)) * cool * (1 - 0.04 * ramp(s.warming, 1, 4) - 0.16 * ramp(s.warming, 2.2, 6)) * wildHarvest(w);
+  // A winter the user brought dims a steered world too.
+  else if (s.wild && s.year < s.wild.winterUntil) capacityPace *= s.wild.winter;
   for (let p = turn; p < geo.P; p += every) province(w, p, dt, s.year, births, capacityPace);
 }
 
@@ -121,7 +123,7 @@ export function census(w: World, dt: number): void {
   }
   // Burning coal and oil warms the world in step with what has been burnt in all. In a wild
   // world that never moves on, the easy seams run out long before the sky is full.
-  s.carbon += dt * sums[6] * CARBON_PER_DOLLAR * (s.wild ? Math.max(0, 1 - s.carbon / 2800) : 1);
+  s.carbon += dt * sums[6] * CARBON_PER_DOLLAR * (unsteered(w) ? Math.max(0, 1 - s.carbon / 2800) : 1);
   if (!s.future) s.warming = s.carbon * 0.002;
 }
 
@@ -259,7 +261,7 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   if (later) wanted = wantedBirths(w, p);
   // With nobody steering, families still shrink once children can be counted on to live: a
   // generation or two after medicine arrives.
-  else if (wild && u(lo, hi, K_ANTIBIOTICS)) wanted = Math.max(2.05, wanted - 2.4 * ramp(year - (w.s.techFirst[K_ANTIBIOTICS] ?? year), 30, 170));
+  else if (wild && !wild.steered && u(lo, hi, K_ANTIBIOTICS)) wanted = Math.max(2.05, wanted - 2.4 * ramp(year - (w.s.techFirst[K_ANTIBIOTICS] ?? year), 30, 170));
   if (wild?.helm) wanted = Math.min(wanted, 1.95);
   w.tfr[p] += (wanted - w.tfr[p]) * near(dt, 0.03);
 
@@ -280,7 +282,7 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   if (u(lo, hi, K_TELEPHONE)) w.phone[p] = adopt(w.phone[p], u(lo, hi, K_MOBILE_PHONES) ? clamp(income / 2500, 0.05, 0.98) : clamp(income / 15000, 0, 0.95), u(lo, hi, K_MOBILE_PHONES) ? 0.22 : 0.07, dt);
   if (u(lo, hi, K_INTERNET)) w.net[p] = adopt(w.net[p], clamp(0.92 * ramp(log10(income), u(lo, hi, K_MOBILE_PHONES) ? 2.7 : 3.3, 4.35), 0.03, 0.92), 0.3, dt);
   // What nobody here can make or mend any more wears out.
-  if (wild) {
+  if (wild && (!wild.steered || dark)) {
     const wear = near(dt, 0.12);
     if (!u(lo, hi, K_ELECTRICITY)) w.elec[p] -= w.elec[p] * wear;
     if (!u(lo, hi, K_AUTOMOBILE)) w.car[p] -= w.car[p] * wear;

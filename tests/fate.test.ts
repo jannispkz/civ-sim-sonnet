@@ -238,7 +238,7 @@ describe('a fate as an act of the history', () => {
     expect(Float64Array.from(e.world.pPop)).toEqual(people);
     const event = e.events.find((x) => x.id === result.record.event)!;
     // Nobody died, and a fate does not say so.
-    expect(event.text).toBe(`You blessed ${adult.name} of Ubari with a long life. Death comes about 25 years later than it was going to. From now on nothing steers this world back towards the calendar of real history.`);
+    expect(event.text).toBe(`You blessed ${adult.name} of Ubari with a long life. Death comes about 25 years later than it was going to.`);
     expect(event.act).toBe(true);
     expect(event.group).toBe('fate');
     expect(e.snapshot().acts?.[0].act).toEqual(ordinary);
