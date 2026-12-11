@@ -240,7 +240,8 @@ function tally(w: World): void {
   for (const id of s.alive) {
     const pol = s.polities[id - 1];
     const lord = w.polity(pol.overlord);
-    if (lord && !lord.ended) pol.power += 0.2 * lord.power;
+    // A colony has the mother country's fleets and soldiers behind it.
+    if (lord && !lord.ended) pol.power += 0.5 * lord.power;
     else if (pol.overlord) pol.overlord = 0;
   }
   great = s.alive
@@ -370,7 +371,8 @@ function act(w: World, dt: number): void {
 
     const them = s.polities[other - 1];
     if (them.ended || related(pol, them)) continue;
-    const mine = pol.power * arrives(w.days[p], pol.reach);
+    const strangers = fromOverSea(w, pol, them);
+    const mine = pol.power * (strangers ? SHOCK : 1) * arrives(w.days[p], pol.reach);
     const city = w.cityOf(q);
     const defence = 1.25 + 0.6 * geo.pRugged[q] + (city && city.walled ? 0.4 : 0) + (them.capital === q ? 0.5 : 0);
     const theirs = them.power * arrives(w.days[q], them.reach) * defence;
@@ -389,7 +391,8 @@ function act(w: World, dt: number): void {
     }
     if (unite(w, pol, them, dt, p, q)) continue;
     // Pick a quarrel only when stronger here, rested, and not bound by a truce.
-    if (pol.wars.length >= 2 || pol.exhaustion > 0.5 || pol.government === 'colony' || pol.government === 'stewardship') continue;
+    // A colony makes war only on peoples who never met the like of it; its other quarrels are the mother country's.
+    if (pol.wars.length >= 2 || pol.exhaustion > 0.5 || (pol.government === 'colony' && !strangers) || pol.government === 'stewardship') continue;
     const edge = mine / (theirs + 1e-9);
     if (edge < 0.8) continue;
     let hazard = dt * 0.012 * (0.3 + 1.4 * pol.martial) * Math.min(1.2, (edge - 0.8) / 1.2 + 0.1);
@@ -400,11 +403,28 @@ function act(w: World, dt: number): void {
     if (pol.nuclear && them.nuclear) hazard *= 0.02;
     if (uses(w, pol, T.television)) hazard *= 0.25;
     if (s.wild && s.wild.seal === id) hazard *= 5;
+    // A colony wants the whole country.
+    if (pol.government === 'colony') hazard *= 6;
     if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
     const until = s.truces[truceKey(id, other)];
     if (until !== undefined && until > s.year) continue;
     declare(w, pol, them, q);
   }
+}
+
+/** How many times its numbers a force from over the sea is worth against people who have never met horses, steel, guns or its diseases. */
+const SHOCK = 4;
+/** Years after the first crossing by which the far shore has learnt to meet them. */
+const SHOCK_YEARS = 350;
+
+/** Whether one state comes with guns, from over the ocean, against a people of a continent that was cut off from the rest. */
+function fromOverSea(w: World, pol: Polity, them: Polity): boolean {
+  const geo = w.geo;
+  const crossed = w.s.firsts.crossing;
+  const there = geo.pGroup[them.capital];
+  if (crossed === undefined || w.s.year - crossed >= SHOCK_YEARS || !there || there === geo.mainland) return false;
+  const home = w.polity(pol.overlord)?.capital ?? pol.capital;
+  return geo.pGroup[home] !== there && uses(w, pol, T.gunpowder);
 }
 
 /**
@@ -637,6 +657,7 @@ function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity,
   if (loser.provinces <= 0) {
     w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} conquers the last of ${loser.name}.`, w.cellOfProvince(q));
     loser.ended = s.year;
+    inherit(w, loser, winner);
     return;
   }
   moveCapital(w, loser);
@@ -829,12 +850,20 @@ function absorb(w: World, loser: Polity, winner: Polity): void {
   const geo = w.geo;
   for (let p = 0; p < geo.P; p++) if (w.owner[p] === loser.id) take(w, p, winner, w.days[p]);
   loser.ended = w.s.year;
+  inherit(w, loser, winner);
+}
+
+/** The colonies of a state that is gone pass to the state that took its place. */
+function inherit(w: World, gone: Polity, heir: Polity): void {
+  for (const id of w.s.alive) {
+    const pol = w.s.polities[id - 1];
+    if (pol.overlord === gone.id && pol !== heir) pol.overlord = heir.id;
+  }
 }
 
 /** One state joins another of its own free will, with its colonies. */
 export function unify(w: World, joining: Polity, into: Polity): void {
   absorb(w, joining, into);
-  for (const id of w.s.alive) if (w.s.polities[id - 1].overlord === joining.id) w.s.polities[id - 1].overlord = into.id;
 }
 
 /** Stability, changes of government, breakaways and collapse. */
@@ -875,8 +904,9 @@ function order(w: World, dt: number): void {
         free(w, pol, undefined);
         continue;
       }
-      if (year - pol.founded < 60 || pol.pop < 50000) continue;
-      const hazard = dt * (0.002 + 0.02 * w.literacy[cap] + 0.03 * lord.exhaustion + 0.03 * (1 - lord.stability) + (w.uses(cap, T.radio) ? 0.03 : 0) + 0.01 * ramp(pol.pop / Math.max(1, lord.pop), 0.1, 1));
+      // Independence waits for generations born there, and mostly for ones that read.
+      if (year - pol.founded < 150 || pol.pop < 50000) continue;
+      const hazard = dt * (0.0003 + 0.03 * ramp(w.literacy[cap], 0.2, 0.6) + 0.003 * lord.exhaustion + 0.003 * (1 - lord.stability) + (w.uses(cap, T.radio) ? 0.03 : 0) + 0.01 * ramp(pol.pop / Math.max(1, lord.pop), 0.1, 1));
       if (w.roll(SALT_FREE, pol.id) < hazard) free(w, pol, lord);
       continue;
     }
@@ -957,7 +987,9 @@ function free(w: World, colony: Polity, lord: Polity | undefined): void {
   if (colony.government === 'kingdom') colony.government = 'republic';
   colony.renewed = s.year;
   colony.stability = 0.55;
-  colony.culture = w.culture[colony.capital] || colony.culture;
+  // The colonists' children lead the new country wherever they are more than a handful.
+  const here = colony.capital;
+  if (w.culture[here] !== colony.culture && !(w.culture2[here] === colony.culture && w.cshare[here] > 0.15)) colony.culture = w.culture[here] || colony.culture;
   // A free country wants a name of its own.
   const rng = w.rng(SALT_FREE, colony.id);
   colony.name = placeName(rng, s.cultures[colony.culture - 1]).split(' ')[0];

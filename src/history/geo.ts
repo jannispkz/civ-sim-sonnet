@@ -84,6 +84,8 @@ export interface Geo {
   edgeAlong: Float32Array;
   /** Which large landmass a province belongs to for independent invention, 0 for islands. */
   pGroup: Uint8Array;
+  /** The `pGroup` of the largest landmass, where most of mankind has always known of each other. */
+  mainland: number;
   groups: number;
 
   E: number;
@@ -429,6 +431,7 @@ function buildGeo(earth: Earth): Geo {
     .forEach(([mass], i) => groupOf.set(mass, i + 1));
   const pGroup = new Uint8Array(P);
   for (let p = 0; p < P; p++) pGroup[p] = groupOf.get(pLandmass[p]) ?? 0;
+  const mainland = groupOf.get([...massSize.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0]) ?? 0;
 
   // Links between provinces
   interface Link {
@@ -645,7 +648,9 @@ function buildGeo(earth: Earth): Geo {
     const M = majors.length;
     const far = new Float32Array(M * M).fill(Infinity);
     const parents: Int32Array[] = [];
-    const dist = new Float32Array(Z);
+    // In full precision, like the heap's keys: rounded, a distance can come out just short of the
+    // key it was pushed with, and the search then drops that stretch of sea as out of date.
+    const dist = new Float64Array(Z);
     const zheap = new Heap(Z);
     for (let i = 0; i < M; i++) {
       const parent = new Int32Array(Z).fill(-1);
@@ -776,6 +781,7 @@ function buildGeo(earth: Earth): Geo {
     pRes,
     pTemp,
     pGroup,
+    mainland,
     groups: groupOf.size + 1,
     E,
     edgeStart,

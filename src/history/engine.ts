@@ -77,7 +77,10 @@ function colourRate(year: number): number {
 export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mode: Mode = 'real'): Engine {
   const w = new World(earth, seed);
   // A save carries its own mode; the argument only matters for a new world.
-  if (saved) load(w, saved);
+  if (saved) {
+    // Trade routes are kept as numbers of links, so a save from before a change of sea lanes needs new ones.
+    if (load(w, saved)) network(w, 0);
+  }
   else {
     if (mode === 'wild') beginWild(w);
     begin(w);

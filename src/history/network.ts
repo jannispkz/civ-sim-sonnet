@@ -145,7 +145,8 @@ function capitals(w: World): void {
   while (heap.size) {
     const p = heap.pop();
     const at = heap.key;
-    if (at > w.days[p]) continue;
+    // `days` holds less precision than the heap's keys, so the two are compared as it holds them.
+    if (Math.fround(at) > w.days[p]) continue;
     const mine = w.owner[p];
     for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
       const q = geo.edgeTo[e];

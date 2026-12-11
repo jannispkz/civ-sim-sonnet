@@ -116,7 +116,8 @@ export function peoples(w: World, dt: number): void {
         if (w.cshare[p] < 0.05) {
           w.culture2[p] = pol.culture;
           w.cshare[p] = 0.01;
-        }
+          // Another minority already there gives way to the rulers' speech in time.
+        } else w.cshare[p] = Math.max(0, w.cshare[p] - (dt / 900) * (0.5 + pol.stability));
       } else {
         const schooling = 1 + 2 * w.literacy[p] + (w.uses(p, T.printing) ? 1 : 0);
         w.cshare[p] += (dt / 900) * schooling * (0.5 + pol.stability);

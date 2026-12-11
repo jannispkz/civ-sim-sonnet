@@ -1,0 +1,101 @@
+/**
+ * Whether a world like real history grows into something that could have happened: one long run
+ * of one seed, looked at on the way.
+ */
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { readEarth } from '../src/earth/node.ts';
+import { createEngine } from '../src/history/engine.ts';
+import { EdgeKind } from '../src/history/geo.ts';
+import { TODAY } from '../src/shared/time.ts';
+
+const earth = readEarth();
+const engine = createEngine(earth, 'hearth');
+const w = engine.world;
+const geo = w.geo;
+
+const inAmericas = (p: number) => geo.pLon[p] < -32 && geo.pLon[p] > -170 && geo.pLat[p] < 72 && !(geo.pLat[p] > 58 && geo.pLon[p] > -75);
+
+const seen = {
+  /** The share of the people of the Americas who answer to a colony or to a capital across the ocean in 1500. */
+  ruledFromAfar: 0,
+};
+
+function lookAbroad(): void {
+  let all = 0;
+  let theirs = 0;
+  for (let p = 0; p < geo.P; p++) {
+    if (!inAmericas(p)) continue;
+    all += w.pPop[p];
+    const state = w.polity(w.owner[p]);
+    if (state && (state.government === 'colony' || !inAmericas(state.capital))) theirs += w.pPop[p];
+  }
+  seen.ruledFromAfar = theirs / all;
+}
+
+beforeAll(() => {
+  engine.advanceTo(1500);
+  lookAbroad();
+  engine.advanceTo(TODAY);
+}, 900_000);
+
+describe('the two halves of the world', () => {
+  test('ships can cross the ocean from many shores', () => {
+    let lanes = 0;
+    for (let p = 0; p < geo.P; p++) {
+      if (geo.pGroup[p] !== geo.mainland) continue;
+      for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) if (geo.edgeKind[e] === EdgeKind.Ocean && inAmericas(geo.edgeTo[e])) lanes++;
+    }
+    expect(lanes).toBeGreaterThan(20);
+  });
+
+  test('the old world takes land in the Americas and ships captives there', () => {
+    expect(seen.ruledFromAfar).toBeGreaterThan(0.1);
+    expect(w.s.shipped).toBeGreaterThan(500_000);
+  });
+
+  test('a crop from across the ocean lands on a continent, not on an offshore island', () => {
+    const news = w.s.events.find((event) => event.text.includes('far side of the ocean'))!;
+    expect(news).toBeDefined();
+    expect(geo.pGroup[geo.prov[geo.landOf[news.cell]]]).toBeGreaterThan(0);
+  });
+});
+
+describe('a world saved by an older version', () => {
+  test('with fewer ways across the water, still loads and goes on', () => {
+    const young = createEngine(earth, 'hearth');
+    young.advanceTo(-9000);
+    const old = shorten(young.save(), ['edgeDays', 'contact'], 400);
+    const back = createEngine(earth, 'hearth', old);
+    expect(back.world.s.year).toBe(young.world.s.year);
+    back.advanceTo(-8900);
+    expect(back.world.s.worldPop).toBeGreaterThan(0);
+  }, 60_000);
+});
+
+/** The same save as an engine with a smaller map of routes would have written it. */
+function shorten(bytes: Uint8Array, names: string[], by: number): Uint8Array {
+  const pad = (n: number) => Math.ceil(n / 8) * 8;
+  const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, true);
+  const head = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + length))) as { state: unknown; arrays: [string, number][] };
+  const parts: Uint8Array[] = [];
+  let at = 12 + pad(length);
+  for (const entry of head.arrays) {
+    const size = entry[1];
+    if (names.includes(entry[0])) entry[1] = size - by;
+    const part = new Uint8Array(pad(entry[1]));
+    part.set(bytes.subarray(at, at + entry[1]));
+    parts.push(part);
+    at += pad(size);
+  }
+  const text = new TextEncoder().encode(JSON.stringify(head));
+  const out = new Uint8Array(12 + pad(text.length) + parts.reduce((sum, part) => sum + part.length, 0));
+  out.set(bytes.subarray(0, 8));
+  new DataView(out.buffer).setUint32(8, text.length, true);
+  out.set(text, 12);
+  let to = 12 + pad(text.length);
+  for (const part of parts) {
+    out.set(part, to);
+    to += part.length;
+  }
+  return out;
+}
