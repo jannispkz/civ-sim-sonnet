@@ -400,7 +400,7 @@ export class Movers {
         // After the row it stands in, so that the ground of its pen is under it.
         const row = bucket(beast.depth);
         list.push({ bucket: row, image: s.image, x: Math.round(beast.x) - s.x, y: Math.round(beast.y) - s.y, alpha: 1 });
-        if (beast.herder) list.push({ bucket: row, ...place(herder(ground.style, beast.key), beast.x - (beast.left ? -9 : 9), beast.y + 2) });
+        if (beast.herder) list.push({ bucket: row, ...place(herder(ground.style, beast.key, beast.left), beast.x - (beast.left ? -9 : 9), beast.y + 2) });
         this.drawn.beasts++;
       }
     }
@@ -459,8 +459,11 @@ function place(s: Sprite, x: number, y: number) {
   return { image: s.image, x: Math.round(x) - s.x, y: Math.round(y) - s.y, alpha: 1 };
 }
 
-const herder = (style: Style, key: number) =>
-  sprite(`herder:${style.accent}:${style.second}:${key % 6}`, 20, 22, 9, 18, (c) => paintFigure(c, key % 36, 'staff', 'rest', 0, false, key % 2 === 0, false, style));
+const herder = (style: Style, key: number, left: boolean) =>
+  sprite(`herder:${style.accent}:${style.second}:${key % 6}:${left}`, 20, 22, 9, 18, (c) => {
+    if (left) c.scale(-1, 1);
+    paintFigure(c, key % 36, 'staff', 'rest', 0, false, key % 2 === 0, false, style);
+  });
 
 /** The water a boat leaves behind it. */
 function wake(c: Brush, boat: Boat, time: number) {

@@ -9,7 +9,7 @@ import { paintFigure, SCALE } from './art.ts';
 import { octant } from './battle.ts';
 import type { Walker } from './day.ts';
 import { type Brush, line, oval, poly, rect, windows } from './draw.ts';
-import { walls } from './houses.ts';
+import { shackPlan, tentPitch, walls } from './houses.ts';
 import { crate, lying, paintCart } from './movingArt.ts';
 import type { Ordeal, Raised, Sorrow } from './ordeal.ts';
 import type { Ground, Prop } from './place.ts';
@@ -251,17 +251,24 @@ function paintShut(c: Brush, ground: Ground, p: Prop, sickness: boolean, medicin
   const scale = SCALE[p.kind] ?? 1;
   c.scale(scale, scale);
   if (p.kind === 'tent') {
+    const { size, turned } = tentPitch(p.key);
+    c.scale(turned ? -size : size, size);
     poly(c, '#8d7150', -3.4, 0.4, 0, -9.4, 4.4, 1.4);
     mark(0.4, -5);
     if (!sickness) planks(0.4, -3);
     return;
   }
   if (p.kind === 'shack') {
-    for (let n = 0; n < 2; n++) {
-      const x = n ? 8 : -5, y = n ? -2 : 3;
-      rect(c, '#2a211a', x - 4.8, y - 6.8, 3.2, 5);
-      if (n) planks(x - 3.2, y - 4);
-      else mark(x - 3.2, y - 4);
+    const { boxes, size, turned } = shackPlan(p.key);
+    if (turned) c.scale(-1, 1);
+    for (const [n, [x, y]] of boxes.entries()) {
+      c.save();
+      c.translate(x, y);
+      c.scale(size, size);
+      rect(c, '#2a211a', -4.8, -6.8, 3.2, 5);
+      if (n) planks(-3.2, -4);
+      else mark(-3.2, -4);
+      c.restore();
     }
     return;
   }
@@ -276,6 +283,7 @@ function paintShut(c: Brush, ground: Ground, p: Prop, sickness: boolean, medicin
     return;
   }
   const at = walls(style, p);
+  if (at.turned) c.scale(-1, 1);
   c.translate(at.x, at.y);
   const { w, d, h } = at;
   if (at.round) {
@@ -302,12 +310,15 @@ function paintShut(c: Brush, ground: Ground, p: Prop, sickness: boolean, medicin
 function shutPicture(ground: Ground, p: Prop, sickness: boolean, medicine: boolean): Sprite {
   const style = ground.style;
   let shape: string;
-  if (p.kind === 'tent') shape = '';
-  else if (p.kind === 'shack') shape = '';
+  if (p.kind === 'tent') shape = Object.values(tentPitch(p.key)).join(':');
+  else if (p.kind === 'shack') {
+    const plan = shackPlan(p.key);
+    shape = `${plan.kind}:${plan.turned}`;
+  }
   else if (p.kind === 'apartment' || p.kind === 'office' || p.kind === 'tower') shape = `${p.key % 6}:${(p.key >>> 5) % 6}`;
   else {
     const at = walls(style, p);
-    shape = `${at.w}:${at.d}:${at.h}:${at.form}:${at.round}:${at.y}`;
+    shape = `${at.w}:${at.d}:${at.h}:${at.form}:${at.round}:${at.turned}:${at.y}`;
   }
   return sprite(`ordeal:shut:${p.kind}:${shape}:${sickness}:${medicine}`, 96, 100, 48, 76, (c) => paintShut(c, ground, p, sickness, medicine));
 }
@@ -411,6 +422,10 @@ export class OrdealArt implements Veil {
 
   beast(key: number): boolean {
     return this.ordeal.beast(key, this.t);
+  }
+
+  dark(p: Prop): boolean {
+    return this.ordeal.shut.some((s) => s.prop === p && this.t >= s.at);
   }
 
   stir(): number {

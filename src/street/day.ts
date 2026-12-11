@@ -41,6 +41,8 @@ export interface Walker {
   v: number;
   depth: number;
   indoors: boolean;
+  /** Facing the left of the screen: the way they last walked. */
+  left?: boolean;
   ride?: 'rail' | 'car';
   /** The home they share with the rest of their household, and their family. */
   house: number;
@@ -63,7 +65,7 @@ export function resident(p: Life, families: Families, ground: Ground, weather: W
   const yard = ground.site(work.site, mix(p.key, 99));
   const open = ['field', 'wild', 'square', 'water', 'dock', 'market', 'pen'].includes(work.site);
   const job = work.site === 'home' ? home : doorstep(ground, yard, p.key, open ? (work.site === 'dock' ? 1.5 : 2.6) : .95);
-  const walker = { p, work, home, job, house, clan: new Clan(families, culture), plan: [], index: 0, phase: roll(p.key, 33) * 6.28, x: 0, y: 0, u: 0, v: 0, depth: 0, indoors: false };
+  const walker = { p, work, home, job, house, clan: new Clan(families, culture), plan: [], index: 0, phase: roll(p.key, 33) * 6.28, x: 0, y: 0, u: 0, v: 0, depth: 0, indoors: false, left: roll(p.key, 35) < 0.5 };
   planDay(walker, ground, weather);
   return walker;
 }
@@ -369,6 +371,13 @@ export function processionOf(ground: Ground, rite: Rite) {
   if (!found) processions.set(rite, found = streetPath(rite.from, rite.at, ground, 0));
   return found;
 }
+/** Turns a walker the way across the screen that leads from one point to the next, if either way does. */
+function face(w: Walker, from: Point, to: Point) {
+  const across = to.u - from.u - (to.v - from.v);
+  // Straight towards the viewer or away, they stay as they were.
+  if (Math.abs(across) > 0.005) w.left = across < 0;
+}
+
 /**
  * Where one walks in a procession: behind the bier, or behind the couple, a little to one side. They
  * fall into line as they leave the house and break ranks as they arrive.
@@ -403,12 +412,20 @@ export function position(w: Walker, minute: number, ground: Ground) {
   }
   if (current.ride === 'rail' && i > 0) {
     const from = ground.railAt(plan[i - 1].at);
+    const at = (f: number) => ground.rail(from + (ground.railAt(to) - from) * f);
     const f = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start);
-    ({ u, v } = ground.rail(from + (ground.railAt(to) - from) * f));
+    ({ u, v } = at(f));
+    face(w, at(f - 0.02), at(f + 0.02));
   } else if (current.kind === 'travel' && i > 0) {
     if (w.path?.of !== current || w.path.ground !== ground) w.path = { of: current, ground, points: streetPath(plan[i - 1].at, to, ground, w.phase) };
-    ({ u, v } = along(w.path.points, (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start)));
-    if (current.rite) ({ u, v } = inProcession(w, ground, current, plan[i - 1].at, (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start)));
+    const path = w.path.points;
+    const at = (share: number) => current.rite ? inProcession(w, ground, current, plan[i - 1].at, share) : along(path, share);
+    const share = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start);
+    ({ u, v } = at(share));
+    // A third of a street width either side of here, so that a jink at a corner does not turn them about.
+    const step = Math.min(0.05, 0.3 / (path[path.length - 1] || 1));
+    const here = Math.max(step, Math.min(1 - step, share));
+    face(w, at(here - step), at(here + step));
   } else if (current.kind !== 'sleep') {
     const phase = minute * 0.07 + w.phase;
     const spread = current.kind === 'work' ? 0.31 : 0.13;
@@ -419,8 +436,11 @@ export function position(w: Walker, minute: number, ground: Ground) {
   const room = w.seat !== undefined && w.indoors && current.at === w.home ? ground.houseAt(w.home) : null;
   if (room) ({ u, v } = room);
   const pos = ground.project(u, v);
+  if (current.kind === 'sleep' || current.abed) w.left = false;
   if (room) {
     const seat = current.abed ? BED : seatAt(w.seat!);
+    // Those round a table face one another across it.
+    if (!current.abed && current.kind !== 'sleep') w.left = seat.x > seatAt(0).x;
     pos.x += seat.x;
     pos.y += seat.y;
   }

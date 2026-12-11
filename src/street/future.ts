@@ -1,5 +1,5 @@
 /** What stands in towns after today. */
-import { block, type Brush, cylinder, dome, line, openings, oval, poly, rect, solid, top } from './draw.ts';
+import { block, type Brush, cylinder, dome, line, openings, oval, pane, poly, rect, solid, top } from './draw.ts';
 import type { Prop } from './place.ts';
 import { blend, type Style, tone } from './style.ts';
 
@@ -21,7 +21,7 @@ export function arcology(c: Brush, style: Style, p: Prop) {
     for (let tier = 0; tier < 5; tier++) {
       const r = 42 - tier * 6.5;
       cylinder(c, 0, y, r, 17, skin);
-      for (let a = -4; a <= 4; a++) rect(c, glass, a * r * 0.22 - 2, y - 13 + Math.sqrt(1 - (a / 4.6) ** 2) * r * 0.45, 4, 8);
+      for (let a = -4; a <= 4; a++) rect(c, pane(glass), a * r * 0.22 - 2, y - 13 + Math.sqrt(1 - (a / 4.6) ** 2) * r * 0.45, 4, 8);
       for (let a = -5; a <= 5; a++) oval(c, leaf[(a + 6) % 3], a * r * 0.18, y - 17 + Math.sqrt(Math.max(0, 1 - (a / 5.6) ** 2)) * r * 0.46, 3, 2.4);
       y -= 17;
     }
@@ -45,7 +45,7 @@ export function arcology(c: Brush, style: Style, p: Prop) {
   }
   c.translate(0, y - 14);
   line(c, '#d7e4e6', 2, 0, 6, 0, -22);
-  oval(c, '#8ff5ee', 0, -23, 3, 3);
+  oval(c, pane('#8ff5ee'), 0, -23, 3, 3);
 }
 
 export function farmTower(c: Brush, style: Style, p: Prop) {
@@ -82,7 +82,7 @@ export function platform(c: Brush, style: Style, p: Prop) {
       c.restore();
     }
   }
-  for (let i = -2; i <= 2; i++) rect(c, '#f6d36a', i * 18, 14 - Math.abs(i) * 4, 2, 2);
+  for (let i = -2; i <= 2; i++) rect(c, pane('#f6d36a'), i * 18, 14 - Math.abs(i) * 4, 2, 2);
 }
 
 export function pad(c: Brush, elevator: boolean) {

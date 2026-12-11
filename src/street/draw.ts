@@ -5,7 +5,32 @@
 import { blend, type Tone } from './style.ts';
 
 export type Brush = CanvasRenderingContext2D;
+
+/**
+ * Lit windows are found by painting a building a second time: whatever is not a lit pane rubs out
+ * the light behind it, so that what is left is the light that would be seen.
+ */
+let lamp: { c: Brush; glow: string; lit: () => boolean } | null = null;
+export function lamplight(c: Brush, glow: string, lit: () => boolean, paint: () => void) {
+  const mode = c.globalCompositeOperation;
+  lamp = { c, glow, lit };
+  c.globalCompositeOperation = 'destination-out';
+  paint();
+  c.globalCompositeOperation = mode;
+  lamp = null;
+}
+/** The colour of something a light can shine through: its own by day, the lamp's if it is lit. */
+export const pane = (colour: string) => lamp?.lit() ? lamp.glow : colour;
+/** Panes that cannot be told apart by day, and are painted only for the night. */
+export function glazed(paint: () => void) {
+  if (lamp) paint();
+}
+const ink = (c: Brush, color: string) => {
+  if (lamp?.c === c) c.globalCompositeOperation = color === lamp.glow ? 'source-over' : 'destination-out';
+};
+
 export function poly(c: Brush, color: string, ...points: number[]) {
+  ink(c, color);
   c.fillStyle = color;
   c.beginPath();
   c.moveTo(points[0], points[1]);
@@ -14,6 +39,7 @@ export function poly(c: Brush, color: string, ...points: number[]) {
   c.fill();
 }
 export function line(c: Brush, color: string, width: number, ...points: number[]) {
+  ink(c, color);
   c.strokeStyle = color;
   c.lineWidth = width;
   c.beginPath();
@@ -22,10 +48,12 @@ export function line(c: Brush, color: string, width: number, ...points: number[]
   c.stroke();
 }
 export function rect(c: Brush, col: string, x: number, y: number, w: number, h: number) {
+  ink(c, col);
   c.fillStyle = col;
   c.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
 }
 export function oval(c: Brush, color: string, x: number, y: number, rx: number, ry: number, from = 0, to = Math.PI * 2) {
+  ink(c, color);
   c.fillStyle = color;
   c.beginPath();
   c.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), 0, from, to);
@@ -71,6 +99,7 @@ export function eaves(c: Brush, w: number, d: number, h: number, rise: number, t
   poly(c, t.side, bx, by, cx, cy, p2x, p2y, p1x, p1y);
   poly(c, t.side, cx, cy, dx, dy, p2x, p2y);
   const face = (color: string, points: [number, number][], sag: [number, number]) => {
+    ink(c, color);
     c.fillStyle = color;
     c.beginPath();
     c.moveTo(points[0][0], points[0][1]);
@@ -99,6 +128,7 @@ export function dome(c: Brush, x: number, y: number, r: number, t: Tone, tall = 
 export function cylinder(c: Brush, x: number, y: number, r: number, h: number, t: Tone) {
   oval(c, t.front, x, y, r, r * 0.5);
   rect(c, t.front, x - r, y - h, r * 2, h);
+  ink(c, t.side);
   c.fillStyle = t.side;
   c.fillRect(x + r * 0.25, y - h, r * 0.75, h + r * 0.35);
   oval(c, t.top, x, y - h, r, r * 0.5);
@@ -123,6 +153,7 @@ export function vault(c: Brush, w: number, d: number, h: number, rise: number, t
     poly(c, k < 3 ? t.front : k < 5 ? t.top : t.side, ax, ay, bx, by, bx + d, by - d / 2, ax + d, ay - d / 2);
   }
   poly(c, wall, ...arc.flat());
+  ink(c, t.top);
   c.strokeStyle = t.top;
   c.lineWidth = 1.2;
   c.beginPath();
@@ -146,14 +177,26 @@ export function windows(w: number, d: number, h: number, form: Opening): { x: nu
   return found;
 }
 
+/** The lit squares of a face of glass, which by day is all one. */
+export function glazing(c: Brush, w: number, d: number, h: number) {
+  glazed(() => {
+    for (const { x, y, sign } of windows(w, d, h, 'square')) {
+      const seen = pane('');
+      if (seen) poly(c, seen, x, y, x + sign * 2.4, y - 1.2, x + sign * 2.4, y + 0.8, x, y + 2);
+    }
+  });
+}
+
 /** Windows and a door on the two faces that can be seen. */
 export function openings(c: Brush, w: number, d: number, h: number, glass: string, trim: string, form: Opening, door = true) {
   for (const { x, y, sign, wide, tall } of windows(w, d, h, form)) {
-    poly(c, glass, x, y, x + sign * wide, y - wide / 2, x + sign * wide, y - wide / 2 + tall, x, y + tall);
-    if (form === 'arch') oval(c, glass, x + sign * wide / 2, y - wide / 4, wide / 2, 1.6);
+    const seen = pane(glass);
+    poly(c, seen, x, y, x + sign * wide, y - wide / 2, x + sign * wide, y - wide / 2 + tall, x, y + tall);
+    if (form === 'arch') oval(c, seen, x + sign * wide / 2, y - wide / 4, wide / 2, 1.6);
     else if (form === 'square') line(c, trim, 0.7, x, y + tall, x + sign * wide, y - wide / 2 + tall);
   }
   if (!door) return;
-  poly(c, blend(trim, '#241a14', 0.45), -3, -1.5, -6.2, -3.1, -6.2, -8.4, -3, -6.8);
-  if (form === 'arch') oval(c, blend(trim, '#241a14', 0.45), -4.6, -7.8, 1.6, 2);
+  const way = pane(blend(trim, '#241a14', 0.45));
+  poly(c, way, -3, -1.5, -6.2, -3.1, -6.2, -8.4, -3, -6.8);
+  if (form === 'arch') oval(c, way, -4.6, -7.8, 1.6, 2);
 }

@@ -35,6 +35,7 @@ import { atSea, fieldSpot, meetings } from './meetings.ts';
 import { conditions, pastOf, townLine, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
 import { daylight as lightAt } from './moving.ts';
+import { skyLight } from './lights.ts';
 import { Siege } from './siege.ts';
 import { SiegeArt } from './siegeArt.ts';
 import { markSoldier, TownArt, type Veil } from './renderer.ts';
@@ -252,6 +253,8 @@ export class NearView {
   private readonly geography: Geography;
   private country: Countryside | null = null;
   private image: HTMLCanvasElement | null = null;
+  /** The lights of the towns, painted apart from them. */
+  private glows: HTMLCanvasElement | null = null;
   private visible: Town[] = [];
   private changes = 0;
   private frames = 0;
@@ -1520,6 +1523,26 @@ export class NearView {
     const covered = country.draw(c, camera, world, month, now, dpr, 4);
     country.drawRoutes(c, camera, world.routes, dpr);
 
+    // Night and weather fall over the whole country at once.
+    const weather = this.focus?.stage.weather ?? (this.afield.length ? this.skyAt(this.afield[0].art.battle.war.met) : undefined);
+    const lamps = this.host.layer() === 'night';
+    const sky = weather && !calm && this.close ? skyLight(this.minute, weather) : { night: 0, warm: 0 };
+    const night = lamps ? 0.58 : sky.night;
+    // The night layer shows an evening's lights whatever the hour.
+    const lampHour = lamps && weather ? Math.min(1439, weather.dusk + 60) : this.minute;
+    // Lights are painted apart, a town at a time as the towns are, and laid over the dark.
+    let shine: CanvasRenderingContext2D | null = null;
+    if (night > 0.08) {
+      const glows = (this.glows ??= canvas(1, 1));
+      if (glows.width !== width || glows.height !== height) {
+        glows.width = width;
+        glows.height = height;
+      }
+      shine = glows.getContext('2d');
+      shine?.setTransform(1, 0, 0, 1, 0, 0);
+      shine?.clearRect(0, 0, width, height);
+    }
+
     // North first, so that what stands further south stands in front.
     const towns = this.visible.filter((t) => t.art && t.stage).sort((a, b) => b.spot.lat - a.spot.lat);
     const place = (town: Town) => {
@@ -1595,6 +1618,13 @@ export class NearView {
         lit.push({ spot: town.spot, art: war });
       }
       if (other) veils.push(other);
+      let shining;
+      if (shine && !harm) {
+        shine.setTransform(c.getTransform());
+        shine.globalAlpha = c.globalAlpha;
+        shine.imageSmoothingEnabled = c.imageSmoothingEnabled;
+        shining = { c: shine, minute: lampHour, weather: lamps ? weather! : stage.weather, residents: stage.walkers };
+      }
       if (near && !harm) {
         // The day's weddings and burials, and the burial of the followed one whoever is there to walk in it.
         const { rites, graves } = stage.gatherings();
@@ -1603,26 +1633,27 @@ export class NearView {
         const gathered = riteVeil(stage.ground, all, graves, this.minute);
         if (gathered) veils.push(gathered);
       }
-      town.art!.draw(c, seen, walkers, this.minute, selected, dt, calm, stage.weather, veils);
+      town.art!.draw(c, seen, walkers, this.minute, selected, dt, calm, stage.weather, veils, shining);
     }
     for (const field of open) drawField(field);
     c.globalAlpha = 1;
 
-    // Night and weather fall over the whole country at once.
-    const weather = this.focus?.stage.weather ?? (this.afield.length ? this.skyAt(this.afield[0].art.battle.war.met) : undefined);
-    const lamps = this.host.layer() === 'night';
-    const daylight = weather ? Math.min(this.minute - weather.dawn, weather.dusk - this.minute) : 100;
-    const night = lamps ? 0.58 : calm || !this.close ? 0 : Math.max(0, Math.min(0.67, (45 - daylight) / 160));
-    if (night > 0) {
+    const wash = (colour: string) => {
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalCompositeOperation = 'source-atop';
-      c.fillStyle = `rgba(27, 39, 66, ${night})`;
+      c.fillStyle = colour;
       c.fillRect(0, 0, width, height);
       c.globalCompositeOperation = 'source-over';
-      country.drawLamps(c);
-      for (const town of towns) {
-        place(town);
-        town.art!.drawLights(c);
+    };
+    // The low sun of morning and evening, then the dark.
+    if (!lamps && sky.warm > 0.005) wash(`rgba(255, 128, 46, ${sky.warm})`);
+    if (night > 0) {
+      wash(`rgba(27, 39, 66, ${night})`);
+      country.drawLamps(c, lampHour, smooth(0.08, 0.36, night));
+      if (shine) {
+        c.globalAlpha = smooth(0.08, 0.36, night);
+        c.drawImage(shine.canvas, 0, 0);
+        c.globalAlpha = 1;
       }
       for (const { spot, art } of lit) {
         const [x, y] = this.at(spot);
