@@ -130,8 +130,9 @@ async function makeBranch(shell: Shell, parent: Session, year: number, exact: Ch
     const from = exact ?? parent.checkpoints.at(year);
     if (!from) throw new Error('This world has no moment saved that early.');
     report(shell, `Going back to ${formatYear(year)}`);
-    // The world it comes from is kept as it is before anything is made from it.
-    if (!(await parent.save(true))) throw new Error('The world could not be saved first, so nothing has been made from it.');
+    // The world it comes from is kept as it is before anything is made from it. It is written
+    // while the history goes back, since packing it takes a moment and the two do not touch.
+    const kept = parent.save(true);
     client = await shell.sources.createHistoryClient({ seed: parent.seed, saved: await unpack(shell, from) });
     const running = client;
     const stop = running.subscribe((update) => report(shell, `Going back to ${formatYear(year)}`, Math.min(1, Math.max(0, (update.status.year - from.year) / Math.max(1, year - from.year)))));
@@ -142,6 +143,7 @@ async function makeBranch(shell: Shell, parent: Session, year: number, exact: Ch
     } finally {
       stop();
     }
+    if (!(await kept)) throw new Error('The world could not be saved first, so nothing has been made from it.');
     const saved = await describe(shell, parent, running, at);
     // Stored before it opens, so that it is a world of the vault from the first moment.
     await shell.vault.save(saved);

@@ -2,7 +2,7 @@
  * The checkpoints of one world, kept for going back. The worker hands over engine saves as the
  * world runs (see `src/history/checkpoints.ts`); here they are packed (in the codec's worker, off
  * the page's thread) and listed by year. Packed ones are kept in memory until the world is saved,
- * and the vault holds them from then on, as records of their own.
+ * and from then on only the vault holds their bytes, as records of their own.
  */
 import type { Checkpoint } from '../shared/world.ts';
 import type { Codec } from './squeeze.ts';
@@ -50,6 +50,13 @@ export class Checkpoints {
     else if (at < 0) this.list.push(ref);
     else this.list.splice(at, 0, ref);
     this.changed();
+  }
+
+  /** The vault has these now, so their bytes need not be held here as well. */
+  stored(refs: readonly CheckpointRef[]): void {
+    const there = new Set(refs.map((c) => c.blob));
+    // Nothing a world is made of changes, so those watching the list are not told.
+    this.list = this.list.map((c) => (c.bytes && there.has(c.blob) ? { blob: c.blob, year: c.year, step: c.step, size: c.size } : c));
   }
 
   /** Resolves once everything handed over so far has been packed. */

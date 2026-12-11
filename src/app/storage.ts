@@ -1,12 +1,14 @@
 /**
  * Saved worlds. A world is the engine's own save, the register of followed people, and what the
  * interface keeps for itself: the statistics so far and the keyframes for the timeline. Keyframes
- * are stored one by one, so that an autosave writes only the few that are new.
+ * are stored one by one, so that an autosave writes only the few that are new. The engine's save is
+ * written with every autosave, so the database keeps it packed.
  */
 import type { Layer } from '../atlas/layers.ts';
 import type { Mode } from '../shared/world.ts';
 import type { Keyframe } from './keyframes.ts';
 import type { SeriesData } from './series.ts';
+import { inPlace, type Codec } from './squeeze.ts';
 
 /**
  * An exact moment of a world kept for going back (see `checkpoints.ts`). The engine save is a
@@ -71,8 +73,11 @@ export interface SavedWorld {
 export interface Vault {
   list(): Promise<WorldMeta[]>;
   load(id: string): Promise<SavedWorld | null>;
-  /** Writes the world. Keyframes and routes already stored are left alone; ones no longer kept are removed. */
-  save(world: SavedWorld): Promise<void>;
+  /**
+   * Writes the world. Keyframes and routes already stored are left alone; ones no longer kept are
+   * removed. May give back the milliseconds of it spent packing, which do not hold up the page.
+   */
+  save(world: SavedWorld): Promise<number | void>;
   /** Removes one world and what only it holds. Branches of it, and what they share with it, stay. */
   remove(id: string): Promise<void>;
   /** The packed engine save of a checkpoint. */
@@ -193,8 +198,14 @@ async function writeCheckpoints(t: IDBTransaction, id: string, wanted: Checkpoin
   for (const blob of loose) if (!used.has(blob)) blobs.delete(blob);
 }
 
-export function databaseVault(): Vault {
+/** The engine's save as it was given. Worlds written before it was packed hold it as it is, which starts with an "H". */
+const unpacked = async (codec: Codec, history: Uint8Array): Promise<Uint8Array> => (history[0] === 0x48 ? history : codec.unsqueeze(history));
+
+export function databaseVault(codec: Codec = inPlace): Vault {
   let db: Promise<IDBDatabase> | undefined;
+  // The keyframes known to be stored as they are. One made again for a year already stored is a
+  // step from another whole frame than the stored one may be, so it must be written over it.
+  const written = new WeakSet<Keyframe>();
   const database = (): Promise<IDBDatabase> => (db ??= open());
   return {
     async list() {
@@ -212,10 +223,19 @@ export function databaseVault(): Vault {
         request(t.objectStore('checkpoints').getAll(ofWorld(id))) as Promise<CheckpointRow[]>,
       ]);
       if (!meta || !data) return null;
-      return { meta, data, frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])), checkpoints: rows };
+      for (const frame of frames) written.add(frame);
+      return { meta, data: { ...data, history: await unpacked(codec, data.history) }, frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])), checkpoints: rows };
     },
     async save(world) {
       const id = world.meta.id;
+      // The lists are taken as they stand now: packing takes a moment, and the world moves on.
+      const frames = world.frames.slice();
+      const routes = new Map(world.routes);
+      const checkpoints = world.checkpoints?.slice();
+      // Packed before any transaction is open, since one closes as soon as there is nothing to do.
+      const began = performance.now();
+      const history = await codec.squeeze(world.data.history, true);
+      const packing = performance.now() - began;
       const base = await database();
       // What is already there is read first: a keyframe never changes once written.
       const reading = base.transaction(['frames', 'routes']);
@@ -225,16 +245,18 @@ export function databaseVault(): Vault {
       ]);
       const t = base.transaction(STORES, 'readwrite');
       t.objectStore('worlds').put(world.meta);
-      t.objectStore('data').put(world.data);
+      t.objectStore('data').put({ ...world.data, history });
       const haveFrames = new Set(frameKeys.map((k) => k[1]));
-      const keepFrames = new Set(world.frames.map((f) => f.year));
-      for (const frame of world.frames) if (!haveFrames.has(frame.year)) t.objectStore('frames').put(frame, [id, frame.year]);
+      const keepFrames = new Set(frames.map((f) => f.year));
+      for (const frame of frames) if (!haveFrames.has(frame.year) || !written.has(frame)) t.objectStore('frames').put(frame, [id, frame.year]);
       for (const year of haveFrames) if (!keepFrames.has(year)) t.objectStore('frames').delete([id, year]);
       const haveRoutes = new Set(routeKeys.map((k) => k[1]));
-      for (const [key, bytes] of world.routes) if (!haveRoutes.has(key)) t.objectStore('routes').put(bytes, [id, key]);
-      for (const key of haveRoutes) if (!world.routes.has(key)) t.objectStore('routes').delete([id, key]);
-      if (world.checkpoints) await writeCheckpoints(t, id, world.checkpoints);
+      for (const [key, bytes] of routes) if (!haveRoutes.has(key)) t.objectStore('routes').put(bytes, [id, key]);
+      for (const key of haveRoutes) if (!routes.has(key)) t.objectStore('routes').delete([id, key]);
+      if (checkpoints) await writeCheckpoints(t, id, checkpoints);
       await done(t);
+      for (const frame of frames) written.add(frame);
+      return packing;
     },
     async remove(id) {
       const t = (await database()).transaction(STORES, 'readwrite');
@@ -252,6 +274,6 @@ export function databaseVault(): Vault {
   };
 }
 
-export function openVault(): Vault {
-  return typeof indexedDB === 'undefined' ? memoryVault() : databaseVault();
+export function openVault(codec?: Codec): Vault {
+  return typeof indexedDB === 'undefined' ? memoryVault() : databaseVault(codec);
 }

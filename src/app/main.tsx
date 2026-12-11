@@ -10,7 +10,8 @@ import { loadEarth } from './wiring.ts';
 const root = document.getElementById('app')!;
 root.innerHTML = '<p class="loading">Drawing the Earth</p>';
 const earth = await loadEarth();
-const shell = new Shell(earth, openVault(), undefined, workerCodec());
+const codec = workerCodec();
+const shell = new Shell(earth, openVault(codec), undefined, codec);
 root.textContent = '';
 render(<App shell={shell} />, root);
 
