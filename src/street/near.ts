@@ -980,7 +980,8 @@ export class NearView {
     return this.host.shown().battles?.findLast((b) => b.year === battle.war.fought && (battle instanceof Field ? b.met : b.cell) === cell);
   }
 
-  private fieldOf(met: number): Spot {
+  /** Where in a province the armies met that fought in the open there. */
+  fieldOf(met: number): Spot {
     const city = this.host.cityAt(met);
     return fieldSpot(this.geography, this.host.earth, met, city?.id ?? hamlet(met), city?.population ?? 0);
   }

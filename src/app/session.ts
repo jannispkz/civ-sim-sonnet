@@ -1015,10 +1015,10 @@ export class Session {
   }
 
   /** From a sheet down to where something was fought. */
-  goToFight(cell: number): void {
+  goToFight(cell: number, field = false): void {
     this.sheet = null;
     this.near.unfollow();
-    this.watchBattle(this.spot(cell));
+    this.watchBattle(field ? this.near.fieldOf(cell) : this.spot(cell));
     this.ui.emit();
   }
 

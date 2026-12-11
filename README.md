@@ -102,6 +102,7 @@ calendar at all, where some peoples are still riding horses in 2026.
 | Action | How |
 | --- | --- |
 | Pause, watch, fast, flat out | The buttons by the date, or `Space`, `,` and `.` |
+| Sit back and let the app show you | **Sit back** under the date, or `B`; any key or drag gives you the map again |
 | Move and zoom the map | Drag, scroll, arrows, `+`, `-`, `0` for the whole world |
 | See the planet | Zoom out past the whole world; drag to spin it, zoom in to unroll the map again |
 | Visit the Moon or Mars | The buttons over the planet, or the Moon and Mars counts under the date; `Esc` comes back |
@@ -113,7 +114,8 @@ calendar at all, where some peoples are still riding horses in 2026.
 | Sound on or off, and how loud | The speaker button (its slider on hover), or `M` |
 | Look back in time | Drag the timeline, or `[` and `]`; `End` returns to the present |
 
-At watching speed history takes about forty minutes; flat out it takes a few.
+At watching speed history takes about forty minutes, quick through the quiet centuries and slow when
+something happens; flat out it takes a few.
 
 ## More
 

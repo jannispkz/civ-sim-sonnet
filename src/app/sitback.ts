@@ -6,7 +6,8 @@
  */
 import type { Layer } from '../atlas/layers.ts';
 import { wrapLon } from '../atlas/camera.ts';
-import { cellLat, cellLon } from '../shared/grid.ts';
+import { Flag } from '../shared/earth.ts';
+import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { counts, seenKinds } from '../shared/moments.ts';
 import { formatYear, stepLength } from '../shared/time.ts';
 import { FRESH_YEARS } from '../shared/war.ts';
@@ -81,7 +82,9 @@ const LAYER_OF: Partial<Record<EventKind, Layer>> = {
   faith: 'faith',
 };
 
-/** Screen pixels a degree that news is seen from: wide for what is wide, near for what is one place. */
+/** Screen pixels a degree from which a speck of land in the ocean is seen with the coasts around it. */
+const OFFSHORE = 14;
+/** The same for news: wide for what is wide, near for what is one place. */
 const REACH: Partial<Record<EventKind, number>> = { city: 60, invention: 48, farming: 40, war: 44, revolution: 40, plague: 22, famine: 34, voyage: 24, empire: 20, collapse: 22, faith: 26 };
 
 interface Show {
@@ -328,14 +331,16 @@ export class SitBack extends Store {
     const name = (id: number): string => session.polity(id)?.name ?? war?.names[war.sides.indexOf(id)] ?? 'The enemy';
     const place = placeAt(b.cell, (cell) => session.cityAt(cell), session.live.cities);
     const [attacker, defender] = [name(b.winner), name(b.loser)];
+    // Far from any town there is no name for what they fight over.
+    const wild = place.startsWith('the country at');
     return {
       id: `battle:${b.year}:${b.cell}`,
       year: b.year,
       kind: 'war',
       cell: b.cell,
       importance: 1,
-      before: `${attacker} marches on ${place}, which ${defender} holds.`,
-      text: b.repelled ? `${defender} beats off ${attacker} at ${place}.` : `${attacker} takes ${place} from ${defender}.`,
+      before: wild ? `${attacker} marches against ${defender}.` : `${attacker} marches on ${place}, which ${defender} holds.`,
+      text: wild ? (b.repelled ? `${defender} beats off ${attacker}.` : `${attacker} takes the land from ${defender}.`) : b.repelled ? `${defender} beats off ${attacker} at ${place}.` : `${attacker} takes ${place} from ${defender}.`,
       threads: [`war:${b.war}`, `state:${b.winner}`, `state:${b.loser}`],
       drama: { what: 'battle', years: FRESH_YEARS },
     };
@@ -467,13 +472,22 @@ export class SitBack extends Store {
     const whole = state && (lead.kind === 'state' || lead.kind === 'empire') ? session.extent('state', Number(state.slice(6))) : null;
     if (whole) camera.flyTo(whole.lon, whole.lat, Math.min(60, this.fitting(whole.span)), 1.8);
     else if (lead.cell < 0) camera.flyTo(camera.lon, 18, camera.minScale * 1.02, 1.8);
-    else camera.flyTo(cellLon(lead.cell), cellLat(lead.cell), Math.max(camera.minScale * 1.3, REACH[lead.kind] ?? 34), 1.8);
+    else camera.flyTo(cellLon(lead.cell), cellLat(lead.cell), Math.max(camera.minScale * 1.3, this.atSea(lead.cell) ? OFFSHORE : (REACH[lead.kind] ?? 34)), 1.8);
     if (lead.cell >= 0) {
       const at = { lon: cellLon(lead.cell), lat: cellLat(lead.cell) };
       session.map?.setSelection(at);
       session.map?.ripple(at.lon, at.lat, [255, 214, 107], lead.importance === 3);
     }
     this.stay(show, LOOK + (lead.text.length + more.length) / LETTERS_A_SECOND, lead.importance === 3 || Boolean(lead.first || lead.opens));
+  }
+
+  /** Whether there is next to nothing but water around a place, so that from close by nobody could tell where it is. */
+  private atSea(cell: number): boolean {
+    const { earth } = this.session.shell;
+    const [lon, lat] = [cellLon(cell), cellLat(cell)];
+    let land = 0;
+    for (let y = -6; y <= 6; y += 2) for (let x = -10; x <= 10; x += 2) if (earth.flags[cellAt(wrapLon(lon + x), Math.max(-89, Math.min(89, lat + y)))] & Flag.Land) land++;
+    return land < 77 * 0.08;
   }
 
   /** The scale at which so many degrees fill the part of the view that is free. */
@@ -520,7 +534,7 @@ export class SitBack extends Store {
     const fought = live.battles?.findLast((b) => b.cell === lead.cell && live.year - b.year < FRESH_YEARS);
     // An attack beaten off in the open never got to the town. Of the others, some are watched in the field and some at the walls.
     const open = fought?.met !== undefined && (fought.repelled || !session.cityAt(lead.cell) || this.fields++ % 3 === 1);
-    session.goToFight(open ? fought.met! : lead.cell);
+    session.goToFight(open ? fought.met! : lead.cell, open);
   }
 
   private toWorld(show: Show, body: Body, lead: Lead | null): void {
@@ -578,8 +592,10 @@ export class SitBack extends Store {
         const line = near.caption()?.trouble.split(' · ')[0] ?? '';
         const lead = show.scene!.lead!;
         // How it ends is told when it can be seen, and what led up to it has been read by the time it starts in earnest.
-        const text = lead.before && !ENDS.has(telling.chapter) ? lead.before : lead.text;
-        if (line && this.caption && been > ASIDE && (this.caption.more !== line || this.caption.text !== text)) this.say(this.caption.year, this.caption.place, text, line);
+        // The town may be suffering from another sickness than the one the news was of.
+        const other = lead.kind === 'plague' && line !== '' && !lead.text.includes(line.split(',')[0].replace(/^The /, ''));
+        const text = other ? `Sickness has come to ${session.cityAt(show.cell)?.name ?? 'the country'}.` : lead.before && !ENDS.has(telling.chapter) ? lead.before : lead.text;
+        if (line && this.caption && (been > ASIDE || other) && (this.caption.more !== line || this.caption.text !== text)) this.say(this.caption.year, this.caption.place, text, line);
         // The scene has played: what is left is the quiet after it.
         if ((telling.chapter === 'after' && telling.since > 2) || (telling.chapter === 'leaving' && telling.since > 4)) return this.leave(show);
       } else if (show.told ? been > 3 : been > NOTHING) return this.leave(show);
@@ -667,9 +683,10 @@ export class SitBack extends Store {
     }
     const state = session.polity(thread('state:'));
     if (!state) return '';
-    if (lead.kind === 'collapse' || lead.kind === 'empire') {
+    // Not of a town that was left, nor of the land around it.
+    if ((lead.kind === 'collapse' || lead.kind === 'empire') && lead.text.includes(`${state.name} `)) {
       const age = Math.round(lead.year - state.founded);
-      return age >= 2 ? `It was founded ${age.toLocaleString('en-US')} years ago.` : '';
+      return age >= 2 ? `${state.name} was founded ${age.toLocaleString('en-US')} years ago.` : '';
     }
     return '';
   }

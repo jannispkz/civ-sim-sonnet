@@ -201,7 +201,7 @@ export interface Told {
 /** The line under a town's name that says what war it is in. */
 export function warLine(war: WarAt, told: Told = { chapter: null }): string {
   const foe = war.foe.name || 'an enemy';
-  const own = war.own.name || 'the defenders';
+  const own = war.own.name || 'the garrison';
   if (war.mode === 'held') return `Taken by ${foe}`;
   if (war.mode === 'guard') return `On guard: ${own} drove off ${foe} before they got here`;
   if (war.mode === 'muster') {
@@ -237,7 +237,7 @@ export function warLine(war: WarAt, told: Told = { chapter: null }): string {
 export function fieldLine(field: FieldAt, told: Told): string {
   if (told.broken) return BROKEN_OFF;
   const foe = field.foe.name || 'an enemy';
-  const own = field.own.name || 'the defenders';
+  const own = field.own.name || 'the garrison';
   const [winner, loser] = field.winner === 'own' ? [own, foe] : [foe, own];
   const sea = field.kind === 'sea';
   switch (told.chapter) {

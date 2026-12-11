@@ -51,7 +51,7 @@ function Battles({ session, war }: { session: Session; war: War }) {
                 {detail && <span class="minor">{detail}</span>}
               </button>
               {battle.met !== undefined && (
-                <button class="quiet small" onClick={() => session.goToFight(battle.met!)} title={atSea ? 'Go to where the fleets met' : 'Go to where the armies met'}>
+                <button class="quiet small" onClick={() => session.goToFight(battle.met!, true)} title={atSea ? 'Go to where the fleets met' : 'Go to where the armies met'}>
                   {atSea ? 'Sea fight' : 'Field fight'}
                 </button>
               )}
