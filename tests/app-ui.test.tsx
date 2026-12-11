@@ -290,8 +290,22 @@ describe('the atlas interface', () => {
   test('draws the world in numbers and lists the shortcuts', async () => {
     await key('s');
     expect(find('.sheet h2')?.textContent).toBe('The world in numbers');
-    expect(all('.sheet svg[role="img"]').length).toBe(9);
+    expect(all('.sheet .chart svg').length).toBe(9);
     for (const path of all('.sheet svg path')) expect(path.getAttribute('d')).not.toContain('NaN');
+    // The keys read a chart, and are not passed on to move the map under it.
+    const plot = find('.sheet [role="slider"]')!;
+    const now = plot.getAttribute('aria-valuetext');
+    let passedOn = 0;
+    const count = () => passedOn++;
+    window.addEventListener('keydown', count);
+    plot.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    await page.frames(3);
+    plot.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await page.frames(3);
+    expect(plot.getAttribute('aria-valuetext')).not.toBe(now);
+    expect(find('.chart-tip')).not.toBeNull();
+    expect(passedOn).toBe(0);
+    window.removeEventListener('keydown', count);
     await key('?');
     expect(find('.sheet h2')?.textContent).toBe('Keys');
     expect(find('.sheet')?.textContent).toContain('Space');

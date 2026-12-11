@@ -72,6 +72,31 @@ body,
   height: 100%;
 }
 
+/* What the pointer rests on. */
+.map-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  gap: 1px;
+  width: max-content;
+  max-width: 260px;
+  padding: 6px 11px 7px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.map-tip[hidden] {
+  display: none;
+}
+.map-tip strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.map-tip span {
+  color: var(--muted);
+}
+
 .panel {
   background: var(--panel);
   border: 1px solid var(--edge);
@@ -1150,27 +1175,78 @@ button.key {
 }
 .charts {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px 22px;
+}
+.chart {
+  min-width: 0;
 }
 .chart figcaption {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 4px;
+  gap: 8px;
+  margin-bottom: 9px;
   color: var(--muted);
   font-size: 12.5px;
+}
+.chart figcaption small {
+  margin-left: 6px;
+  font-size: 10.5px;
+  opacity: 0.8;
 }
 .chart figcaption strong {
   color: var(--text);
   font-size: 15px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chart-body {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 6px;
+}
+.chart-y,
+.chart-x {
+  position: relative;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 13px;
+}
+.chart-y span {
+  position: absolute;
+  right: 0;
+  transform: translateY(50%);
+  white-space: nowrap;
+}
+.chart-x {
+  grid-column: 2;
+  height: 13px;
+  margin-top: 3px;
+}
+.chart-x span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.chart-x span:first-child {
+  transform: none;
+}
+.chart-x span.end {
+  transform: translateX(-100%);
+}
+.chart-plot {
+  position: relative;
+  height: 78px;
+  cursor: crosshair;
+  touch-action: pan-y;
 }
 .chart svg {
   display: block;
   width: 100%;
-  height: 78px;
+  height: 100%;
   overflow: visible;
 }
 .chart .guide {
@@ -1193,8 +1269,39 @@ button.key {
   stroke-width: 1.4;
   vector-effect: non-scaling-stroke;
 }
-.chart .mark {
-  fill: var(--text);
+.chart .cross {
+  stroke: rgba(239, 231, 216, 0.55);
+  vector-effect: non-scaling-stroke;
+}
+.chart-dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: 0 0 -3.5px -3.5px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px rgba(8, 9, 11, 0.7);
+  pointer-events: none;
+}
+.chart-tip {
+  position: absolute;
+  top: 0;
+  margin-left: 8px;
+  padding: 2px 7px 3px;
+  border-radius: 6px;
+  background: rgba(8, 9, 11, 0.92);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.chart-tip.before {
+  margin-left: -8px;
+  transform: translateX(-100%);
+}
+.chart-tip strong {
+  color: var(--text);
+  font-weight: 500;
 }
 .followed {
   margin-top: 12px;
@@ -2365,4 +2472,279 @@ kbd {
 /* The card of the act waits behind, out of the way of the answer. */
 .app:has(.sheet .otherwise) .side.right {
   visibility: hidden;
+}
+
+/*
+ * Narrow windows. Under 820 pixels the date, the layers and the tools no longer stand side by side:
+ * the rows wrap, and on a phone they are stacked and the panels come up from the bottom. Nothing
+ * here reaches a wider window.
+ */
+@media (max-width: 819px) {
+  .layers,
+  .toolbar {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  /* The card asking about an act takes the bar's place: there is no room for both. */
+  .foot:has(.power-card) .powers {
+    display: none;
+  }
+  .powers {
+    max-height: 34vh;
+    overflow-y: auto;
+  }
+  .herald,
+  .branch-banner,
+  .near-news {
+    max-width: 100%;
+  }
+  /* Without this the sheet's own width widens the column it is centred in, past the window. */
+  .sheet-holder,
+  .today {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+  .today-columns {
+    grid-template-columns: 1fr 1fr;
+    gap: 22px;
+  }
+  .numbers {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (min-width: 600px) and (max-width: 819px) {
+  .top {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: 8px 12px;
+  }
+  .masthead {
+    grid-area: 1 / 1 / 3 / 2;
+    min-width: 0;
+    align-self: start;
+  }
+  .age {
+    max-width: 250px;
+    white-space: normal;
+  }
+  .toolbar {
+    grid-area: 1 / 2;
+    justify-self: end;
+    align-self: start;
+    justify-content: flex-end;
+  }
+  .toolbar button:not(.square) {
+    padding: 0 7px;
+  }
+  .legend {
+    max-height: 104px;
+    overflow-y: auto;
+  }
+  .top-middle {
+    grid-area: 2 / 2;
+    align-items: flex-end;
+  }
+  .layers {
+    justify-content: flex-end;
+  }
+  .side.right {
+    top: 150px;
+  }
+  .side {
+    z-index: 10;
+  }
+  .side.left {
+    top: 190px;
+  }
+  .app:has(.leap) .side.left {
+    top: 210px;
+  }
+  /* The street's bar wraps onto more lines here, and a person's panel stops above it. */
+  .app:has(.near-bar) .side {
+    bottom: 232px;
+  }
+  .app:has(.side.right) .top-middle > :not(.layers) {
+    display: none;
+  }
+}
+
+@media (max-width: 599px) {
+  .top {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  /* The date and the pace share a line, so that the map keeps most of the height. */
+  .masthead {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 10px;
+    min-width: 0;
+    padding: 5px 10px 8px;
+  }
+  .masthead > * {
+    grid-column: 1 / -1;
+  }
+  .masthead > .date {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .masthead > .pace {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    margin-top: 0;
+  }
+  .pace:not(.near-clock) .segmented + .pace-name,
+  .mode-name {
+    display: none;
+  }
+  .date-number {
+    font-size: 26px;
+  }
+  .age {
+    font-size: 12px;
+    white-space: normal;
+  }
+  .leap {
+    margin-top: 5px;
+  }
+  .toolbar {
+    order: 1;
+    justify-content: center;
+  }
+  .top-middle {
+    order: 2;
+    flex: none;
+  }
+  .toolbar button:not(.square) {
+    padding: 0 8px;
+  }
+  .layers {
+    justify-content: center;
+    gap: 0;
+  }
+  .layers button {
+    padding: 6px 6px;
+    font-size: 12px;
+  }
+  .foot {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    gap: 6px;
+  }
+  .legend {
+    max-width: 100%;
+    max-height: 72px;
+    overflow-y: auto;
+    padding: 6px 10px;
+  }
+  .legend-title {
+    display: none;
+  }
+  .scale {
+    width: min(330px, 100vw - 90px);
+  }
+  .timeline {
+    padding: 6px 8px 3px;
+  }
+  /* Panels come up from the bottom, below the tools that open and close them, and cover the news. */
+  .app:has(.side) .top-middle > :not(.layers) {
+    display: none;
+  }
+  .side.left,
+  .side.right,
+  .app:has(.leap) .side.left {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    height: 52%;
+    z-index: 10;
+  }
+  .side.right.story {
+    bottom: 8px;
+    height: auto;
+    max-height: 52%;
+  }
+  .power-card {
+    max-height: calc(100vh - 390px);
+  }
+  .powers-kind {
+    min-width: 0;
+    text-align: left;
+  }
+  .sheet {
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 24px);
+  }
+  .sheet.wars {
+    width: calc(100vw - 16px);
+  }
+  .otherwise-maps {
+    grid-template-columns: 1fr;
+  }
+  .cmp-table th,
+  .cmp-table td {
+    padding: 5px 4px;
+    font-size: 12.5px;
+  }
+  .start {
+    justify-content: center;
+    padding: 8px;
+  }
+  .start-card {
+    width: 100%;
+    max-width: 410px;
+    padding: 18px 18px 16px;
+  }
+  .today-sheet {
+    max-width: calc(100% - 16px);
+    padding: 16px 16px 14px;
+  }
+  .today-columns {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .near-bar {
+    gap: 4px;
+    padding: 5px 8px 6px;
+    text-align: center;
+  }
+  .near-do {
+    gap: 5px;
+  }
+  .near-follow {
+    margin-bottom: 0;
+  }
+  .near-time > span {
+    display: none;
+  }
+  .near-time .segmented button {
+    padding: 4px 5px;
+    font-size: 11.5px;
+  }
+  /* A person's panel takes the timeline's place, and stops above the bar that rules the street's clock. */
+  .app:has(.near-bar):has(.side) .timeline {
+    display: none;
+  }
+  .app:has(.near-bar) .side {
+    top: auto;
+    bottom: 172px;
+    height: 46%;
+  }
+  /* The speaker is not at the right edge here, so the volume hangs below its middle. */
+  .sound-volume {
+    right: auto;
+    left: 50%;
+    translate: -50% 0;
+  }
 }

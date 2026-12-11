@@ -44,15 +44,6 @@ export function hsl(h: number, s: number, l: number): Rgb {
   return [f(0), f(8), f(4)];
 }
 
-/** The fill colour of a state, a faith or a culture on its layer. */
-export function tint(hue: number, kind: 'political' | 'faith' | 'culture' = 'political'): Rgb {
-  // Hues near yellow look washed out at the same lightness as blues; pull them down a little.
-  const yellowish = Math.max(0, 1 - Math.abs((((hue % 360) + 360) % 360) - 62) / 50);
-  if (kind === 'political') return hsl(hue, 0.36, 0.66 - yellowish * 0.05);
-  if (kind === 'faith') return hsl(hue, 0.38, 0.63 - yellowish * 0.05);
-  return hsl(hue, 0.3, 0.64 - yellowish * 0.05);
-}
-
 /** Five stops, light to dark, read left to right in the legend. */
 export const RAMPS = {
   population: ['#efe6cf', '#f0cd8b', '#e59a55', '#c95f3c', '#7a2b2b'].map(hex),
