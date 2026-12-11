@@ -9,6 +9,7 @@ import type { Arms } from '../shared/war.ts';
 import { type Blow, caught } from './blow.ts';
 import { Roll, type SideName } from './casualties.ts';
 import type { Point } from './layout.ts';
+import type { Prop } from './place.ts';
 import { type Chapter, chapterAt, type Plot, startOf } from './story.ts';
 
 export interface Side {
@@ -81,6 +82,8 @@ export interface Blaze {
   key: number;
   /** Only the smoke of what has burnt out is left. */
   cold: boolean;
+  /** The building it has hold of. */
+  prop?: Prop;
 }
 
 export type ShotKind = 'arrows' | 'stone' | 'ram' | 'clash' | 'musket' | 'cannon' | 'rifle' | 'shell' | 'tankgun' | 'bolt';
