@@ -36,12 +36,14 @@ export interface Geo {
   area: Float32Array;
   /** The fertility layer of the Earth as it is, 0 to 1. */
   fert: Float32Array;
-  /** What the soil gives a field: fertility less what hot rain washes out, more than in proportion on the best land. */
+  /** What the soil gives a field: fertility less what hot rain washes out, more than in proportion on the best land, and never poor on silt. */
   soil: Float32Array;
   /** How much canals multiply a harvest: on a river, or on the level plain beside a large one; 0 where there is no water to lead. */
   canal: Float32Array;
-  /** How much of a cell is standing forest that stone tools barely dent: 1 in woods, 0 on open or river land. */
+  /** Share of a cell that stone tools cannot clear: much of a cool forest, nearly all of a cold grassland's sod, none of open or river land. */
   wooded: Float32Array;
+  /** How much a warm field out of reach of new silt must rest for the ground to recover, 0 to 1. */
+  fallow: Float32Array;
   /** Wild food for foragers, in people. */
   forage: Float32Array;
   /** People a cell feeds by herding alone at the simplest level. */
@@ -117,6 +119,11 @@ export function geoOf(earth: Earth): Geo {
 const WATERED = [1, 1.5, 2.2, 3];
 /** How much more than in proportion good soil feeds. */
 const SOIL_POWER = 1.2;
+/** What the worst ground on a flood plain still gives: the river lays down new soil every year. */
+const SILT = 0.45;
+/** Share of a cool forest and of a cold grassland that axes of stone and digging sticks cannot open. */
+const SHUT_FOREST = 0.65;
+const SHUT_SOD = 0.95;
 const FORAGE = [0, 0, 0, 0.008, 0.02, 0.06, 0.05, 0.07, 0.025, 0.003, 0.06, 0.04, 0.006];
 const GRASS = [0, 0, 0, 0.03, 0.04, 0.1, 0.3, 0.25, 0.25, 0.04, 0.2, 0.05, 0.15];
 const FOREST = [0, 0, 0, 0.02, 0.85, 0.9, 0.1, 0.45, 0.03, 0, 0.25, 0.97, 0.1];
@@ -143,6 +150,7 @@ function buildGeo(earth: Earth): Geo {
   const soil = new Float32Array(n);
   const canal = new Float32Array(n);
   const wooded = new Float32Array(n);
+  const fallow = new Float32Array(n);
   const forage = new Float32Array(n);
   const herd = new Float32Array(n);
   const season = new Float32Array(n);
@@ -214,13 +222,14 @@ function buildGeo(earth: Earth): Geo {
     // Silt beside a river is open and light. Grass, scrub and tropical forest burn off for a
     // season's planting; the great trees and heavy soil of a cool forest, and the matted sod
     // of a cold grassland, do not.
-    wooded[l] = ((biome === Biome.Forest || biome === Biome.Taiga) && cold < 14) || (biome === Biome.Grassland && cold < 5) ? 1 - plain : 0;
+    wooded[l] = (1 - plain) * ((biome === Biome.Forest || biome === Biome.Taiga) && cold < 14 ? SHUT_FOREST : biome === Biome.Grassland && cold < 5 ? SHUT_SOD : 0);
     // Where it is hot all year and rains hard, the goodness is washed out of the ground as fast
     // as it forms. Only fresh silt and young rock from the hills make it good.
     const leached = ramp(rain, 1000, 2200) * ramp(cold, 10, 18);
     const renewed = Math.max(plain, 0.8 * ramp(steep, 0.12, 0.4));
     // Good land feeds more than in proportion: it is worked harder and fails less often.
-    soil[l] = pow(f * (1 - 0.82 * leached * (1 - renewed)), SOIL_POWER);
+    soil[l] = Math.max(plain * SILT, pow(f * (1 - 0.82 * leached * (1 - renewed)), SOIL_POWER));
+    fallow[l] = ramp(cold, 6, 18) * (1 - renewed);
     // A river waters its own banks. In a desert the fertility layer already knows where
     // there is ground water, so a fertile cell there has water too. Steppe has only its rain.
     const dry = Math.max(plain, biome === Biome.Desert ? clamp(f * 4, 0, 1) : 0);
@@ -756,6 +765,7 @@ function buildGeo(earth: Earth): Geo {
     soil,
     canal,
     wooded,
+    fallow,
     natForest,
     coastal,
     P,

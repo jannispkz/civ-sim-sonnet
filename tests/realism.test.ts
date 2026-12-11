@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { createEngine } from '../src/history/engine.ts';
 import { EdgeKind } from '../src/history/geo.ts';
+import { T } from '../src/history/techs.ts';
 import { TODAY } from '../src/shared/time.ts';
 
 const earth = readEarth();
@@ -15,7 +16,15 @@ const geo = w.geo;
 
 const inAmericas = (p: number) => geo.pLon[p] < -32 && geo.pLon[p] > -170 && geo.pLat[p] < 72 && !(geo.pLat[p] > 58 && geo.pLon[p] > -75);
 
+const within = (p: number, south: number, north: number, west: number, east: number) => geo.pLat[p] >= south && geo.pLat[p] < north && geo.pLon[p] >= west && geo.pLon[p] < east;
+
 const seen = {
+  /** At 1 CE: the middle year farming reached the farmable parts of a country, and who lived where. */
+  france: 0,
+  britain: 0,
+  southAmerica: 0,
+  northAfrica: 0,
+  australianFarms: 0,
   /** The share of the people of the Americas who answer to a colony or to a capital across the ocean in 1500. */
   ruledFromAfar: 0,
   statesAt1500: 0,
@@ -42,7 +51,25 @@ function lookAbroad(): void {
   seen.ruledFromAfar = theirs / all;
 }
 
+function farmedBy(south: number, north: number, west: number, east: number): number {
+  const years: number[] = [];
+  for (let p = 0; p < geo.P; p++) if (geo.pCropOk[p] && within(p, south, north, west, east)) years.push(w.farmSince[p]);
+  return years.sort((a, b) => a - b)[years.length >> 1];
+}
+
+function people(south: number, north: number, west: number, east: number): number {
+  let sum = 0;
+  for (let p = 0; p < geo.P; p++) if (within(p, south, north, west, east)) sum += w.pPop[p];
+  return sum;
+}
+
 beforeAll(() => {
+  engine.advanceTo(1);
+  seen.france = farmedBy(43, 51, -5, 8);
+  seen.britain = farmedBy(50, 57, -8, 2);
+  seen.southAmerica = people(-56, 12, -82, -34);
+  seen.northAfrica = people(18, 37.5, -17, 34);
+  for (let p = 0; p < geo.P; p++) if (within(p, -39, -11, 112, 154) && w.uses(p, T.farming)) seen.australianFarms++;
   engine.advanceTo(1500);
   lookAbroad();
   seen.statesAt1500 = w.s.alive.length;
@@ -55,6 +82,22 @@ beforeAll(() => {
     wars = w.s.greatWars;
   }
 }, 900_000);
+
+describe('the first farmers', () => {
+  test('reach western Europe thousands of years before the common era', () => {
+    expect(seen.france).toBeLessThan(-3500);
+    expect(seen.britain).toBeLessThan(-2000);
+  });
+
+  test('never reach Australia', () => {
+    expect(seen.australianFarms).toBe(0);
+  });
+
+  test('leave people roughly where they were at 1 CE', () => {
+    expect(seen.southAmerica).toBeLessThan(18e6);
+    expect(seen.northAfrica).toBeGreaterThan(5e6);
+  });
+});
 
 describe('the two halves of the world', () => {
   test('ships can cross the ocean from many shores', () => {
