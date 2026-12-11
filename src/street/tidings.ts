@@ -7,7 +7,7 @@
 import type { Why } from './flight.ts';
 import { ageAt, deadAt, type Families, type Life, type Relative } from './lives.ts';
 import type { StreetRegister } from './register.ts';
-import { diedOf } from './strikes.ts';
+import { howDied } from './family.ts';
 
 /** A child to carry on with. */
 export interface Heir {
@@ -76,7 +76,7 @@ export function momentsOf(p: Life, family: readonly Relative[], year: number): M
   if (p.notable) moments.push({ kind: 'moved', key: 'g:' + p.notable.cell, year });
   if (deadAt(p, year)) {
     const fatal = p.struck === 'plague' ? p.bouts?.find((b) => b.until === p.death)?.outbreak : undefined;
-    moments.push({ kind: 'died', key: 'd', year: p.death!, age: ageAt(p, year), ...(p.struck ? { how: diedOf(p) } : null), ...(fatal === undefined ? null : { outbreak: fatal }) });
+    moments.push({ kind: 'died', key: 'd', year: p.death!, age: ageAt(p, year), ...(howDied(p) ? { how: howDied(p) } : null), ...(fatal === undefined ? null : { outbreak: fatal }) });
   }
   return moments.sort((a, b) => a.year - b.year);
 }

@@ -45,22 +45,26 @@ world it was made from.
 How it works: the engine can be saved exactly between two steps, so the worker takes a full save
 at fixed years (every 750 years in the early ice age, 400 to 1 CE, 150 to 1500, 100 to 1800, 40
 after that and 75 after today, with the start and today always kept). The page packs each one in
-a worker, keeps it in memory, and the vault stores it as a record of its own, shared by blob
-between a world and its branches (a blob goes when the last world that refers to it does).
-Branching loads the nearest earlier checkpoint into a fresh history and runs it on to the exact
-year. `tests/rewind.test.ts` checks that a resumed run is byte for byte the run that never
+a worker and keeps it in memory until the next save. The vault stores it as a record of its own,
+shared by blob between a world and its branches (a blob goes when the last world that refers to it
+does), and from then on the page holds only the reference. Branching loads the nearest earlier
+checkpoint into a fresh history and runs it on to the exact year. `tests/rewind.test.ts` checks that a resumed run is byte for byte the run that never
 stopped, for several seeds, eras and both kinds of history.
 
-Storage (hearth, real history, whole run to 2026, `bun scripts/history-checkpoints.ts`): 38
-checkpoints, 390 MB raw and 135 MB packed. One checkpoint is 2.2 MB packed in the ice age, 3.7 MB
-at 1 CE, 4.5 MB in 1700 and 5.2 MB at 2000. A branch costs only the checkpoints it adds, since the
-earlier ones are shared. Going back takes 1.3 s to load a checkpoint plus the years to run on,
-3 to 4 s in all from anywhere on that history (about 1.4 times that in a browser). If the browser
-refuses to store more, the oldest checkpoints are dropped (never the start), the world is kept,
-and going back to old years then takes longer; the menu says so. A world saved before this existed
-has no checkpoints: looking back offers **Rebuild the past**, which runs the history again from
-the start in the background, checks the result against the saved world by hash, and refuses with
-a message if they differ.
+Storage (hearth, real history, whole run to 2026, `bun scripts/history-checkpoints.ts`): 37
+checkpoints, 389 MB raw and 112 MB packed. One checkpoint is 2.0 MB packed in the ice age, 3.2 MB at
+1 CE, 3.8 MB in 1700 and 4.4 MB in 2000. Before deflating, an engine save is laid out anew
+(`src/app/enginepack.ts`): lists of records as columns, noisy decimals byte by byte, and capacity as
+its difference from farmed capacity, all undone to the very same bytes. The present state, written
+at every save, is only deflated, which is quicker (15 MB to 6 MB). The timeline's pictures (29 MB
+for the whole run, never more than 80) keep their cells as steps from every fourth picture. A branch
+costs only the checkpoints it adds, since the earlier ones are shared. Going back takes 1.3 s to
+load a checkpoint plus the years to run on, 3 to 4 s in all from anywhere on that history (about 1.4
+times that in a browser). If the browser refuses to store more, the oldest checkpoints are dropped
+(never the start), the world is kept, and going back to old years then takes longer; the menu says
+so. A world saved before this existed has no checkpoints: looking back offers **Rebuild the past**,
+which runs the history again from the start in the background, checks the result against the saved
+world by hash, and refuses with a message if they differ.
 
 ## How it holds billions
 

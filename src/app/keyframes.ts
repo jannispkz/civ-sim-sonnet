@@ -8,6 +8,7 @@ import { TODAY } from '../shared/time.ts';
 import { battlesNow } from '../shared/war.ts';
 import type { CellLayers, Route, WorldSnapshot } from '../shared/world.ts';
 import { routeSignature } from '../atlas/scene.ts';
+import { fromColumns, toColumns } from './columns.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { secondsAt } from './timeline.ts';
 
@@ -17,12 +18,22 @@ export interface Keyframe {
   bytes: Uint8Array;
   /** Which stored set of routes was current. Routes change rarely, so frames share them. */
   routes: string;
+  /**
+   * Set on a frame whose cells are kept as the step from those of an earlier, whole frame, the one
+   * of this year: much of the world stays as it was, so the step packs far smaller.
+   */
+  from?: number;
 }
 
 /** Seconds of watching between keyframes: about 240 for all of history. */
 const STEP_SECONDS = 10;
 /** Bytes all keyframes together may take before the older ones are thinned. */
 const BUDGET = 48 * 1024 * 1024;
+/**
+ * Keyframes kept before the older ones are thinned: about what that room held when every one was
+ * kept whole. As steps they take well under it.
+ */
+const MOST = 80;
 /** Bytes per land cell: density, three ids of two bytes, and six single values. */
 const PER_CELL = 13;
 /** After today two more: the share under the sea and how far the future has taken hold. */
@@ -37,11 +48,17 @@ const DENSITY_STEPS = 12;
 const ROUTES_EVERY = 8;
 /** Cells packed in one go before the page gets a turn, so that keeping a keyframe drops no frame. */
 const SLICE = 60000;
+/** Most frames kept as steps from one whole frame. Further on, the step grows and saves less. */
+const STEPS = 3;
 
 const breathe = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 const text = new TextEncoder();
 const untext = new TextDecoder();
+
+/** Where the cells begin in the unpacked bytes of a frame: after the length of the lists and the lists. */
+const cellsFrom = (raw: Uint8Array): number => 4 + new DataView(raw.buffer, raw.byteOffset).getUint32(0, true);
+const listsOf = (raw: Uint8Array): Omit<WorldSnapshot, 'cells' | 'routes'> => fromColumns(JSON.parse(untext.decode(raw.subarray(4, cellsFrom(raw))))) as Omit<WorldSnapshot, 'cells' | 'routes'>;
 
 export class Keyframes {
   frames: Keyframe[] = [];
@@ -53,7 +70,10 @@ export class Keyframes {
   private sinceRoutes = ROUTES_EVERY;
   /** The routes last unpacked, so that stepping through neighbouring keyframes parses them once. */
   private unpacked: { key: string; routes: Route[] } | null = null;
+  /** The cells of the whole frame last needed, which its steps are taken from. */
+  private whole: { of: Uint8Array; cells: Uint8Array } | null = null;
   budget = BUDGET;
+  most = MOST;
 
   constructor(
     earth: Earth,
@@ -87,7 +107,7 @@ export class Keyframes {
   /** Packs the cells of a snapshot, a slice at a time. */
   async pack(snapshot: WorldSnapshot): Promise<Uint8Array> {
     const { cells } = snapshot;
-    const meta = text.encode(JSON.stringify({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts, battles: battlesNow(snapshot.battles, snapshot.year), warLog: snapshot.warLog?.filter((war) => war.ended === undefined) }));
+    const meta = text.encode(JSON.stringify(toColumns({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts, battles: battlesNow(snapshot.battles, snapshot.year), warLog: snapshot.warLog?.filter((war) => war.ended === undefined) })));
     const land = this.land;
     const n = land.length;
     const { flood, advanced, ash } = cells;
@@ -156,7 +176,7 @@ export class Keyframes {
         await breathe();
         this.routes.set(key, await this.codec.squeeze(text.encode(JSON.stringify(lean))));
       }
-      const frame: Keyframe = { year: snapshot.year, bytes: await this.codec.squeeze(await this.pack(snapshot)), routes: key };
+      const frame = await this.keep(snapshot.year, await this.pack(snapshot), key);
       // A world that was loaded and run again from an earlier year replaces what it had kept.
       this.frames = this.frames.filter((f) => f.year < frame.year);
       this.frames.push(frame);
@@ -167,11 +187,58 @@ export class Keyframes {
     }
   }
 
-  /** Drops every other one of the older keyframes while they take more room than allowed. */
+  /** Makes a frame of the bytes `pack` gave, as a step from the last whole frame where that will do. */
+  private async keep(year: number, raw: Uint8Array, routes: string): Promise<Keyframe> {
+    const cells = raw.subarray(cellsFrom(raw));
+    const earlier = this.frames.filter((f) => f.year < year);
+    const whole = earlier.findLast((f) => f.from === undefined);
+    if (whole && earlier.filter((f) => f.from === whole.year).length < STEPS) {
+      const base = await this.cellsOf(whole);
+      // A world that has come to today or been acted on keeps more to a cell: it starts afresh.
+      if (base.length === cells.length) {
+        for (let i = 0; i < cells.length; i++) cells[i] -= base[i];
+        return { year, bytes: await this.codec.squeeze(raw), routes, from: whole.year };
+      }
+    }
+    const bytes = await this.codec.squeeze(raw);
+    this.whole = { of: bytes, cells };
+    return { year, bytes, routes };
+  }
+
+  private async cellsOf(whole: Keyframe): Promise<Uint8Array> {
+    if (this.whole?.of === whole.bytes) return this.whole.cells;
+    const raw = await this.codec.unsqueeze(whole.bytes);
+    const cells = raw.subarray(cellsFrom(raw));
+    this.whole = { of: whole.bytes, cells };
+    return cells;
+  }
+
+  /** The bytes of a frame as `pack` gave them. */
+  private async unpack(frame: Keyframe): Promise<Uint8Array> {
+    if (frame.from === undefined) return this.codec.unsqueeze(frame.bytes);
+    // Found before waiting for anything, so that the frames cannot be thinned in between.
+    const whole = this.frames.find((f) => f.from === undefined && f.year === frame.from);
+    // Only a frame thinned away while it was waiting to be shown lacks it: the nearest whole one will do.
+    if (!whole) return this.unpack(this.frames.findLast((f) => f.from === undefined && f.year <= frame.year) ?? this.frames.find((f) => f.from === undefined)!);
+    const base = await this.cellsOf(whole);
+    const raw = (await this.codec.unsqueeze(frame.bytes)).slice();
+    const cells = raw.subarray(cellsFrom(raw));
+    for (let i = 0; i < cells.length; i++) cells[i] += base[i];
+    return raw;
+  }
+
+  /** Drops every other one of the older keyframes while there are too many, or they take more room than allowed. */
   thin(): void {
-    while (this.bytes > this.budget && this.frames.length > 8) {
+    while ((this.bytes > this.budget || this.frames.length > this.most) && this.frames.length > 8) {
       const old = Math.floor(this.frames.length * 0.75);
-      this.frames = this.frames.filter((_, i) => i >= old || i % 2 === 0);
+      const stays = (_: Keyframe, i: number): boolean => i >= old || i % 2 === 0;
+      // A whole frame stays while one that does is a step from it.
+      const needed = new Set(this.frames.filter(stays).map((f) => f.from));
+      let kept = this.frames.filter((f, i) => stays(f, i) || (f.from === undefined && needed.has(f.year)));
+      // Should that keep them all, the steps among the older ones go instead.
+      if (kept.length === this.frames.length) kept = this.frames.filter((f, i) => i >= old || f.from === undefined);
+      if (kept.length === this.frames.length) break;
+      this.frames = kept;
     }
     const used = new Set(this.frames.map((f) => f.routes));
     for (const key of [...this.routes.keys()]) if (!used.has(key)) this.routes.delete(key);
@@ -189,22 +256,20 @@ export class Keyframes {
 
   /** What a keyframe says of the world apart from its cells: states, towns, peoples, faiths and the numbers. */
   async summary(frame: Keyframe): Promise<Omit<WorldSnapshot, 'cells' | 'routes'>> {
-    const raw = await this.codec.unsqueeze(frame.bytes);
-    const length = new DataView(raw.buffer, raw.byteOffset).getUint32(0, true);
-    return JSON.parse(untext.decode(raw.subarray(4, 4 + length)));
+    // The lists are stored whole in every frame, so a step needs no other.
+    return listsOf(await this.codec.unsqueeze(frame.bytes));
   }
 
   /** Rebuilds a snapshot that the map can show. Counts of people are rounded by the density byte. */
   async decode(frame: Keyframe): Promise<WorldSnapshot> {
-    const raw = await this.codec.unsqueeze(frame.bytes);
-    const length = new DataView(raw.buffer, raw.byteOffset).getUint32(0, true);
-    const meta = JSON.parse(untext.decode(raw.subarray(4, 4 + length))) as Omit<WorldSnapshot, 'cells' | 'routes'>;
+    const raw = await this.unpack(frame);
+    const meta = listsOf(raw);
     const stored = this.routes.get(frame.routes);
     if (this.unpacked?.key !== frame.routes) this.unpacked = { key: frame.routes, routes: stored ? (JSON.parse(untext.decode(await this.codec.unsqueeze(stored))) as Route[]) : [] };
     const routes = this.unpacked.routes;
     const land = this.land;
     const n = land.length;
-    const base = 4 + length;
+    const base = cellsFrom(raw);
     const cells: CellLayers = {
       population: new Float32Array(CELLS),
       polity: new Uint16Array(CELLS),

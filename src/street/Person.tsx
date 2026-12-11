@@ -3,11 +3,12 @@ import { formatYear } from '../shared/time.ts';
 import type { ActResult, FateKind } from '../shared/world.ts';
 import { paintFigure } from './art.ts';
 import { clock, illYear, needs } from './day.ts';
+import { DAY, declineOf, firstName, household, howDied, listed, today } from './family.ts';
 import { ageAt, deadAt, type Life, livesAt, roadOf, serving, whereAt } from './lives.ts';
 import type { Service } from './muster.ts';
+import { buried } from './occasions.ts';
 import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
-import { diedOf } from './strikes.ts';
 import { flightWords, heirsOf } from './tidings.ts';
 import { careerChange, occupation, whereabout } from './work.ts';
 import './street.css';
@@ -38,7 +39,39 @@ export function Person(
     })), [p, stage, Math.floor(year), stage.families.signature]);
   const w = stage.people.get(p.id), work = w?.work ?? occupation(p, place);
   const current = w?.plan[w.index];
+  // Those they live with: whether they are by their side just now, and if not what they are about.
+  const mates = dead ? [] : household(stage.families, p, family, year).map(({ person, relation }) => {
+    const other = stage.people.get(person.id);
+    const doing = other?.plan[other.index];
+    const together = !!doing && !!current && !!w && !!other && doing.kind !== 'travel' && current.kind !== 'travel' &&
+      (doing.at === other.home ? current.at === w.home : !other.indoors && !w.indoors && Math.hypot(other.u - w.u, other.v - w.v) < 1.5);
+    return { person, relation, together, doing: serving(person, year) ? 'Away with the army' : doing?.title ?? 'Out of these streets' };
+  });
   const heirs = heirsOf(family, year);
+  // Weddings and births of the family in the next two months. A death to come is never told.
+  const ahead = useMemo(() => {
+    const culture = stage.register.culture(p, place.culture);
+    const soon = (moment: number) => moment > year && moment - year <= 60 * DAY;
+    const found: { when: number; minute: number; text: string }[] = [];
+    if (dead || p.notable) return found;
+    const wed = (q: Life, text: (partner: string) => string) => {
+      const partner = soon(q.marriage) && !deadAt(q, q.marriage) && stage.families.partnerOf(q, culture);
+      if (partner && livesAt(q, q.marriage) === place.cell) found.push({ when: q.marriage, minute: 640, text: text(firstName(partner)) });
+    };
+    wed(p, (partner) => 'They are to marry ' + partner);
+    for (const { person, relation } of stage.families.kin(p, culture, year + 2)) {
+      if (deadAt(person, year) || livesAt(person, year) !== place.cell) continue;
+      if (relation === 'Son' || relation === 'Daughter' || relation === 'Sister' || relation === 'Brother') {
+        if (soon(person.born)) found.push({ when: person.born, minute: 700, text: relation === 'Son' || relation === 'Daughter' ? 'A child is on the way' : 'A new brother or sister is on the way' });
+        else wed(person, (partner) => firstName(person) + ' is to marry ' + partner);
+      }
+    }
+    return found.sort((a, b) => a.when - b.when);
+  }, [p, stage, Math.floor(year / DAY), stage.families.signature]);
+  const ailing = dead ? null : declineOf(p, year);
+  const mourners = dead && today(p.death!, year)
+    ? family.filter((k) => stage.people.get(k.person.id)?.plan.some((h) => h.rite?.key === p.key)).map((k) => firstName(k.person))
+    : [];
   const fled = p.moves?.findLast((m) => m.year <= year && m.cell === livesAt(p, year));
   const back = !fled && !!p.served && year >= p.served.until && livesAt(p, year) !== place.cell;
   /** A way to watch them on the road, where there was one to speak of. */
@@ -100,7 +133,7 @@ export function Person(
   }
   // What the user did is part of the story, at the moment they did it.
   for (const m of p.fates ?? []) if (m.year <= year) events.push({ date: m.year, text: fateLine(m) });
-  if (dead) events.push({ date: p.death!, text: p.struck ? 'Died ' + diedOf(p) + ', aged ' + age + '.' : 'Died aged ' + age + '.' });
+  if (dead) events.push({ date: p.death!, text: 'Died ' + howDied(p) + ', aged ' + age + '.' });
   events.sort((a, b) => a.date - b.date);
   return (
     <aside class='hs-dossier' aria-label='Person details' data-death={p.death ?? ''} data-children={family.filter((k) => k.relation === 'Son' || k.relation === 'Daughter').length}>
@@ -143,7 +176,15 @@ export function Person(
             <>
               <span class='hs-caption'>In memory</span>
               <h3>{formatYear(p.born)} to {formatYear(p.death!)}</h3>
-              <p>This household remembers {p.name.split(' ')[0]}.</p>
+              <p>This household remembers {p.name.split(' ')[0]}, who died {howDied(p)}.</p>
+              {today(p.death!, year) && buried(p) && (
+                <>
+                  <p>
+                    {firstName(p)} is carried to the burial ground today{mourners.length ? ', with ' + listed(mourners) + ' walking behind' : ''}.
+                  </p>
+                  <button class='hs-main-action' onClick={() => stage.jumpTo(p.death!, 650)}>Watch the burial</button>
+                </>
+              )}
               {heirs.length
                 ? (
                   <>
@@ -192,6 +233,33 @@ export function Person(
               <h3>{current.title}</h3>
               <p>{current.why}</p>
               <blockquote>“{current.thought}”</blockquote>
+              {ailing && <p class='hs-with'>{ailing.ailment.signs}</p>}
+              {mates.some((m) => m.together) && <p class='hs-with'>With {listed(mates.filter((m) => m.together).map((m) => firstName(m.person)))}.</p>}
+              {mates.length > 0 && (
+                <>
+                  <h4>Household</h4>
+                  {mates.map(({ person, relation, together, doing }) => (
+                    <button class='hs-relative' key={person.id} onClick={() => choose(person)}>
+                      <span>
+                        <b>{person.name}</b>
+                        <small>{relation} · Age {ageAt(person, year)} · {together ? 'With them' : doing}</small>
+                      </span>
+                      <i>›</i>
+                    </button>
+                  ))}
+                </>
+              )}
+              {ahead.length > 0 && (
+                <>
+                  <h4>Coming days</h4>
+                  {ahead.map(({ when, minute, text }) => (
+                    <p key={text}>
+                      {text}, {when - year < 1.5 * DAY ? 'tomorrow' : 'in ' + Math.round((when - year) / DAY) + ' days'}.{' '}
+                      <button class='hs-watch' onClick={() => stage.jumpTo(when, minute)}>Go to that day</button>
+                    </p>
+                  ))}
+                </>
+              )}
               <h4>Needs</h4>
               {Object.entries(needs(w, stage.minute)).map(([label, v]) => (
                 <div class='hs-need' key={label}>

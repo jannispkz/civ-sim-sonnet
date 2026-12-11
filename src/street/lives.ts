@@ -617,6 +617,14 @@ export class Families {
     return result;
   }
 
+  /** Whom someone sets up home with at their marriage, or null if there is no one to marry. */
+  partnerOf(p: Life, culture: CultureInfo): Life | null {
+    if (p.member >= 2 || deadAt(p, p.marriage)) return null;
+    const partner = this.make({ ...p, line: this.other(p), member: 1 - p.member }, culture);
+    // Nobody marries the dead.
+    return this.present(partner) && !deadAt(partner, p.marriage) ? partner : null;
+  }
+
   homeKey(p: Life, year: number) {
     const married = p.member < 2 && Math.min(year, p.death ?? Infinity) >= p.marriage;
     return mix(this.seed, p.origin, married ? this.household(p) : p.line, p.generation - Number(!married));

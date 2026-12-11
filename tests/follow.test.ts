@@ -9,6 +9,7 @@ import { Flag } from '../src/shared/earth.ts';
 import { serviceFor } from '../src/shared/war.ts';
 import type { ActRecord, Battle, ChronicleEvent, PlaceContext } from '../src/shared/world.ts';
 import { examplePlace } from '../src/street/examples.ts';
+import { howDied } from '../src/street/family.ts';
 import { type Trouble, troublesOf } from '../src/street/flight.ts';
 import { deadAt, Families, type Life, livesAt, roadOf, serving, whereAt } from '../src/street/lives.ts';
 import { alignRegister, branchRegister, StreetRegister } from '../src/street/register.ts';
@@ -187,7 +188,7 @@ describe('heads-ups', () => {
     look(young.death! - 0.5);
     const [died] = look(young.death! + 0.1);
     expect(died.text).toContain(young.name);
-    expect(died.text).toContain(`has died, aged ${Math.floor(young.death! - young.born)}.`);
+    expect(died.text).toContain(`has died ${howDied(young)}, aged ${Math.floor(young.death! - young.born)}.`);
     const heirs = heirsOf(plain.kin(young, culture, young.death!), young.death! + 0.1);
     expect(died.heirs!.map((h) => h.id)).toEqual(heirs.map((c) => c.id));
     expect(heirs.map((c) => c.born)).toEqual([...heirs.map((c) => c.born)].sort((a, b) => a - b));
@@ -212,7 +213,7 @@ describe('heads-ups', () => {
     look(NOW);
     const all = look(young.death! + 1);
     expect(all.length).toBe(1);
-    expect(all[0].text).toMatch(/married .+, had \d+ children, .+ and died aged \d+\./);
+    expect(all[0].text).toMatch(/married .+, had \d+ children, .+ and died of [^.]+ aged \d+\./);
 
     const many = townsfolk.filter((p) => p.born < NOW && p.death! > NOW + 1).slice(0, 12);
     const crowd = watch(follow(...many));
