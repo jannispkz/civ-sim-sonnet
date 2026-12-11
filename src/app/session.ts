@@ -11,7 +11,7 @@ import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { FATES, reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ActPreview, ActRecord, ActResult, Body, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, FateKind, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import type { ActPreview, ActRecord, ActResult, Body, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, FateKind, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Obituary, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
 import { Sound } from '../sound/sound.ts';
 import type { Focus, SpaceScene } from '../space/scene.ts';
 import { Checkpoints } from './checkpoints.ts';
@@ -326,6 +326,7 @@ export class Session {
         this.show(this.live);
         this.refreshPlace();
         this.near.worldChanged();
+        this.askObituary();
       }
       this.world.emit();
     }
@@ -913,8 +914,32 @@ export class Session {
     this.near.unfollow();
     this.card = { kind, id };
     this.story = null;
+    this.askObituary();
     this.applyInsets();
     this.ui.emit();
+  }
+
+  /** What the history keeps of states that are not on the map, as far as it has been asked. */
+  private obituaries = new Map<number, Obituary>();
+
+  obituary(id: number): Obituary | undefined {
+    return this.obituaries.get(id);
+  }
+
+  /** Asks after the state of the open card once it is no longer on the map. A fall, once told, does not change. */
+  private askObituary(): void {
+    const card = this.card;
+    if (card?.kind !== 'state' || this.polity(card.id) || this.obituaries.get(card.id)?.ended !== undefined) return;
+    this.history
+      .obituary?.(card.id)
+      .then((kept) => {
+        if (this.closed || !kept) return;
+        this.obituaries.set(kept.id, kept);
+        this.ui.emit();
+      })
+      .catch((error: unknown) => {
+        if (!this.closed) console.error(error);
+      });
   }
 
   closeCard(): void {
@@ -1294,6 +1319,7 @@ export class Session {
         shownFrame = wanted;
         if (this.replay) {
           this.show(snapshot);
+          this.askObituary();
           this.world.emit();
         }
       }

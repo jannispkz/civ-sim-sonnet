@@ -4,7 +4,7 @@
  */
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { formatYear } from '../shared/time.ts';
-import type { Battle, CityInfo, WorldSnapshot } from '../shared/world.ts';
+import type { Battle, CityInfo, WarCause, WarEnd, WorldSnapshot } from '../shared/world.ts';
 import { coordinates, count } from './format.ts';
 
 export interface WarSide {
@@ -17,6 +17,8 @@ export interface WarSide {
   held: number;
   soldiers: number;
   dead: number;
+  /** While the war is fought: how far it is on the way to giving up, 0 to 1. */
+  wear?: number;
 }
 
 export interface War {
@@ -31,6 +33,9 @@ export interface War {
   /** The place it began over, or -1 if that is not known. */
   cell: number;
   great?: number;
+  /** Why it began and how it ended, where that was written down. */
+  why?: WarCause;
+  end?: WarEnd;
 }
 
 type Warring = Pick<WorldSnapshot, 'warLog' | 'polities'>;
@@ -46,9 +51,9 @@ export function warsOf(snapshot: Warring): War[] {
     const side = (i: 0 | 1): WarSide => {
       // A war still on goes by what the map calls its states now; an old one by what they were called then.
       const state = ongoing ? states.get(record.sides[i]) : undefined;
-      return { id: record.sides[i], name: state?.name ?? record.names[i], hue: state?.hue ?? record.hues[i], taken: record.taken?.[i] ?? 0, held: record.held?.[i] ?? 0, soldiers: record.lost?.[i] ?? 0, dead: record.dead?.[i] ?? 0 };
+      return { id: record.sides[i], name: state?.name ?? record.names[i], hue: state?.hue ?? record.hues[i], taken: record.taken?.[i] ?? 0, held: record.held?.[i] ?? 0, soldiers: record.lost?.[i] ?? 0, dead: record.dead?.[i] ?? 0, ...(ongoing && record.wear ? { wear: record.wear[i] } : null) };
     };
-    return { id: record.id, sides: [side(0), side(1)], recorded: true, began: record.began, ended: record.ended, cell: record.cell ?? -1, great: record.great };
+    return { id: record.id, sides: [side(0), side(1)], recorded: true, began: record.began, ended: record.ended, cell: record.cell ?? -1, great: record.great, why: record.why, end: record.end };
   });
   for (const state of snapshot.polities) {
     for (const id of state.atWarWith) {
@@ -118,6 +123,54 @@ export function span(began: number | undefined, ended: number | undefined, now: 
   if (ended === undefined) return `Since ${formatYear(began)}, ${lasted(now - began)} so far`;
   const [from, to] = [formatYear(began), formatYear(ended)];
   return `${from === to ? from : `${from} to ${to}`}, ${lasted(ended - began)}`;
+}
+
+export interface Beginning {
+  /** Who started it, in a sentence. */
+  text: string;
+  /** Of a quarrel picked: what stood in favour of picking it. */
+  favoured: string[];
+}
+
+/** Why a war began, as the history weighed it at the time; null if nobody wrote it down. */
+export function beginning(war: War): Beginning | null {
+  const { why } = war;
+  if (!why) return null;
+  const [a, b] = [war.sides[0].name, war.sides[1].name];
+  const plain = (text: string): Beginning => ({ text, favoured: [] });
+  if (why.by === 'great') return plain(`${a} was drawn in against ${b} as one of the great powers.`);
+  if (why.by === 'conqueror') return plain(`${why.leader}, the conqueror you sent, led ${a} to war.`);
+  if (why.by === 'sea') return plain(`The coasts of ${a} were going under the sea, and it marched on ${b}.`);
+  if (why.by === 'you') return plain(`You set ${a} against ${b}.`);
+  const ruler = why.ruler ?? 'Its ruler';
+  return {
+    text: `${a} picked the quarrel.`,
+    favoured: [
+      why.stronger ? `${a} was the stronger where the two met` : `${a} was nearly a match where the two met`,
+      why.kin ? `The people it wanted shared its culture` : '',
+      why.shaky ? `${b} was unsteady at home` : '',
+      why.rivals ? `${a} and ${b} were great powers, arming against each other` : '',
+      why.oversea ? `${a} came with guns from over the ocean, against a people who had never met the like` : '',
+      why.colony ? `${a} was a colony, and wanted the whole country` : '',
+      why.martial ? `${ruler} of ${a} was warlike` : '',
+      why.zeal ? `${ruler} of ${a} was zealous, and ${b} followed another faith` : '',
+      why.endless ? `${a} had declared its empire without end or equal` : '',
+    ].filter(Boolean),
+  };
+}
+
+/** How a war ended; empty if it still goes on or nobody wrote it down. */
+export function ending(war: War): string {
+  const { end } = war;
+  if (!end) return '';
+  if (end.how === 'you') return 'It ended because you forced a peace.';
+  if (end.how === 'great') return `It ended with the great war, in which ${end.beaten} was beaten.`;
+  const side = war.sides[end.side].name;
+  const other = war.sides[1 - end.side].name;
+  if (end.how === 'broke') return `It ended when ${side} broke apart.`;
+  if (end.how === 'gone') return `It ended because ${side} was no more.`;
+  const gave = `It ended when ${side}, worn out, gave up`;
+  return end.how === 'swallowed' ? `${gave}, and ${other} took all that was left of it.` : `${gave}.`;
 }
 
 const provinces = (n: number): string => `${n} ${n === 1 ? 'province' : 'provinces'}`;

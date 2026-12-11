@@ -5,11 +5,12 @@ import { css } from '../atlas/layers.ts';
 import { Flag } from '../shared/earth.ts';
 import { formatYear } from '../shared/time.ts';
 import { BATTLE_MEMORY } from '../shared/war.ts';
-import { count } from './format.ts';
+import { steadiness } from './affairs.ts';
+import { count, percent } from './format.ts';
 import { useMountEffect, useStore } from './hooks.ts';
 import type { Session } from './session.ts';
 import { Sheet } from './Sheets.tsx';
-import { deadOf, fightDetail, fightsOf, greatTitle, groupWars, placeAt, span, verdict, warsOf, type War, type WarGroup, type WarSide } from './wars.ts';
+import { beginning, deadOf, ending, fightDetail, fightsOf, greatTitle, groupWars, placeAt, span, verdict, warsOf, type War, type WarGroup, type WarSide } from './wars.ts';
 
 /** How many battles of a war, and how many wars that are over, are listed before asking for more. */
 const FIGHTS = 8;
@@ -17,20 +18,14 @@ const OVER = 25;
 
 const swatch = (side: WarSide) => <i class="war-swatch" style={{ background: css(mapColours.rgb('political', side)) }} />;
 
-/** A side by name, which opens its card while the state is still on the map. */
+/** A side by name, which opens its card: of a state that has left the map, the account of its fall. */
 function Side({ session, side }: { session: Session; side: WarSide }) {
   return (
     <>
       {swatch(side)}
-      {session.polity(side.id) ? (
-        <button class="link" onClick={() => session.showSide(side.id)} title="Show its card">
-          {side.name}
-        </button>
-      ) : (
-        <span class="war-gone" title="No longer on the map">
-          {side.name}
-        </span>
-      )}
+      <button class={session.polity(side.id) ? 'link' : 'link war-gone'} onClick={() => session.showSide(side.id)} title={session.polity(side.id) ? 'Show its card' : 'No longer on the map: show what became of it'}>
+        {side.name}
+      </button>
     </>
   );
 }
@@ -73,10 +68,39 @@ function Battles({ session, war }: { session: Session; war: War }) {
   );
 }
 
-/** One war in full: how long, over what, the numbers of both sides, who is ahead and its battles. */
+/** Of a war being fought: how near each side is to giving up, and how steady it is at home. */
+function Holding({ session, war }: { session: Session; war: War }) {
+  if (war.sides.every((side) => side.wear === undefined)) return null;
+  return (
+    <div class="war-holding">
+      <p class="minor">How they are holding up. A side that is wholly worn out gives up.</p>
+      {war.sides.map((side) => {
+        const stability = session.polity(side.id)?.affairs?.stability;
+        return (
+          <div key={side.id} class="war-wear">
+            <span>
+              {swatch(side)}
+              {side.name}
+            </span>
+            <div class="meter low" role="meter" aria-label={`How worn out ${side.name} is`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((side.wear ?? 0) * 100)}>
+              <i style={{ width: `${(side.wear ?? 0) * 100}%` }} />
+            </div>
+            <span class="minor">
+              {percent(side.wear ?? 0)} worn out{stability !== undefined && `, ${steadiness(stability).toLowerCase()} at home`}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One war in full: how long, why, the numbers of both sides, who is ahead and its battles. */
 function Account({ session, war, open }: { session: Session; war: War; open: boolean }) {
   const [battles, setBattles] = useState(open);
   const told = verdict(war);
+  const began = beginning(war);
+  const ended = ending(war);
   const fights = fightsOf(session.shown.battles, war).length;
   return (
     <div class="war-account">
@@ -84,7 +108,15 @@ function Account({ session, war, open }: { session: Session; war: War; open: boo
       <p class="war-when">
         {war.ended === undefined && `${span(war.began, undefined, session.shown.year)}. `}
         {war.cell >= 0 && `It began over ${placeAt(war.cell, (cell) => session.cityAt(cell), session.shown.cities)}.`}
+        {began && ` ${began.text}`}
       </p>
+      {began && began.favoured.length > 0 && (
+        <ul class="war-why" aria-label="What favoured the quarrel">
+          {began.favoured.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
       <table class="war-table">
         <thead>
           <tr>
@@ -118,6 +150,8 @@ function Account({ session, war, open }: { session: Session; war: War; open: boo
         </tbody>
       </table>
       <p class="war-verdict">{told.text}</p>
+      {ended && <p class="war-end">{ended}</p>}
+      <Holding session={session} war={war} />
       {fights > 0 && (
         <button class="quiet small" aria-expanded={battles} onClick={() => setBattles(!battles)}>
           {battles ? 'Hide the battles' : `Battles (${fights})`}
