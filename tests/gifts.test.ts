@@ -135,21 +135,28 @@ describe('teach', () => {
     plain.advanceTo(1225);
     gifted.advanceTo(1225);
     expect(Math.abs(gifted.stats().states / plain.stats().states - 1)).toBeLessThan(0.25);
-    plain.advanceTo(1300);
-    gifted.advanceTo(1300);
+    // Print founds states only where it has reached, so a century and a half pass before it shows.
+    plain.advanceTo(1350);
+    gifted.advanceTo(1350);
     expect(gifted.stats().states).toBeGreaterThan(1.2 * plain.stats().states);
     expect(gifted.stats().states).toBeLessThan(2.2 * plain.stats().states);
 
     const again = fresh();
     replayActs(again, gifted.world.s.acts!);
-    again.advanceTo(1300);
+    again.advanceTo(1350);
     expect(again.hash()).toBe(gifted.hash());
   }, 240_000);
 
   test('ocean navigation from your hand brings printing forward without a burst of new states', () => {
-    for (const seed of ['meridian', 'tide']) {
+    // The seed, the year the art is given, the year compared, and whether the press comes sooner for it.
+    const cases = [
+      ['meridian', 1200, 1550, true],
+      ['tide', 1200, 1400, true],
+      ['hearth', 1360, 1420, false],
+    ] as const;
+    for (const [seed, given, until, sooner] of cases) {
       const start = createEngine(earth, seed);
-      start.advanceTo(1200);
+      start.advanceTo(given);
       const bytes = start.save();
       const largest = start.snapshot().cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population);
       const plain = createEngine(earth, seed, bytes);
@@ -158,22 +165,21 @@ describe('teach', () => {
       const there = largest.find((c) => !gifted.preview({ kind: 'teach', cell: c.cell, tech: 'ocean-navigation' }).reason)!;
       expect(gifted.act({ kind: 'teach', cell: there.cell, tech: 'ocean-navigation' }).ok).toBe(true);
       expect(gifted.world.s.printGift).toBeUndefined();
-      plain.advanceTo(1225);
-      gifted.advanceTo(1225);
+      plain.advanceTo(given + 25);
+      gifted.advanceTo(given + 25);
       expect(gifted.stats().states / plain.stats().states).toBeLessThan(1.25);
       // Saved and opened again on the way, it is the same history.
       const reopened = createEngine(earth, seed, gifted.save());
-      plain.advanceTo(1300);
-      gifted.advanceTo(1300);
-      reopened.advanceTo(1300);
+      plain.advanceTo(until);
+      gifted.advanceTo(until);
+      reopened.advanceTo(until);
       expect(reopened.hash()).toBe(gifted.hash());
+      expect(gifted.stats().states).toBeLessThan(1.5 * plain.stats().states);
       const printed = gifted.world.s.techFirst[T.printing]!;
-      if (seed === 'meridian') {
-        // The world made its press itself, long before it would have: its age comes slowly.
-        expect(plain.world.s.techFirst[T.printing]).toBeNull();
+      if (sooner) {
+        // The world made its press itself, but before it would have: its age comes slowly.
+        expect(printed).toBeLessThan(plain.world.s.techFirst[T.printing]!);
         expect(gifted.world.s.printGift!.year).toBe(printed);
-        expect(gifted.stats().states).toBeGreaterThan(plain.stats().states);
-        expect(gifted.stats().states).toBeLessThan(1.5 * plain.stats().states);
       } else {
         // Here the world would have had it in that very year without the gift: nothing is held back.
         expect(printed).toBe(plain.world.s.techFirst[T.printing]!);

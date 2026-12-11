@@ -474,8 +474,15 @@ describe('the atlas interface', () => {
     await until(() => find('.near-where b')?.textContent === city.name);
 
     const near = session().near;
+    // The wheel zoomed about a point a little off the town, which carried the town out of the
+    // window. Drag it back, so that whoever is clicked stands in it and not far out in the country.
+    shell.camera.grab(...shell.camera.toScreen(spot.lon, spot.lat));
+    shell.camera.drag(425, 310, 0);
+    shell.camera.release();
+    await page.frames(3);
     const stage = near.focus!.stage;
     const [sx, sy] = shell.camera.toScreen(spot.lon, spot.lat);
+    expect([Math.round(sx), Math.round(sy)]).toEqual([425, 310]);
     const z = shell.camera.px / ART_PER_DEGREE;
     const on = (w: { x: number; y: number }): [number, number] => [sx + w.x * z, sy + (w.y - 5) * z];
     const walker = stage.walkers.find((w) => {

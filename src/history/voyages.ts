@@ -116,7 +116,8 @@ function crossing(w: World, span: number): void {
     for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
       if (geo.edgeKind[e] < EdgeKind.Sail || w.edgeDays[e] > 1e8) continue;
       const q = geo.edgeTo[e];
-      if (geo.pGroup[q] === geo.pGroup[p] || w.pPop[q] < 1 || w.uses(q, T['ocean-navigation'])) continue;
+      // Islands too small to count as a world of their own (group 0) do not make one half of it.
+      if (!geo.pGroup[p] || !geo.pGroup[q] || geo.pGroup[q] === geo.pGroup[p] || w.pPop[q] < 1 || w.uses(q, T['ocean-navigation'])) continue;
       if (w.roll(SALT_CROSS, p, q) >= span / 25) continue;
       s.firsts.crossing = s.year;
       const rng = w.rng(SALT_EXPLORER, p);
@@ -146,7 +147,7 @@ function settlers(w: World, span: number): void {
     if (!lord) continue;
     const home = lord.capital;
     let budget = left.get(lord.id);
-    if (budget === undefined) budget = Math.min(span * 0.0015 * lord.pop, w.pPop[home] * 0.2);
+    if (budget === undefined) budget = Math.min(span * 0.003 * lord.pop, w.pPop[home] * 0.2);
     if (budget < 1) continue;
     carry(w, home, p);
     const room = clamp(1 - w.pPop[p] / Math.max(1, w.pK[p]), 0, 1);
@@ -214,7 +215,9 @@ function bondage(w: World, span: number): void {
   const source = (p: number): number => {
     if (!geo.pCoast[p] || geo.pTemp[p] < 18 || want.has(p) || w.pPop[p] < 4 * geo.pArea[p]) return 0;
     const pol = w.polity(w.owner[p]);
-    if (pol && (pol.government === 'colony' || pol.pop > 0.01 * s.worldPop || pol.forced || w.uses(p, T.gunpowder))) return 0;
+    if (pol && (pol.government === 'colony' || pol.pop > 0.01 * s.worldPop || pol.forced)) return 0;
+    // Guns were often what captives were traded for. A schooled people is another matter.
+    if (w.literacy[p] > 0.2) return 0;
     if (bits(w.everHit[p]) < seasoned - 2) return 0;
     return w.pPop[p];
   };
@@ -264,7 +267,8 @@ function exchange(w: World): void {
   for (let p = 0; p < geo.P; p++) wild[geo.pGroup[p]] |= geo.pWildCrops[p];
   for (let p = 0; p < geo.P; p++) {
     const strange = w.crops[p] & ~wild[geo.pGroup[p]];
-    if (!strange || w.pPop[p] < 2000 || !w.uses(p, T.farming)) continue;
+    // The wild plants of all small islands are lumped together, so nothing there is known to be strange.
+    if (!geo.pGroup[p] || !wild[geo.pGroup[p]] || !strange || w.pPop[p] < 2000 || !w.uses(p, T.farming)) continue;
     const k = 31 - Math.clz32(strange & -strange);
     s.firsts.exchange = s.year;
     w.log('farming', 2, `Farmers${w.whereabouts(p) || ` around ${w.placeName(p)}`} plant ${CROPS[k]}, a crop from the far side of the ocean. Plants, animals and sicknesses now pass between the two halves of the world.`, w.cellOfProvince(p));
