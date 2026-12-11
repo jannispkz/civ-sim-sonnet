@@ -1,11 +1,12 @@
 import { mix, roll } from '../shared/rng.ts';
-import { paintFigure, paintProp, room } from './art.ts';
+import { paintFigure, paintProp, room, type Wear } from './art.ts';
 import type { Walker } from './day.ts';
 import { type Brush, line, oval, poly, rect } from './draw.ts';
 import type { Point } from './layout.ts';
+import { eraOf } from './family.ts';
 import { ageAt, type Life } from './lives.ts';
 import { Movers, plume } from './movingArt.ts';
-import type { Ground, Prop, Weather } from './place.ts';
+import { GRAVEYARD, type Ground, type Prop, type Weather } from './place.ts';
 import { canvas, frozenOver, palette, type Patch, paintPatch, snowy } from './terrain.ts';
 
 export interface Slice {
@@ -35,7 +36,22 @@ const still = new Set(['tree', 'rock', 'grave', 'yard', 'field', 'lamp', 'cart',
 const LASTING = 1.1;
 
 /** Room a drawing needs either side of its spot and above it. */
+function wearOf(ground: Ground, w: Walker): Wear | undefined {
+  if (!w.dress && !w.frail) return undefined;
+  const era = eraOf(ground.place), formal = era === 'industrial' || era === 'modern';
+  const stoop = w.frail;
+  if (w.dress === 'mourning') {
+    // White is the colour of mourning in some lands, and undyed cloth or ash before there was black dye.
+    const coat = era === 'future' ? '#46586f' : ground.style.family === 'eaves' && !formal ? '#eceade' : formal ? '#2b2a30' : '#5f564c';
+    return { coat, stoop };
+  }
+  if (w.dress === 'bride') return formal || era === 'future' ? { coat: '#f6f1e4', veil: true, stoop } : { coat: '#b3362e', flowers: true, stoop };
+  if (w.dress === 'groom') return formal ? { coat: '#2f333c', flowers: true, stoop } : { coat: '#23707a', flowers: true, stoop };
+  return w.dress === 'guest' ? { flowers: w.p.female, stoop } : { stoop };
+}
+
 function margin(p: Prop): [number, number] {
+  if (p.label === 'ground') return [GRAVEYARD * 32 + 4, 8];
   switch (p.kind) {
     case 'arcology':
       return [100, 260];
@@ -69,7 +85,7 @@ function bake(ground: Ground, weather: Weather, group: Prop[], swap?: { prop: Pr
     x = Math.min(x, q.x - side);
     r = Math.max(r, q.x + side);
     y = Math.min(y, q.y - up);
-    b = Math.max(b, q.y + (p.kind === 'platform' || p.kind === 'landmark' || p.kind === 'arcology' || p.kind === 'pad' ? 60 : 36));
+    b = Math.max(b, q.y + (p.kind === 'platform' || p.kind === 'landmark' || p.kind === 'arcology' || p.kind === 'pad' ? 60 : p.label === 'ground' ? GRAVEYARD * 32 + 4 : 36));
   }
   x = Math.floor(x);
   y = Math.floor(y);
@@ -165,7 +181,7 @@ export class TownArt {
   private groups = new Map<number, Group>();
   private motions: Motion[] = [];
   private atlas!: HTMLCanvasElement;
-  private costumes = new WeakMap<Walker, Uint16Array>();
+  private costumes = new WeakMap<Walker, { look: string; poses: Uint16Array }>();
   private slots = new Map<string, number>();
   private dress = '';
   /** Figures still to be painted before the next frame: a crowd seen for the first time dresses over a few. */
@@ -219,7 +235,7 @@ export class TownArt {
     if (before?.dress === dress) {
       this.atlas = before.atlas;
       this.slots = before.slots;
-    } else this.atlas = canvas(1024, 1800);
+    } else this.atlas = canvas(1024, 2304);
     this.time = before?.time ?? 0;
 
     if (before && before.ground !== ground && !quiet) {
@@ -305,7 +321,7 @@ export class TownArt {
   pick(walkers: Walker[], x: number, y: number, z: number) {
     let dist = Math.max(7, 15 / z) ** 2, chosen: Walker | undefined;
     for (const w of walkers) {
-      if (w.indoors) continue;
+      if (w.indoors || w.gone) continue;
       const d = (x - w.x) ** 2 + (y - w.y + 5) ** 2;
       if (d < dist) {
         dist = d;
@@ -315,20 +331,20 @@ export class TownArt {
     return chosen;
   }
   private drawFigure(c: Brush, w: Walker, minute: number, selected: boolean, now = selected) {
-    const kind = w.plan[w.index].kind;
-    const mode = kind === 'travel' ? 'walk' : kind === 'work' ? 'work' : kind === 'sleep' ? 'sleep' : 'rest';
+    const { kind, abed } = w.plan[w.index];
+    const mode = abed || kind === 'sleep' ? 'sleep' : kind === 'travel' ? 'walk' : kind === 'work' ? 'work' : 'rest';
     const frame = mode === 'walk' || mode === 'work' ? Math.floor(minute * (mode === 'walk' ? 3 : .65) + w.phase) % 2 : 0;
     const pose = mode === 'walk' ? frame : mode === 'work' ? 2 + frame : mode === 'rest' ? 4 : 5;
-    let poses = this.costumes.get(w);
-    if (!poses) {
-      poses = new Uint16Array(6);
-      this.costumes.set(w, poses);
-    }
+    const look = (w.dress ?? '') + (w.frail ? '.frail' : '');
+    let costume = this.costumes.get(w);
+    if (costume?.look !== look) this.costumes.set(w, costume = { look, poses: new Uint16Array(6) });
+    const poses = costume.poses;
     let slot = poses[pose];
     if (!slot) {
-      const variant = w.p.key % 36, child = ageAt(w.p, this.ground.place.year) < 13;
+      // Those dressed for the day differ only in face and hair, which keeps the wardrobe small.
+      const variant = w.p.key % (w.dress ? 6 : 36), child = ageAt(w.p, this.ground.place.year) < 13;
       const tool = kind === 'work' || kind === 'travel' ? w.work.tool : 'none';
-      const id = [variant, pose, child, w.p.female, tool].join('.');
+      const id = [variant, pose, child, w.p.female, tool, look].join('.');
       slot = this.slots.get(id) ?? 0;
       if (!slot) {
         if (!now && this.tailor-- <= 0) return;
@@ -336,7 +352,7 @@ export class TownArt {
         this.slots.set(id, slot);
         const brush = this.atlas.getContext('2d')!;
         brush.setTransform(1, 0, 0, 1, (slot % 64) * 16 + 6, (slot >> 6) * 18 + 15);
-        paintFigure(brush, variant, tool, mode, frame, child, w.p.female, this.ground.modern, this.ground.style);
+        paintFigure(brush, variant, tool, mode, frame, child, w.p.female, this.ground.modern, this.ground.style, wearOf(this.ground, w));
         if (this.ground.future.has('neural-links') && variant % 2 === 0 && mode !== 'sleep') rect(brush, '#7ff6ff', 0, child ? -12 : -15, 2, 1);
       }
       poses[pose] = slot;
@@ -561,7 +577,7 @@ export class TownArt {
       const w = walkers[i];
       if (w.x < x0 - 7 || w.x > x1 + 7 || w.y < y0 - 3 || w.y > y1 + 15) continue;
       this.inView++;
-      if (w.indoors && w !== selected) continue;
+      if ((w.indoors || w.gone) && w !== selected) continue;
       this.drawn++;
       const b = bucket(w.depth);
       this.next[i] = this.heads[b];
@@ -609,6 +625,11 @@ export class TownArt {
     c.translate(Math.round(at.x), Math.round(at.y));
     paintProp(c, this.ground, { kind: 'grave', u: 0, v: 0, key: grave.key, variant: 0 }, this.weather);
     c.restore();
+    this.mark(c, at);
+  }
+
+  /** The ring and pointer that pick out the followed one where they are not up and about. */
+  mark(c: Brush, at: { x: number; y: number }) {
     c.strokeStyle = '#f9dda0';
     c.lineWidth = 1.3;
     c.beginPath();
@@ -675,13 +696,26 @@ export class TownArt {
         set();
         laid = true;
       }
-      if (w.plan[w.index].kind === 'sleep') rect(c, '#b99d6e', w.x - 5, w.y - 3, 11, 4);
+      const { kind: doing, abed } = w.plan[w.index];
+      if (abed) {
+        // The sick lie on the bed under a blanket, with their head on the pillow.
+        rect(c, '#e9e1c8', w.x, w.y - 6, 6, 4);
+        this.drawFigure(c, w, minute, false, true);
+        rect(c, '#a8604a', w.x - 7, w.y - 3, 8, 4);
+        continue;
+      }
+      if (doing === 'sleep') rect(c, '#b99d6e', w.x - 5, w.y - 3, 11, 4);
       if (ageAt(w.p, this.ground.place.year) < 1) this.bundle(c, w);
       else this.drawFigure(c, w, minute, false, true);
     }
     if (!laid) set();
     // Night falls indoors too, though the household keeps a light.
     if (night > 0) poly(c, `rgba(27, 39, 66, ${night * 0.4})`, at.x, at.y + 3, at.x - 35, at.y - 14, at.x - 2, at.y - 31, at.x + 33, at.y - 13);
+  }
+
+  /** One of the company of the followed one, over whatever stands in front. */
+  drawOver(c: Brush, w: Walker, minute: number) {
+    this.drawFigure(c, w, minute, false, true);
   }
 
   /** The followed person, marked out over everything round them. */

@@ -3,10 +3,13 @@ import { mix, roll } from '../shared/rng.ts';
 import { Clan, household, seatAt } from './family.ts';
 import { ageAt, type Families, type Life } from './lives.ts';
 import { dryLine } from './layout.ts';
+import { door, doorstep, occasions, type Rite } from './occasions.ts';
 import type { Ground, Point, Weather } from './place.ts';
 import type { CultureInfo } from '../shared/world.ts';
 import { occupation, type Work } from './work.ts';
 
+/** Where the bed stands in the opened room. */
+const BED = { x: -12, y: -14 };
 export const clock = (minute: number) => String(Math.floor(minute / 60) % 24).padStart(2, '0') + ':' + String(Math.floor(minute % 60)).padStart(2, '0');
 export type Action = 'sleep' | 'meal' | 'travel' | 'work' | 'social' | 'rest';
 export interface Hour {
@@ -17,6 +20,12 @@ export interface Hour {
   kind: Action;
   at: Point;
   ride?: 'rail' | 'car';
+  /** Too ill, or too far into labour, to be anywhere but in bed. */
+  abed?: boolean;
+  /** The procession or ceremony this hour is part of. */
+  rite?: Rite;
+  /** The new grave this hour is spent beside. */
+  grave?: Point;
 }
 export interface Walker {
   p: Life;
@@ -38,16 +47,15 @@ export interface Walker {
   clan: Clan;
   /** Their place at the table while their household is the one on show. */
   seat?: number;
+  /** What they have put on for the day, and whether age or sickness has them stooped over a stick. */
+  dress?: 'mourning' | 'bride' | 'groom' | 'guest';
+  frail?: boolean;
+  /** Dead by the date on show, and so no longer in the streets. */
+  gone?: boolean;
   /** The street route of the journey under way: points and the distance walked to reach each. */
   path?: { of: Hour; ground: Ground; points: number[] };
 }
 
-function doorstep(ground: Ground, p: Point, key: number, spread = 0.6): Point {
-  const at = { u: p.u + (roll(key, 1) - 0.5) * spread, v: p.v + (roll(key, 2) - 0.5) * spread };
-  return ground.depth(at.u, at.v) < -0.5 && dryLine((u, v) => ground.depth(u, v), at, p) ? at : p;
-}
-/** The door of a household, the same for all who live behind it. */
-const door = (ground: Ground, house: number) => doorstep(ground, ground.site('home', house), house, 0.7);
 export function resident(p: Life, families: Families, ground: Ground, weather: Weather, culture: CultureInfo = ground.place.culture): Walker {
   const work = occupation(p, ground.place);
   const house = families.homeKey(p, ground.place.year);
@@ -300,6 +308,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     home,
   );
   add(Math.min(1415, finish + (industrial ? 300 : 250)), 'Sleeping', 'Rest restores energy for tomorrow.', 'The house is quiet.', 'sleep', home);
+  occasions(w, ground, date);
   // The smallest have no thoughts of chores, trains or old stories.
   if (young) for (const h of w.plan) h.thought = sick && h.kind !== 'sleep' ? 'I want to be held.' : INFANT[h.kind];
   w.index = 0;
@@ -321,7 +330,7 @@ export function illYear(p: Life, year: number) {
 }
 
 /** The way along the streets, as flat triples of u, v and distance so far. */
-function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
+export function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
   const paths = ground.paths;
   const points = [from.u, from.v, 0];
   const push = (u: number, v: number) => {
@@ -341,6 +350,38 @@ function streetPath(from: Point, to: Point, ground: Ground, drift: number) {
   }
   push(to.u, to.v);
   return points;
+}
+
+/** Where one is, a share of the way along such a way. */
+export function along(points: readonly number[], share: number): Point {
+  const s = share * points[points.length - 1];
+  let n = 3;
+  while (n < points.length - 3 && points[n + 2] < s) n += 3;
+  const span = points[n + 2] - points[n - 1];
+  const f = span > 0 ? Math.max(0, Math.min(1, (s - points[n - 1]) / span)) : 1;
+  return { u: points[n - 3] + (points[n] - points[n - 3]) * f, v: points[n - 2] + (points[n + 1] - points[n - 2]) * f };
+}
+
+const processions = new WeakMap<Rite, number[]>();
+/** The one way a procession takes, from the house to where it is bound. */
+export function processionOf(ground: Ground, rite: Rite) {
+  let found = processions.get(rite);
+  if (!found) processions.set(rite, found = streetPath(rite.from, rite.at, ground, 0));
+  return found;
+}
+/**
+ * Where one walks in a procession: behind the bier, or behind the couple, a little to one side. They
+ * fall into line as they leave the house and break ranks as they arrive.
+ */
+function inProcession(w: Walker, ground: Ground, hour: Hour, from: Point, share: number): Point {
+  const points = processionOf(ground, hour.rite!), long = points[points.length - 1] || 1;
+  const leads = w.dress === 'bride' || w.dress === 'groom';
+  const back = leads ? 0 : 0.5 + roll(w.p.key, 331) * 2.2;
+  const side = leads ? (w.dress === 'bride' ? 0.18 : -0.18) : (roll(w.p.key, 332) - 0.5) * 0.5;
+  const line = along(points, Math.max(0, share * long - back * Math.min(1, (1 - share) * 5)) / long);
+  const joining = Math.max(0, 1 - share / 0.08), leaving = Math.max(0, (share - 0.9) / 0.1);
+  const mix = (a: number, b: number, c: number) => a + (b - a) * joining + (c - a) * leaving;
+  return { u: mix(line.u + side, from.u, hour.at.u), v: mix(line.v - side, from.v, hour.at.v) };
 }
 
 // Each doorway connects to a street. Trips follow those streets in order, even at fast speed.
@@ -366,14 +407,8 @@ export function position(w: Walker, minute: number, ground: Ground) {
     ({ u, v } = ground.rail(from + (ground.railAt(to) - from) * f));
   } else if (current.kind === 'travel' && i > 0) {
     if (w.path?.of !== current || w.path.ground !== ground) w.path = { of: current, ground, points: streetPath(plan[i - 1].at, to, ground, w.phase) };
-    const points = w.path.points;
-    const s = (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start) * points[points.length - 1];
-    let n = 3;
-    while (n < points.length - 3 && points[n + 2] < s) n += 3;
-    const span = points[n + 2] - points[n - 1];
-    const f = span > 0 ? Math.max(0, Math.min(1, (s - points[n - 1]) / span)) : 1;
-    u = points[n - 3] + (points[n] - points[n - 3]) * f;
-    v = points[n - 2] + (points[n + 1] - points[n - 2]) * f;
+    ({ u, v } = along(w.path.points, (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start)));
+    if (current.rite) ({ u, v } = inProcession(w, ground, current, plan[i - 1].at, (minute - current.start) / ((plan[i + 1]?.start ?? 1440) - current.start)));
   } else if (current.kind !== 'sleep') {
     const phase = minute * 0.07 + w.phase;
     const spread = current.kind === 'work' ? 0.31 : 0.13;
@@ -385,7 +420,7 @@ export function position(w: Walker, minute: number, ground: Ground) {
   if (room) ({ u, v } = room);
   const pos = ground.project(u, v);
   if (room) {
-    const seat = seatAt(w.seat!);
+    const seat = current.abed ? BED : seatAt(w.seat!);
     pos.x += seat.x;
     pos.y += seat.y;
   }
@@ -402,7 +437,11 @@ export function needs(w: Walker, minute: number) {
   const wake = w.plan[1].start;
   return {
     Food: Math.max(10, Math.round(99 - (minute - meal) * 0.17)),
-    Energy: current.kind === 'sleep'
+    Energy: current.abed
+      ? 12
+      : w.frail
+      ? Math.max(12, Math.round(52 - (minute - wake) / 20))
+      : current.kind === 'sleep'
       ? Math.min(99, 40 + Math.round((minute - w.plan.at(-1)!.start + 1440) % 1440 * .14))
       : Math.max(12, Math.round(97 - (minute - wake) / 14)),
     Company: current.kind === 'social' || current.kind === 'meal' ? 96 : 56 + w.p.key % 28,

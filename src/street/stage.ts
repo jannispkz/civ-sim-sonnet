@@ -5,6 +5,7 @@ import type { ActRecord, Battle, ChronicleEvent, PlaceContext, WorldSnapshot } f
 import { planDay, resident, type Walker } from './day.ts';
 import { household } from './family.ts';
 import { deadAt, Families, type Life, livesAt, whereAt } from './lives.ts';
+import { gatherings } from './occasions.ts';
 import type { Ordeal } from './ordeal.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
@@ -19,6 +20,8 @@ export class Stage {
   day = 0;
   rate = 1;
   selected: Life | undefined;
+  /** A day and hour the card has asked to be shown, until the view has gone there. */
+  skip?: { date: number; minute: number };
   weather: Weather;
   /** The war the town is in just now, as it is seen and heard (see `siege.ts`). */
   war: Siege | null = null;
@@ -27,6 +30,7 @@ export class Stage {
   private choice = 0;
   /** The day everyone's plans are for, counted from the town's own. */
   private planned = 0;
+  private shown?: { count: number; of: ReturnType<typeof gatherings> };
 
   constructor(
     readonly place: PlaceContext,
@@ -81,6 +85,16 @@ export class Stage {
     for (const w of this.walkers) planDay(w, this.ground, this.weather);
     this.gather();
   }
+  /** Asks for the day on which `moment` falls, at an hour of it. */
+  jumpTo(moment: number, minute: number) {
+    const days = yearDays(this.place.year);
+    this.skip = { date: this.place.year + Math.ceil((moment - this.place.year) * days) / days, minute };
+  }
+  /** The processions, ceremonies and new graves of the day on show. */
+  gatherings() {
+    if (this.shown?.count !== this.walkers.length) this.shown = { count: this.walkers.length, of: gatherings(this.walkers) };
+    return this.shown.of;
+  }
   /** The date on show, in years. It can sit a little before or after the year history has reached. */
   get date() {
     return this.place.year + this.day / yearDays(this.place.year);
@@ -102,6 +116,7 @@ export class Stage {
    * round one table. The town holds no more people for it: strangers make room.
    */
   gather() {
+    this.shown = undefined;
     for (const w of this.walkers) w.seat = undefined;
     const p = this.selected;
     if (!p || !this.walkers.length) return;

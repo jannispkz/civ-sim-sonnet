@@ -22,7 +22,10 @@ import { position, type Walker } from './day.ts';
 import { Disasters, type Doom, isDoom, lands, Waters } from './disaster.ts';
 import { Field } from './field.ts';
 import { PLAN_NAMES } from './layout.ts';
+import { today } from './family.ts';
 import { deadAt, Families, type Life, livesAt, roadOf, serving, whereAt } from './lives.ts';
+import { buried, funeralRite, type Rite } from './occasions.ts';
+import { bierAt, riteVeil, showProcession } from './riteArt.ts';
 import type { Service } from './muster.ts';
 import { enrol, fellIn, ordain, sideOf } from './ranks.ts';
 import type { Battlefield } from './battle.ts';
@@ -786,6 +789,16 @@ export class NearView {
     this.emit();
   }
 
+  private burying?: { id: string; stage: Stage; rite: Rite };
+
+  /** The burial of the followed one, on the day they are carried out. */
+  private burialIn(stage: Stage): Rite | null {
+    const p = this.following?.p;
+    if (!p || p.death === null || !today(p.death, stage.weather.when) || !buried(p) || livesAt(p, p.death) !== stage.place.cell) return null;
+    if (this.burying?.id !== p.id || this.burying.stage !== stage) this.burying = { id: p.id, stage, rite: funeralRite(stage.families, stage.ground, p) };
+    return this.burying.rite;
+  }
+
   /** Where the followed person, or their grave, is on the map. */
   private whereabouts(town: Town): Spot | null {
     const stage = town.stage, p = this.following?.p;
@@ -793,7 +806,9 @@ export class NearView {
     const front = this.front();
     if (front) return front.spot;
     if (deadAt(p, this.date)) {
-      const at = town.art?.burial(p);
+      const rite = this.burialIn(stage);
+      const bier = rite && this.minute < rite.ends ? bierAt(stage.ground, rite, this.minute) : null;
+      const at = bier ? stage.ground.project(bier.u, bier.v) : town.art?.burial(p);
       return at ? fromArt(town.spot, at.x, at.y - 6) : town.spot;
     }
     const w = stage.people.get(p.id);
@@ -1026,6 +1041,14 @@ export class NearView {
       return;
     }
     if (this.target) return;
+    const skip = this.following?.stage.skip;
+    if (skip) {
+      this.following!.stage.skip = undefined;
+      this.date = Math.max(this.date, skip.date);
+      this.minute = skip.minute;
+      this.newDay(true);
+      this.find();
+    }
     const speed = this.speed;
     // Back from years racing by, people still have the plans of the day they were left on.
     if (!speed.years) {
@@ -1572,6 +1595,14 @@ export class NearView {
         lit.push({ spot: town.spot, art: war });
       }
       if (other) veils.push(other);
+      if (near && !harm) {
+        // The day's weddings and burials, and the burial of the followed one whoever is there to walk in it.
+        const { rites, graves } = stage.gatherings();
+        const own = following?.cell === town.cell ? this.burialIn(stage) : null;
+        const all = own ? [...rites.filter((r) => r.kind !== 'funeral' || r.key !== own.key), own] : rites;
+        const gathered = riteVeil(stage.ground, all, graves, this.minute);
+        if (gathered) veils.push(gathered);
+      }
       town.art!.draw(c, seen, walkers, this.minute, selected, dt, calm, stage.weather, veils);
     }
     for (const field of open) drawField(field);
@@ -1628,7 +1659,14 @@ export class NearView {
         place(town);
         c.globalAlpha = 1;
         const w = town.stage!.people.get(following.p.id);
-        if (deadAt(following.p, this.date)) town.art!.drawGrave(c, following.p);
+        const dead = deadAt(following.p, this.date);
+        const own = dead ? this.burialIn(town.stage!) : null;
+        // A procession they walk in, or are carried in, is shown whole.
+        const rite = dead ? (own && this.minute < own.ends ? own : null) : w?.plan[w.index].kind === 'travel' ? w.plan[w.index].rite : null;
+        const others = town.stage!.walkers.filter((o) => o !== w);
+        const bier = rite ? showProcession(c, town.stage!.ground, rite, this.minute, others, (o) => town.art!.drawOver(c, o, this.minute)) : null;
+        if (dead && bier) town.art!.mark(c, bier);
+        else if (dead) town.art!.drawGrave(c, following.p);
         else if (w) town.art!.drawChosen(c, w, this.minute, town.stage!.housemates(), night);
       }
     }
