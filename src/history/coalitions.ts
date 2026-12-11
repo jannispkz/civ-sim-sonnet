@@ -37,7 +37,10 @@ export interface Answer {
  */
 export function callAllies(w: World, war: War, a: Polity, b: Polity): Answer {
   const answer: Answer = { defenders: [], attackers: [], failed: [] };
-  if (!w.s.ties?.length) return answer;
+  // The map is only looked over for a war that has someone to call.
+  const ours = friendsOf(w, a.id);
+  const theirs = friendsOf(w, b.id);
+  if (!ours.length && !theirs.length) return answer;
   const court = new Court(w);
   const camps = blocsOf(w);
   const shielded = (pol: Polity) => pol.nuclear || (w.polity(camps.get(pol.id) ?? 0)?.nuclear ?? false);
@@ -50,7 +53,7 @@ export function callAllies(w: World, war: War, a: Polity, b: Polity): Answer {
     side.push(friend);
   };
 
-  for (const friend of friendsOf(w, b.id)) {
+  for (const friend of theirs) {
     if (answer.defenders.length >= HELPERS) break;
     if (!free(friend, a) || !reaches(friend, b)) continue;
     const tie = tieBetween(w, friend.id, b.id);
