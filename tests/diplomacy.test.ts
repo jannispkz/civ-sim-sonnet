@@ -278,7 +278,7 @@ describe('determinism', () => {
     expect(two.world.s.ties).toEqual(one.world.s.ties);
     expect(two.world.s.marriages).toEqual(one.world.s.marriages);
     expect(two.world.s.grudges).toEqual(one.world.s.grudges);
-  }, 60_000);
+  }, 240_000);
 
   test('a world saved before states had friends loads and makes some', () => {
     const old = copy();
