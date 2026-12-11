@@ -84,6 +84,8 @@ export interface Prop extends Point {
   charred?: boolean;
 }
 export interface Weather {
+  /** The date this day is, in years. */
+  when: number;
   season: string;
   sky: string;
   dawn: number;
@@ -119,6 +121,7 @@ export function conditions(place: PlaceContext, earth: Earth, offset = 0): Weath
   const damp = roll(key, place.cell, day, 4) < Math.min(0.65, earth.rain[place.cell] / 3600);
   const sky = damp ? (temperature < 1 ? 'Snow' : 'Rain') : roll(key, place.cell, day, 5) < 0.27 ? 'Cloudy' : 'Clear';
   return {
+    when: place.year + offset / yearDays(place.year),
     season,
     sky,
     temperature,
@@ -189,6 +192,9 @@ export function pastOf(events: readonly ChronicleEvent[], cell: number, year: nu
 const LATER = ['robotics', 'gene-medicine', 'maglev', 'rockets', 'vertical-farming', 'fusion', 'climate-engineering', 'arcologies', 'sea-cities', 'neural-links', 'space-colonies'] as const;
 export type Later = (typeof LATER)[number];
 
+/** What has a roof that can be lifted to look inside. */
+const ROOFED: ReadonlySet<Building> = new Set<Building>(['tent', 'adobe', 'hut', 'cottage', 'villa', 'shack', 'terrace', 'apartment', 'tower', 'office', 'school', 'hospital', 'factory', 'hall', 'palace', 'mine']);
+
 export class Ground {
   readonly key: number;
   readonly biome: number;
@@ -226,6 +232,7 @@ export class Ground {
   /** Places along the railway where one can board. */
   stops: number[] = [];
   private cleared: { u: number; v: number; r: number }[] = [];
+  private opened = new WeakMap<Point, Prop | null>();
 
   /** `spot` is where the town stands on the map. Then the countryside round it is the map's own. */
   constructor(readonly place: PlaceContext, readonly earth: Earth, readonly past: Past = { reach: 0, burned: false }, readonly spot?: Spot) {
@@ -316,6 +323,24 @@ export class Ground {
       if (at < list.length) return list[at];
     }
     return list[key % list.length];
+  }
+  /** The building a doorstep belongs to, or null where there is none to open. */
+  houseAt(door: Point): Prop | null {
+    let found = this.opened.get(door);
+    if (found === undefined) {
+      found = null;
+      let near = Infinity;
+      for (const p of this.props) {
+        if (p.drowned || !ROOFED.has(p.kind)) continue;
+        const d = Math.hypot(p.u - door.u, p.v - door.v);
+        if (d < near) {
+          near = d;
+          found = p;
+        }
+      }
+      this.opened.set(door, found);
+    }
+    return found;
   }
   /** The railway runs straight through, along the shore or the valley. */
   rail(t: number): Point {

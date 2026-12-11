@@ -18,7 +18,7 @@ import { mix, roll } from '../shared/rng.ts';
 import type { Register } from '../shared/street.ts';
 import type { Act, ActRecord, Battle, ActResult, CityInfo, FateKind, HistoryClient, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 import { Countryside, type Sprawl } from './countryside.ts';
-import { planDay, position, type Walker } from './day.ts';
+import { position, type Walker } from './day.ts';
 import { Disasters, type Doom, isDoom, lands, Waters } from './disaster.ts';
 import { Field } from './field.ts';
 import { PLAN_NAMES } from './layout.ts';
@@ -1010,10 +1010,9 @@ export class NearView {
     for (const town of this.towns.values()) {
       const stage = town.stage;
       if (!stage) continue;
-      const day = stage.weather.day;
       stage.date = this.date;
+      if (plans) stage.dawn();
       stage.look();
-      if (plans && stage.weather.day !== day) for (const w of stage.walkers) planDay(w, stage.ground, stage.weather);
     }
   }
 
@@ -1028,6 +1027,14 @@ export class NearView {
     }
     if (this.target) return;
     const speed = this.speed;
+    // Back from years racing by, people still have the plans of the day they were left on.
+    if (!speed.years) {
+      for (const town of this.towns.values()) {
+        if (!town.stage) continue;
+        town.stage.date = this.date;
+        town.stage.dawn();
+      }
+    }
     if (speed.years) {
       const world = history.status.year;
       const before = this.date;
@@ -1297,9 +1304,7 @@ export class NearView {
     yield* stage.populate();
     if (!town.stage) this.date = Math.max(this.date, history.status.year);
     stage.date = Math.max(place.year, this.date);
-    const day = stage.weather.day;
-    stage.look();
-    if (stage.weather.day !== day) for (const w of stage.walkers) planDay(w, stage.ground, stage.weather);
+    stage.dawn();
     for (const w of stage.walkers) position(w, this.minute, stage.ground);
     yield;
     const land = landAt(earth, this.host.shown(), spot.lon, spot.lat);
@@ -1624,7 +1629,7 @@ export class NearView {
         c.globalAlpha = 1;
         const w = town.stage!.people.get(following.p.id);
         if (deadAt(following.p, this.date)) town.art!.drawGrave(c, following.p);
-        else if (w) town.art!.drawChosen(c, w, this.minute);
+        else if (w) town.art!.drawChosen(c, w, this.minute, town.stage!.housemates(), night);
       }
     }
     c.setTransform(1, 0, 0, 1, 0, 0);

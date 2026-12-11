@@ -1,8 +1,10 @@
 import { FATES, SICK_SHARE } from '../shared/acts.ts';
 import { mix, roll } from '../shared/rng.ts';
+import { Clan, household, seatAt } from './family.ts';
 import { ageAt, type Families, type Life } from './lives.ts';
 import { dryLine } from './layout.ts';
 import type { Ground, Point, Weather } from './place.ts';
+import type { CultureInfo } from '../shared/world.ts';
 import { occupation, type Work } from './work.ts';
 
 export const clock = (minute: number) => String(Math.floor(minute / 60) % 24).padStart(2, '0') + ':' + String(Math.floor(minute % 60)).padStart(2, '0');
@@ -31,6 +33,11 @@ export interface Walker {
   depth: number;
   indoors: boolean;
   ride?: 'rail' | 'car';
+  /** The home they share with the rest of their household, and their family. */
+  house: number;
+  clan: Clan;
+  /** Their place at the table while their household is the one on show. */
+  seat?: number;
   /** The street route of the journey under way: points and the distance walked to reach each. */
   path?: { of: Hour; ground: Ground; points: number[] };
 }
@@ -39,14 +46,16 @@ function doorstep(ground: Ground, p: Point, key: number, spread = 0.6): Point {
   const at = { u: p.u + (roll(key, 1) - 0.5) * spread, v: p.v + (roll(key, 2) - 0.5) * spread };
   return ground.depth(at.u, at.v) < -0.5 && dryLine((u, v) => ground.depth(u, v), at, p) ? at : p;
 }
-export function resident(p: Life, families: Families, ground: Ground, weather: Weather): Walker {
+/** The door of a household, the same for all who live behind it. */
+const door = (ground: Ground, house: number) => doorstep(ground, ground.site('home', house), house, 0.7);
+export function resident(p: Life, families: Families, ground: Ground, weather: Weather, culture: CultureInfo = ground.place.culture): Walker {
   const work = occupation(p, ground.place);
-  const homeKey = families.homeKey(p, ground.place.year);
-  const home = doorstep(ground, ground.site('home', homeKey), p.key, 0.7);
+  const house = families.homeKey(p, ground.place.year);
+  const home = door(ground, house);
   const yard = ground.site(work.site, mix(p.key, 99));
   const open = ['field', 'wild', 'square', 'water', 'dock', 'market', 'pen'].includes(work.site);
   const job = work.site === 'home' ? home : doorstep(ground, yard, p.key, open ? (work.site === 'dock' ? 1.5 : 2.6) : .95);
-  const walker = { p, work, home, job, plan: [], index: 0, phase: roll(p.key, 33) * 6.28, x: 0, y: 0, u: 0, v: 0, depth: 0, indoors: false };
+  const walker = { p, work, home, job, house, clan: new Clan(families, culture), plan: [], index: 0, phase: roll(p.key, 33) * 6.28, x: 0, y: 0, u: 0, v: 0, depth: 0, indoors: false };
   planDay(walker, ground, weather);
   return walker;
 }
@@ -60,12 +69,25 @@ const INFANT: Record<Action, string> = {
   social: 'All the faces I know are here.',
 };
 export function planDay(w: Walker, ground: Ground, weather: Weather) {
-  const { p, work, home, job } = w;
+  const { p, work, clan } = w;
   const place = ground.place;
+  const date = weather.when;
   const salt = mix(p.key, weather.day);
+  // Marrying takes them to another door.
+  const house = clan.families.homeKey(p, date);
+  if (house !== w.house) {
+    const moved = door(ground, house);
+    if (w.job === w.home) w.job = moved;
+    w.home = moved;
+    w.house = house;
+  }
+  const { home, job } = w;
+  // Those under one roof rise, eat and lie down together.
+  const hearth = mix(house, weather.day);
+  const mates = household(clan.families, p, clan.around(p, date), date);
   const dawn = Math.max(270, Math.min(500, weather.dawn));
   const industrial = ground.industrial || ground.modern;
-  const shift = Math.round((roll(p.key, Math.floor(p.born), 54) - 0.44) * (industrial ? 200 : 106) + (roll(salt, 2) - .5) * 22);
+  const shift = Math.round((roll(house, 54) - 0.44) * (industrial ? 200 : 106) + (roll(hearth, 2) - .5) * 22);
   const wake = Math.round((industrial ? 370 : dawn) + shift);
   let start = wake + 96;
   const lunch = Math.max(start + 100, 715 + shift);
@@ -81,13 +103,14 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const playing = work.title === 'Child', pupil = work.title === 'Pupil';
   // Elders who stay in, and healers, have nowhere to go of a morning.
   const stays = work.site === 'home';
-  const familyTime = restDay || (place.strife.war && roll(salt, 32) < 0.23);
+  const familyTime = restDay || (place.strife.war && roll(hearth, 32) < 0.23);
+  const alone = !mates.length;
   const market = doorstep(ground, ground.site('market', salt), salt, 1.5);
   const prayer = place.faith && place.faith.kind !== 'secular' && (restDay || roll(salt, 31) < 0.18);
   const gathering = doorstep(ground, ground.site(prayer ? 'shrine' : 'square', salt), salt, 1.6);
   const drives = place.has.car > roll(p.key, 48) && place.transport.road;
   const travel = sheltered || familyTime
-    ? 'Walking with family'
+    ? (alone ? 'Stepping out' : 'Walking with family')
     : stays
     ? 'Seeing to the house'
     : playing
@@ -114,9 +137,9 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const add = (start: number, title: string, why: string, thought: string, kind: Action, at: Point, ride?: Hour['ride']) =>
     w.plan.push({ start, title, why, thought, kind, at, ride });
   w.plan = [];
-  add(0, 'Sleeping', 'The household is resting through the night.', 'The house is quiet.', 'sleep', home);
-  add(wake, 'Washing and waking', 'The household is stirring for the day.', 'I heard somebody else get up first.', 'rest', home);
-  add(wake + 24, 'Sharing breakfast', 'There is a little time to eat together.', 'Save a little for later.', 'meal', home);
+  add(0, 'Sleeping', alone ? 'A night alone under their own roof.' : 'The household is resting through the night.', 'The house is quiet.', 'sleep', home);
+  add(wake, 'Washing and waking', alone ? 'The day begins when they do.' : 'The household is stirring for the day.', alone ? 'Nobody else will fetch the water for me.' : 'I heard somebody else get up first.', 'rest', home);
+  add(wake + 24, alone ? 'Eating breakfast' : 'Sharing breakfast', alone ? 'A bite to eat before the day.' : 'There is a little time to eat together.', 'Save a little for later.', 'meal', home);
   const stops = ground.stops;
   const commute = travel === 'Taking the train' && stops.length > 1;
   if (commute) {
@@ -160,7 +183,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : sick
     ? 'Recovering at home'
     : familyTime
-    ? 'Visiting with family'
+    ? (alone ? 'Taking the day off' : 'Visiting with family')
     : wetWork
     ? 'Mending equipment under cover'
     : work.title === 'Farmer'
@@ -173,7 +196,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : sick
     ? 'Illness has interrupted the usual routine.'
     : familyTime
-    ? 'The household has set aside the day together.'
+    ? (alone ? 'A day with no work in it.' : 'The household has set aside the day together.')
     : wetWork
     ? 'The weather has interrupted work outdoors.'
     : work.why;
@@ -182,7 +205,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : sick
     ? 'A drink of water would help.'
     : familyTime
-    ? (little ? 'I like it when everyone is home.' : 'It has been a while since we sat together.')
+    ? (alone ? 'A slow morning suits me.' : little ? 'I like it when everyone is home.' : 'It has been a while since we sat together.')
     : wetWork
     ? 'At least it is dry in here.'
     : work.thought;
@@ -255,18 +278,25 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   add(
     finish + 82,
     sheltered ? 'Waiting for supper' : 'Returning home',
-    'The household will eat together this evening.',
-    'I wonder who got home first.',
+    alone ? 'Supper waits to be made.' : 'The household will eat together this evening.',
+    alone ? 'It will be good to shut the door.' : 'I wonder who got home first.',
     sheltered ? 'rest' : 'travel',
     home,
   );
-  add(finish + 126, 'Sharing supper', 'Tonight the household shares a meal of ' + meal + '.', 'This tastes better after a long day.', 'meal', home);
+  add(
+    finish + 126,
+    alone ? 'Eating supper' : 'Sharing supper',
+    alone ? 'A meal of ' + meal + ', eaten alone.' : 'Tonight the household shares a meal of ' + meal + '.',
+    alone ? 'It is quiet with only me to eat it.' : 'This tastes better after a long day.',
+    'meal',
+    home,
+  );
   add(
     finish + 180,
-    age < 16 ? 'Listening to a story' : 'Talking with family',
-    'The evening belongs to the household.',
-    age < 16 ? 'I want to hear how it ends.' : 'I remember hearing that story as a child.',
-    'social',
+    alone ? 'Sitting up a while' : age < 16 ? 'Listening to a story' : 'Talking with family',
+    alone ? 'The evening is their own.' : 'The evening belongs to the household.',
+    alone ? 'I could call on a neighbour tomorrow.' : age < 16 ? 'I want to hear how it ends.' : 'I remember hearing that story as a child.',
+    alone ? 'rest' : 'social',
     home,
   );
   add(Math.min(1415, finish + (industrial ? 300 : 250)), 'Sleeping', 'Rest restores energy for tomorrow.', 'The house is quiet.', 'sleep', home);
@@ -350,7 +380,15 @@ export function position(w: Walker, minute: number, ground: Ground) {
     u += Math.sin(phase) * spread;
     v += Math.cos(phase * 0.73) * spread;
   }
+  // The household on show has its places round the table in the opened room.
+  const room = w.seat !== undefined && w.indoors && current.at === w.home ? ground.houseAt(w.home) : null;
+  if (room) ({ u, v } = room);
   const pos = ground.project(u, v);
+  if (room) {
+    const seat = seatAt(w.seat!);
+    pos.x += seat.x;
+    pos.y += seat.y;
+  }
   w.u = u;
   w.v = v;
   w.x = pos.x;

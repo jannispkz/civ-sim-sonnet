@@ -5,6 +5,7 @@ import { Flag } from '../src/shared/earth.ts';
 import { cellAt } from '../src/shared/grid.ts';
 import { type HistoryClient, type PlaceContext, TECHNIQUES } from '../src/shared/world.ts';
 import { planDay, position, type Walker } from '../src/street/day.ts';
+import { household } from '../src/street/family.ts';
 import { exampleHistory, examplePlace, examples } from '../src/street/examples.ts';
 import { ageAt, deadAt, Families, type Life, livesAt } from '../src/street/lives.ts';
 import { conditions, Ground, townLine } from '../src/street/place.ts';
@@ -107,6 +108,7 @@ describe('street history and families', () => {
     const world = JSON.stringify(client.snapshot), save = await client.save(), place = await client.place(examples[1].cell);
     const before = JSON.stringify(place);
     const signatures = [];
+    const seated = new Set<string>();
     for (const watched of [true, false]) {
       const stage = new Stage(place, earth, new StreetRegister(client.seed));
       if (watched) stage.select(stage.interesting()!);
@@ -115,9 +117,15 @@ describe('street history and families', () => {
         stage.tick(.1);
         for (const w of stage.walkers) position(w, stage.minute, stage.ground);
       }
+      if (watched) for (const w of stage.walkers) if (w.seat !== undefined) seated.add(w.p.id);
       signatures.push(stage.walkers.map((w) => [w.p.id, w.p.death, w.x, w.y, w.plan[w.index].title]));
     }
-    expect(signatures[0]).toEqual(signatures[1]);
+    // Following someone brings their family into the streets, strangers make room, and their household
+    // takes its places at home. Nobody else changes.
+    const unwatched = new Map(signatures[1].map((s) => [s[0], s]));
+    const both = signatures[0].filter((s) => unwatched.has(s[0]) && !seated.has(s[0] as string));
+    expect(both.length).toBeGreaterThan(signatures[0].length - 20);
+    expect(both).toEqual(both.map((s) => unwatched.get(s[0])!));
     expect(JSON.stringify(place)).toBe(before);
     expect(JSON.stringify(client.snapshot)).toBe(world);
     expect(await client.save()).toEqual(save);
@@ -334,6 +342,86 @@ describe('work and days that fit the era and the age', () => {
     expect(occupation(loaded.get(woman.id)!, place).title).not.toBe('Soldier');
     loaded = new StreetRegister(place.seed, loaded.serialize());
     expect(occupation(loaded.get(trader.id)!, place).title).toBe('Scribe');
+  });
+});
+
+describe('family at home', () => {
+  const eras = [examplePlace(0), examplePlace(2), examplePlace(4), examplePlace(5)];
+  const at = (w: Walker, kind: string, last = false) => {
+    const found = w.plan.filter((h) => h.kind === kind);
+    return found[last ? found.length - 1 : 0]?.start;
+  };
+
+  test('the followed one\'s household is in the streets, however many of them the town was drawn with', () => {
+    for (const place of eras) {
+      const stage = new Stage(place, earth, new StreetRegister(place.seed));
+      const count = stage.walkers.length;
+      let looked = 0;
+      for (const { p } of stage.walkers.filter((w) => !w.p.notable).slice(0, 60)) {
+        stage.select(p);
+        const kin = stage.families.kin(p, place.culture, place.year);
+        const mates = household(stage.families, p, kin, place.year);
+        expect(stage.housemates().map((w) => w.p.id).sort()).toEqual(mates.map((k) => k.person.id).sort());
+        // Every partner and every parent of a young child is there to be met.
+        for (const k of mates) expect(stage.people.has(k.person.id)).toBe(true);
+        looked += mates.length;
+        expect(stage.walkers.length).toBe(count);
+        expect(stage.people.size).toBe(count);
+      }
+      expect(looked).toBeGreaterThan(40);
+    }
+  });
+
+  test('those under one roof rise, eat and go to bed together, in every season', () => {
+    for (const place of eras) {
+      const stage = new Stage(place, earth, new StreetRegister(place.seed));
+      for (const day of [0, 1, 91, 182, 274]) {
+        const weather = conditions(place, earth, day);
+        const homes = new Map<number, Walker[]>();
+        for (const w of stage.walkers) {
+          planDay(w, stage.ground, weather);
+          homes.set(w.house, [...(homes.get(w.house) ?? []), w]);
+        }
+        let shared = 0;
+        for (const [first, ...rest] of homes.values()) {
+          const supper = (w: Walker) => w.plan.find((h) => /supper$/.test(h.title) && h.kind === 'meal')?.start;
+          for (const other of rest) {
+            expect(other.home).toEqual(first.home);
+            expect(other.plan[1].start).toBe(first.plan[1].start);
+            expect(supper(other)).toBe(supper(first));
+            expect(at(other, 'sleep', true)).toBe(at(first, 'sleep', true));
+            shared++;
+          }
+        }
+        expect(shared).toBeGreaterThan(20);
+      }
+    }
+  });
+
+  test('at supper they sit round one table in the opened house', () => {
+    const place = examplePlace(2), stage = new Stage(place, earth, new StreetRegister(place.seed));
+    const w = stage.walkers.find((w) => !w.p.notable && household(stage.families, w.p, stage.families.kin(w.p, place.culture, place.year), place.year).length >= 2)!;
+    stage.select(w.p);
+    const supper = w.plan.find((h) => h.title === 'Sharing supper')!;
+    const table = [w, ...stage.housemates()];
+    for (const one of table) position(one, supper.start + 5, stage.ground);
+    const house = stage.ground.houseAt(w.home)!;
+    const spot = stage.ground.project(house.u, house.v);
+    for (const one of table) {
+      expect(one.indoors).toBe(true);
+      expect(one.plan[one.index].kind).toBe('meal');
+      expect(Math.hypot(one.x - spot.x, (one.y - spot.y + 13) * 2)).toBeLessThan(30);
+    }
+    expect(new Set(table.map((one) => one.x + ',' + one.y)).size).toBe(table.length);
+  });
+
+  test('whoever lives alone does not eat with a family that is not there', () => {
+    const place = examplePlace(2), stage = new Stage(place, earth, new StreetRegister(place.seed));
+    const alone = stage.walkers.filter((w) => !household(stage.families, w.p, stage.families.kin(w.p, place.culture, place.year), place.year).length);
+    expect(alone.length).toBeGreaterThan(0);
+    for (const w of alone) {
+      for (const h of w.plan) expect(h.title + h.why + h.thought).not.toMatch(/Sharing (supper|breakfast)|household shares|with family|somebody else|who got home/);
+    }
   });
 });
 

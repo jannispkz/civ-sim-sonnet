@@ -3,6 +3,7 @@ import { formatYear } from '../shared/time.ts';
 import type { ActResult, FateKind } from '../shared/world.ts';
 import { paintFigure } from './art.ts';
 import { clock, illYear, needs } from './day.ts';
+import { firstName, household, listed } from './family.ts';
 import { ageAt, deadAt, type Life, livesAt, roadOf, serving, whereAt } from './lives.ts';
 import type { Service } from './muster.ts';
 import { Fate, fateLine } from './Fate.tsx';
@@ -38,6 +39,14 @@ export function Person(
     })), [p, stage, Math.floor(year), stage.families.signature]);
   const w = stage.people.get(p.id), work = w?.work ?? occupation(p, place);
   const current = w?.plan[w.index];
+  // Those they live with: whether they are by their side just now, and if not what they are about.
+  const mates = dead ? [] : household(stage.families, p, family, year).map(({ person, relation }) => {
+    const other = stage.people.get(person.id);
+    const doing = other?.plan[other.index];
+    const together = !!doing && !!current && !!w && !!other && doing.kind !== 'travel' && current.kind !== 'travel' &&
+      (doing.at === other.home ? current.at === w.home : !other.indoors && !w.indoors && Math.hypot(other.u - w.u, other.v - w.v) < 1.5);
+    return { person, relation, together, doing: serving(person, year) ? 'Away with the army' : doing?.title ?? 'Out of these streets' };
+  });
   const heirs = heirsOf(family, year);
   const fled = p.moves?.findLast((m) => m.year <= year && m.cell === livesAt(p, year));
   const back = !fled && !!p.served && year >= p.served.until && livesAt(p, year) !== place.cell;
@@ -192,6 +201,21 @@ export function Person(
               <h3>{current.title}</h3>
               <p>{current.why}</p>
               <blockquote>“{current.thought}”</blockquote>
+              {mates.some((m) => m.together) && <p class='hs-with'>With {listed(mates.filter((m) => m.together).map((m) => firstName(m.person)))}.</p>}
+              {mates.length > 0 && (
+                <>
+                  <h4>Household</h4>
+                  {mates.map(({ person, relation, together, doing }) => (
+                    <button class='hs-relative' key={person.id} onClick={() => choose(person)}>
+                      <span>
+                        <b>{person.name}</b>
+                        <small>{relation} · Age {ageAt(person, year)} · {together ? 'With them' : doing}</small>
+                      </span>
+                      <i>›</i>
+                    </button>
+                  ))}
+                </>
+              )}
               <h4>Needs</h4>
               {Object.entries(needs(w, stage.minute)).map(([label, v]) => (
                 <div class='hs-need' key={label}>
