@@ -174,7 +174,7 @@ export class Stage {
     // The plan is read by the clock because nobody has taken a step yet when the street opens.
     const doing = (w: Walker) => w.plan.findLast((hour) => hour.start <= this.minute) ?? w.plan[0];
     const busy = (w: Walker) => doing(w).kind === 'work' || doing(w).kind === 'travel';
-    const others = this.walkers.filter((w) => w.p.id !== this.selected?.id);
+    const others = this.walkers.filter((w) => w.p.id !== this.selected?.id && !w.gone);
     const jobs = others.filter((w) => w.work.title === target && busy(w));
     const riding = jobs.filter((w) => doing(w).ride === 'rail');
     const active = others.filter(busy);

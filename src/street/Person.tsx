@@ -177,7 +177,7 @@ export function Person(
               <span class='hs-caption'>In memory</span>
               <h3>{formatYear(p.born)} to {formatYear(p.death!)}</h3>
               <p>This household remembers {p.name.split(' ')[0]}, who died {howDied(p)}.</p>
-              {today(p.death!, year) && buried(p) && !away && (
+              {today(p.death!, year) && buried(p) && (
                 <>
                   <p>
                     {firstName(p)} is carried to the burial ground today{mourners.length ? ', with ' + listed(mourners) + ' walking behind' : ''}.
