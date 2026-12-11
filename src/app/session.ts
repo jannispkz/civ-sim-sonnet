@@ -73,6 +73,7 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   climate: [80, 220, 230],
   space: [196, 168, 255],
   act: GROUP_RGB.wrath,
+  treaty: [132, 214, 150],
 };
 const GOLD: Rgb = [255, 214, 107];
 
@@ -113,6 +114,8 @@ export class Session {
   /** What the map shows: the present, or a keyframe while the timeline is dragged back. */
   shown: WorldSnapshot;
   layer: Layer = 'natural';
+  /** Whether the map of states paints them by the camp they are in. */
+  camps = false;
   chronicleOpen = false;
   sheet: Sheet | null = null;
   /** The war the Wars sheet was opened to tell of, if one in particular. */
@@ -285,6 +288,7 @@ export class Session {
     const map = shell.map;
     if (map) {
       map.setLayer(this.layer);
+      map.setCamps(this.camps);
       map.setWorld(this.shown);
     }
     if (saved) shell.camera.view = saved.data.view;
@@ -620,6 +624,20 @@ export class Session {
     this.layer = layer;
     this.map?.setLayer(layer);
     this.ui.emit();
+  }
+
+  /** Paints the map of states by camp, or each state in its own colour again. */
+  setCamps(camps: boolean): void {
+    this.camps = camps;
+    this.map?.setCamps(camps);
+    this.ui.emit();
+  }
+
+  /** Goes to the map of states with the camps shown. */
+  showBlocs(): void {
+    this.comeHome();
+    this.setCamps(true);
+    this.setLayer('political');
   }
 
   /** Someone on the road to a war or home from it, shown on the map before the view goes to them. */
@@ -1640,6 +1658,7 @@ export class Shell {
     const session = this.session;
     if (map && session) {
       map.setLayer(session.layer);
+      map.setCamps(session.camps);
       map.setWorld(session.shown);
       session.applyInsets();
     }

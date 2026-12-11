@@ -7,7 +7,7 @@ import type { WorldSnapshot } from '../shared/world.ts';
 import type { Who, WhoKind } from './following.ts';
 import { secondsAt } from './timeline.ts';
 
-export type TidingKind = 'war' | 'turn' | 'peace' | 'town' | 'ruler' | 'rule' | 'state' | 'fall' | 'kin' | 'people' | 'rank' | 'art' | 'plague' | 'famine' | 'faith' | 'peril' | 'other';
+export type TidingKind = 'war' | 'turn' | 'peace' | 'town' | 'ruler' | 'rule' | 'state' | 'fall' | 'kin' | 'people' | 'rank' | 'art' | 'plague' | 'famine' | 'faith' | 'peril' | 'tie' | 'other';
 export type Tone = 'good' | 'bad' | 'plain';
 
 /** Something that happened to the followed. */

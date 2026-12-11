@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { createEngine, replayActs, type Engine } from '../src/history/engine.ts';
 import { teachChain } from '../src/history/gifts.ts';
+import { startWar } from '../src/history/polity.ts';
 import { T, TECHS } from '../src/history/techs.ts';
 import type { Polity, World } from '../src/history/world.ts';
 import { TEACH_ARTS } from '../src/shared/acts.ts';
@@ -49,6 +50,12 @@ function neighbourOf(w: World, pol: Polity): Polity {
   throw new Error('no neighbour');
 }
 const next = neighbourOf(w0, big);
+/** A copy of the world with the largest state and its neighbour at war, whether or not anyone happens to be fighting in 1200. */
+const atWar = (): Engine => {
+  const engine = fresh();
+  startWar(engine.world, engine.world.s.polities[big.id - 1], engine.world.s.polities[next.id - 1], 0, false);
+  return engine;
+};
 /** A state far from the largest that does not touch it. */
 const far = states(w0).find((pol) => pol.id !== big.id && w0.km(pol.capital, big.capital) > 6000)!;
 const small = states(w0).find((pol) => pol.provinces < 4)!;
@@ -275,7 +282,7 @@ describe('send someone great', () => {
 
 describe('meddling', () => {
   test('starting a war: refused for one state twice, a state already at war with the other, and no state', () => {
-    const engine = fresh();
+    const engine = atWar();
     const w = engine.world;
     const hash = engine.hash();
     const twice = engine.act({ kind: 'war', cell: capitalCell(w, big), other: capitalCell(w, big) });
@@ -301,14 +308,16 @@ describe('meddling', () => {
     const wars = w.s.wars.length;
     const result = engine.act(act);
     expect(result.ok).toBe(true);
-    expect(w.s.wars.length).toBe(wars + 1);
+    // Friends of either may come, each in a war of its own that hangs on this one.
+    const mine = w.s.wars.find((war) => war.a === big.id && war.b === next.id)!;
+    expect(w.s.wars.filter((war) => war !== mine && war.aid !== mine.id).length).toBe(wars);
     expect(w.s.polities[big.id - 1].wars).toContain(next.id);
     expect(w.s.polities[next.id - 1].wars).toContain(big.id);
     expect(engine.events.find((e) => result.ok && e.id === result.record.event)?.group).toBe('meddling');
   });
 
   test('a truce ends every war and rests the state, and is refused at peace', () => {
-    const engine = fresh();
+    const engine = atWar();
     const w = engine.world;
     const calm = states(w).find((pol) => pol.wars.length === 0)!;
     const refused = engine.act({ kind: 'truce', cell: capitalCell(w, calm) });

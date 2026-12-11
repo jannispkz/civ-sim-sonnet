@@ -10,7 +10,7 @@ import { artsTold, Crier, nth, placeInWorld, readingTime, speak } from '../src/a
 import { warsOf } from '../src/app/wars.ts';
 import { watchYearsPerSecond } from '../src/shared/time.ts';
 import type { Scourges } from '../src/shared/scourge.ts';
-import type { ChronicleEvent, CityInfo, CultureInfo, Obituary, PlaceContext, PolityInfo, Technique, WarRecord, WorldSnapshot } from '../src/shared/world.ts';
+import { Cause, type ChronicleEvent, type CityInfo, type CultureInfo, type Obituary, type PlaceContext, type League, type PolityInfo, type Technique, type Tie, type WarRecord, type WorldSnapshot } from '../src/shared/world.ts';
 
 const LAND = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -23,10 +23,12 @@ interface Sketch {
   towns?: (Partial<CityInfo> & { id: number; name: string; cell: number })[];
   wars?: WarRecord[];
   strife?: number[];
+  ties?: Tie[];
+  leagues?: League[];
 }
 
 /** A world of ten cells. */
-function world({ year = 1000, cells, cultures = [[1, 'Alar'], [2, 'Besh'], [3, 'Corin']], states = [], towns = [], wars, strife = [] }: Sketch): WorldSnapshot {
+function world({ year = 1000, cells, cultures = [[1, 'Alar'], [2, 'Besh'], [3, 'Corin']], states = [], towns = [], wars, strife = [], ties, leagues }: Sketch): WorldSnapshot {
   const at = (i: number) => cells[i] ?? [0, 0, 0];
   const layer = (pick: (i: number) => number) => LAND.map(pick);
   return {
@@ -45,6 +47,8 @@ function world({ year = 1000, cells, cultures = [[1, 'Alar'], [2, 'Besh'], [3, '
     routes: [],
     stats: { population: cells.reduce((sum, c) => sum + c[0], 0) } as WorldSnapshot['stats'],
     ...(wars ? { warLog: wars } : null),
+    ...(ties ? { ties } : null),
+    ...(leagues ? { leagues } : null),
   };
 }
 
@@ -164,6 +168,41 @@ describe('what is told of them', () => {
     expect(texts[0]).toMatch(/Arn/);
     // The chronicle need not tell it a second time.
     expect([...claimed]).toEqual([5]);
+  });
+
+  const tie = (kind: Tie['kind'], a: number, b: number, why = 0): Tie => ({ kind, a, b, since: 1000, why });
+
+  test('what is sworn, what is paid and what is broken is theirs', () => {
+    const told = (before: Tie[], after: Tie[], over: Partial<Sketch> = {}) => tell(ARN, powers(1000, { ties: before }), powers(1001, { ties: after, ...over })).texts;
+    expect(told([], [tie('alliance', 1, 2, Cause.SharedEnemy)])).toEqual(['Arn and Bol swear to stand together: a common enemy.']);
+    expect(told([tie('alliance', 1, 2)], [])).toEqual(['The alliance of Arn and Bol is at an end. They are on their own again.']);
+    expect(told([], [tie('tribute', 2, 1)])).toEqual(['Arn sends tribute to Bol rather than meet its armies.']);
+    expect(told([], [tie('tribute', 2, 1, Cause.Beaten)])).toEqual(['Beaten, Arn keeps its own house and sends tribute to Bol.']);
+    expect(told([tie('tribute', 2, 1)], [])).toEqual(['Arn sends Bol no more tribute.']);
+    expect(told([tie('rivalry', 1, 2, Cause.Contest)], [tie('rivalry', 1, 2, Cause.Contest | Cause.ColdWar)])).toEqual(['A cold war sets in between Arn and Bol: both hold the bomb, and neither dares to strike.']);
+    expect(told([tie('rivalry', 1, 2, Cause.ColdWar)], [tie('rivalry', 1, 2)])).toEqual([]);
+    // What others swear is no news of theirs.
+    expect(told([], [tie('alliance', 2, 3, Cause.Faith), tie('tribute', 2, 3)])).toEqual([]);
+    const league: League = { id: 1, name: 'Concert of Arnton', founded: 1001, cell: 0, members: [1, 2, 3] };
+    expect(told([], [], { leagues: [league] })).toEqual(['Arn joins the Concert of Arnton: 3 states promise to bring their quarrels there before they take up arms.']);
+  });
+
+  test('the chronicle does not tell an alliance of theirs a second time', () => {
+    const sworn = event({ id: 5, kind: 'treaty', importance: 2, text: 'Arn and Bol swear to stand together: they hold one faith.' });
+    const { moments, claimed } = tell(ARN, powers(1000), powers(1001, { ties: [tie('alliance', 1, 2, Cause.Faith)] }), [sworn]);
+    expect(moments.map((m) => [m.kind, m.event])).toEqual([['tie', 5]]);
+    expect(claimed.has(5)).toBe(true);
+  });
+
+  test('a friend who joins a war is told as that, on whichever side', () => {
+    const theirs = war(1, { sides: [2, 1], names: ['Bol', 'Arn'] });
+    const before = powers(1000, { wars: [theirs] });
+    const helped = war(2, { sides: [3, 2], names: ['Cus', 'Bol'], aid: 1, why: { by: 'ally', friend: 'Arn', side: 0 } });
+    expect(tell(ARN, before, powers(1001, { wars: [theirs, helped] })).texts).toEqual(['Cus keeps its word: it goes to war with Bol to stand by Arn.']);
+    const against = war(2, { sides: [3, 1], names: ['Cus', 'Arn'], aid: 1, why: { by: 'ally', friend: 'Bol', side: 0 } });
+    expect(tell(ARN, before, powers(1001, { wars: [theirs, against] })).texts[0]).toStartWith('Cus joins the war against Arn, to stand by Bol.');
+    const broken = war(2, { sides: [2, 1], names: ['Bol', 'Arn'], why: { by: 'quarrel', betrayal: true } });
+    expect(tell(ARN, powers(1000), powers(1001, { wars: [broken] })).texts[0]).toStartWith('Bol breaks its word and attacks its ally Arn over the Ford.');
   });
 
   test('a war of strangers is not theirs', () => {

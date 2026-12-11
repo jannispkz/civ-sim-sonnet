@@ -8,7 +8,8 @@ import { distanceKm } from '../shared/grid.ts';
 import { formatYear } from '../shared/time.ts';
 import { scourgeAt, STRIDE } from '../shared/scourge.ts';
 import { bearing } from '../shared/war.ts';
-import type { ChronicleEvent, CityInfo, Technique, WorldSnapshot } from '../shared/world.ts';
+import { Cause, type ChronicleEvent, type CityInfo, type Technique, type Tie, type WarCause, type WorldSnapshot } from '../shared/world.ts';
+import { reasons } from './diplomacy.ts';
 import { called, concernWith, fares, foeOf, leadOf, names, warsNow, type Fight, type Realm, type Standing } from './following.ts';
 import { capital, count } from './format.ts';
 import { linkAt, nowOf, paceOf, type Point, type Tale, type Tiding, type TidingKind, type Tone } from './tale.ts';
@@ -161,6 +162,7 @@ export class Teller {
     const { standing } = this.now;
     if (this.before.standing.people > 0 && standing.people > 0) {
       this.wars();
+      this.bonds();
       this.rule();
       this.kin();
       this.afar();
@@ -252,8 +254,88 @@ export class Teller {
       this.say('war', 3 + heft + Math.max(0, danger), 'bad', `${us} and ${foe.name} are at war again, ${years(this.year - last)} after the last time.${size ? ` ${foe.name} is ${size}.` : ''}`, extra);
       return;
     }
+    const { why } = war;
+    if (why?.by === 'ally') {
+      this.joins(why, side === why.side, us, foe.name, heft, size, extra);
+      return;
+    }
     const attacked = side === 1;
+    if (why?.by === 'quarrel' && why.betrayal) {
+      this.say('war', 4 + heft, 'bad', `${attacked ? foe.name : us} breaks its word and attacks its ally ${attacked ? us : foe.name}${prize}.${size ? ` ${foe.name} is ${size}.` : ''}`, extra);
+      return;
+    }
     this.say('war', 3 + heft + danger, 'bad', attacked ? `${foe.name} has attacked ${us}${prize}.${size ? ` It is ${size}.` : ''}` : `${us} goes to war with ${foe.name}${prize}.${size ? ` ${foe.name} is ${size}.` : ''}`, extra);
+  }
+
+  /** A war begun to stand by a friend. */
+  private joins(why: Extract<WarCause, { by: 'ally' }>, ours: boolean, us: string, foe: string, heft: number, size: string, extra: Partial<Tiding>): void {
+    const how = size ? ` ${foe} is ${size}.` : '';
+    if (ours) this.say('war', 3 + heft, 'plain', `${us} goes to war with ${foe} to stand by ${why.friend}.${how}`, extra);
+    else this.say('war', 3 + heft, 'bad', `${foe} joins the war against ${us}, to stand by ${why.friend}.${how}`, extra);
+  }
+
+  // ---------------------------------------------------------------- friends and rivals
+
+  /** Friends who come to their help, and what is sworn and broken. */
+  private bonds(): void {
+    const lead = leadOf(this.now.standing);
+    const was = lead && this.before.standing.realms.find((r) => r.id === lead.id);
+    if (!lead || !was) return;
+    const { snapshot } = this.now;
+    const heft = this.heft(lead.id);
+    const us = this.ours(lead);
+    const states = new Map(snapshot.polities.map((p) => [p.id, p]));
+    const known = new Set(this.before.snapshot.warLog?.map((war) => war.id));
+    for (const war of snapshot.warLog ?? []) {
+      if (known.has(war.id) || war.ended !== undefined || war.why?.by !== 'ally' || war.why.friend !== lead.name) continue;
+      const { side } = war.why;
+      const [friend, foe] = [war.names[side], war.names[1 - side]];
+      if (war.sides.includes(lead.id)) continue;
+      this.claim((e) => e.kind === 'war' && names(e.text, friend) && names(e.text, foe));
+      this.say('tie', 4 + heft, 'good', `${friend} keeps its word: it goes to war with ${foe} to stand by ${us}.`, { cell: lead.capital, war: war.id });
+    }
+    const all = (look: Look): Map<string, Tie> => new Map(look.snapshot.ties?.filter((t) => t.a === lead.id || t.b === lead.id).map((t) => [`${t.kind}:${t.a}:${t.b}`, t]));
+    const [old, now] = [all(this.before), all(this.now)];
+    const event = (name: string): Partial<Tiding> => {
+      const id = this.claim((e) => e.kind === 'treaty' && names(e.text, lead.name) && names(e.text, name))?.id;
+      return { cell: lead.capital, ...(id === undefined ? null : { event: id }) };
+    };
+    for (const [key, tie] of now) {
+      const other = states.get(tie.a === lead.id ? tie.b : tie.a);
+      if (!other) continue;
+      const cold = (t: Tie | undefined): boolean => !!t && (t.why & Cause.ColdWar) !== 0;
+      if (tie.kind === 'rivalry' && cold(tie) && !cold(old.get(key))) {
+        this.say('tie', 4 + heft, 'bad', `A cold war sets in between ${us} and ${other.name}: both hold the bomb, and neither dares to strike.`, event(other.name));
+        continue;
+      }
+      if (old.has(key)) continue;
+      const size = measured(other.population > 0 ? lead.people / other.population : 1);
+      const how = size ? ` ${other.name} is ${size}.` : '';
+      const great = other.population >= 0.5 * lead.people;
+      const [why] = reasons(tie).split(', ');
+      if (tie.kind === 'alliance') {
+        const extra = event(other.name);
+        if (this.rested(`ally:${other.id}`, 60)) this.say('tie', (great ? 3 : 2) + heft, 'good', `${us} and ${other.name} swear to stand together${why ? `: ${why}` : ''}.${how}`, extra);
+      } else if (tie.kind === 'tribute' && tie.b === lead.id) this.say('tie', 4 + heft, 'bad', tie.why & Cause.Beaten ? `Beaten, ${us} keeps its own house and sends tribute to ${other.name}.` : `${us} sends tribute to ${other.name} rather than meet its armies.${how}`, event(other.name));
+      else if (tie.kind === 'tribute') this.say('tie', (great ? 4 : 2) + heft, 'good', `${other.name} sends tribute to ${us}.${how}`, event(other.name));
+      else if (great && this.rested('rival', 40)) this.say('tie', 2 + heft, 'bad', `${us} and ${other.name} are sworn rivals now${why ? `: ${why}` : ''}.${how}`, event(other.name));
+    }
+    const fighting = new Set(this.now.standing.wars.filter((f) => f.war.ended === undefined).flatMap((f) => f.war.sides.map((s) => s.id)));
+    for (const [key, tie] of old) {
+      const other = states.get(tie.a === lead.id ? tie.b : tie.a);
+      // A friend that is gone, or turned on them, is told of as that.
+      if (now.has(key) || !other) continue;
+      const extra = event(other.name);
+      if (tie.kind === 'alliance') {
+        if (!fighting.has(other.id) && other.population >= 0.3 * lead.people && this.rested('lapse', 40)) this.say('tie', 2 + heft, 'bad', `The alliance of ${us} and ${other.name} is at an end. They are on their own again.`, extra);
+      } else if (tie.kind === 'tribute') this.say('tie', (tie.b === lead.id ? 4 : 2) + heft, tie.b === lead.id ? 'good' : 'bad', tie.b === lead.id ? `${us} sends ${other.name} no more tribute.` : `${other.name} sends ${us} no more tribute.`, extra);
+      else if (tie.why & Cause.ColdWar) this.say('tie', 4 + heft, 'good', `The cold war between ${us} and ${other.name} is over, ${years(this.year - tie.since)} after it began.`, extra);
+    }
+    for (const league of snapshot.leagues ?? []) {
+      if (league.ended !== undefined || !league.members.includes(lead.id) || this.before.snapshot.leagues?.some((l) => l.id === league.id && l.members.includes(lead.id)) || !this.once(`league:${lead.id}:${league.id}`)) continue;
+      const id = this.claim((e) => e.kind === 'treaty' && names(e.text, league.name))?.id;
+      this.say('tie', 3 + heft, 'good', `${us} joins the ${league.name}: ${league.members.length} states promise to bring their quarrels there before they take up arms.`, { cell: league.cell, ...(id === undefined ? null : { event: id }) });
+    }
   }
 
   private turns(fight: Fight, heft: number, extra: Partial<Tiding>): void {
@@ -296,6 +378,7 @@ export class Teller {
     else if (beaten === side && end?.how === 'swallowed') return; // Its fall is told on its own.
     else if (end?.how === 'broke') this.say('peace', 3 + heft, beaten === side ? 'bad' : 'good', beaten === side ? `The war with ${foe.name} is over, because ${this.ours(own)} has fallen apart.` : `${foe.name} falls apart, and its war with ${this.ours(own)} is over after ${long}.`, extra);
     else if (end?.how === 'gone' && beaten !== side) this.say('peace', 3 + heft - petty, 'good', `${foe.name} is no more, and ${this.ours(own)} is at peace after ${long}.`, extra);
+    else if (end?.how === 'ally' && own.taken === foe.taken) this.say('peace', 1 + heft, 'plain', `${this.ours(own)} and ${foe.name} lay down their arms: the friend's war it was fought for is over.`, extra);
     else if (how === 'ahead') this.say('peace', 3 + heft + great - petty, 'good', `${this.ours(own)} wins the war with ${foe.name} after ${long}, and keeps ${gained > 0 ? provinces(gained) : 'what it had'}.`, extra);
     else if (how === 'behind') this.say('peace', 3 + heft + great, 'bad', `${this.ours(own)} loses the war with ${foe.name} after ${long}${gained < 0 ? `, and gives up ${provinces(-gained)}` : ''}.`, extra);
     else this.say('peace', 2 + heft, 'plain', `${this.ours(own)} and ${foe.name} make peace after ${long}. Nothing has changed but the graves.`, extra);
@@ -331,7 +414,7 @@ export class Teller {
     if (was.overlord !== lead.overlord) {
       const lord = this.now.snapshot.polities.find((p) => p.id === lead.overlord)?.name;
       const old = this.before.snapshot.polities.find((p) => p.id === was.overlord)?.name;
-      if (lord) this.say('rule', 4 + heft, 'bad', `${this.ours(lead)} has bowed to ${lord}, and pays it tribute.`, { cell });
+      if (lord) this.say('rule', 4 + heft, 'bad', `${this.ours(lead)} has bowed to ${lord}, and answers to it now.`, { cell });
       else if (old) this.say('rule', 4 + heft, 'good', `${this.ours(lead)} answers to nobody now: it is free of ${old}.`, { cell });
     }
     const broke = lead.state.affairs?.broke;
@@ -710,7 +793,7 @@ export class Teller {
       const concern = Math.max(concernWith(standing, snapshot, event), concernWith(past.standing, past.snapshot, event));
       if (concern === 0) continue;
       // Wars of theirs, sickness and hunger are told by what they do to them, above.
-      if (event.kind === 'war' || event.kind === 'peace' || event.kind === 'plague' || event.kind === 'famine') {
+      if (event.kind === 'war' || event.kind === 'peace' || event.kind === 'treaty' || event.kind === 'plague' || event.kind === 'famine') {
         if (concern === 2 || event.importance < 3) this.claimed.add(event.id);
         continue;
       }

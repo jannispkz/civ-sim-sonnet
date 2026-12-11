@@ -403,7 +403,7 @@ export class Rooting {
     const world = snapshot.stats.population || 1;
     let best: { war: War; worth: number; theirs: boolean } | null = null;
     for (const war of warsOf(snapshot)) {
-      if (!war.recorded || war.began === undefined || known.has(war.id)) continue;
+      if (!war.recorded || war.began === undefined || known.has(war.id) || war.why?.by === 'ally') continue;
       const [a, b] = war.sides.map((s) => size(s.id));
       if (a <= 0 || b <= 0) continue;
       const theirs = own.has(war.sides[0].id) || own.has(war.sides[1].id);

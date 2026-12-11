@@ -105,6 +105,12 @@ export function groupWars(wars: readonly War[]): { fought: WarGroup[]; over: War
   };
 }
 
+/** The two sides of a great war: those who stood with the one that began it, and those against. Each war of it is written with the first side first. */
+export function campsOf(wars: readonly War[]): [string[], string[]] {
+  const side = (i: 0 | 1) => [...new Map(wars.map((war) => [war.sides[i].id, war.sides[i].name])).values()];
+  return [side(0), side(1)];
+}
+
 /** The names the chronicle gives them. */
 export const greatTitle = (great: number): string => (great === 1 ? 'The Great War' : great === 2 ? 'The Second Great War' : `Great War number ${great}`);
 
@@ -139,17 +145,19 @@ export function beginning(war: War): Beginning | null {
   const [a, b] = [war.sides[0].name, war.sides[1].name];
   const plain = (text: string): Beginning => ({ text, favoured: [] });
   if (why.by === 'great') return plain(`${a} was drawn in against ${b} as one of the great powers.`);
+  if (why.by === 'ally') return plain(`${war.sides[why.side].name} went to war with ${war.sides[1 - why.side].name} to stand by ${why.friend}.`);
   if (why.by === 'conqueror') return plain(`${why.leader}, the conqueror you sent, led ${a} to war.`);
   if (why.by === 'sea') return plain(`The coasts of ${a} were going under the sea, and it marched on ${b}.`);
   if (why.by === 'you') return plain(`You set ${a} against ${b}.`);
   const ruler = why.ruler ?? 'Its ruler';
   return {
-    text: `${a} picked the quarrel.`,
+    text: why.betrayal ? `${a} broke its word and turned on its ally.` : `${a} picked the quarrel.`,
     favoured: [
       why.stronger ? `${a} was the stronger where the two met` : `${a} was nearly a match where the two met`,
       why.kin ? `The people it wanted shared its culture` : '',
       why.shaky ? `${b} was unsteady at home` : '',
       why.rivals ? `${a} and ${b} were great powers, arming against each other` : '',
+      why.feud ? `${a} and ${b} were already rivals` : '',
       why.oversea ? `${a} came with guns from over the ocean, against a people who had never met the like` : '',
       why.colony ? `${a} was a colony, and wanted the whole country` : '',
       why.martial ? `${ruler} of ${a} was warlike` : '',
@@ -165,6 +173,7 @@ export function ending(war: War): string {
   if (!end) return '';
   if (end.how === 'you') return 'It ended because you forced a peace.';
   if (end.how === 'great') return `It ended with the great war, in which ${end.beaten} was beaten.`;
+  if (end.how === 'ally') return "It ended with the friend's war it was joined for.";
   const side = war.sides[end.side].name;
   const other = war.sides[1 - end.side].name;
   if (end.how === 'broke') return `It ended when ${side} broke apart.`;

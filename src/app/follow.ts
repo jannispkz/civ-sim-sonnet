@@ -118,7 +118,7 @@ export function goToFollowed(session: Session): void {
   } else session.showOnMap(link.kind, link.id);
 }
 
-const KINDS: Record<TidingKind, EventKind> = { war: 'war', turn: 'war', peace: 'peace', town: 'war', ruler: 'person', rule: 'state', state: 'state', fall: 'collapse', kin: 'milestone', people: 'milestone', rank: 'milestone', art: 'invention', plague: 'plague', famine: 'famine', faith: 'faith', peril: 'revolution', other: 'milestone' };
+const KINDS: Record<TidingKind, EventKind> = { war: 'war', turn: 'war', peace: 'peace', town: 'war', ruler: 'person', rule: 'state', state: 'state', fall: 'collapse', kin: 'milestone', people: 'milestone', rank: 'milestone', art: 'invention', plague: 'plague', famine: 'famine', faith: 'faith', peril: 'revolution', tie: 'treaty', other: 'milestone' };
 
 /** Opens the story of something that happened to them: the chronicle's own, if it has one. */
 export function openTiding(session: Session, tiding: Tiding): void {

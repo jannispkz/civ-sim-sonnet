@@ -335,10 +335,10 @@ followed at a time.
 
 A strip then stays in view. It says how many they are, their place in the world and which way both
 are going, who leads them, whom they fight and who is ahead; click the name to go there. Under it
-comes their news: a war on them, a town lost, a new ruler, a plague, an invention that reaches them,
-a rival passed. What matters most is told first, small things only when it has been quiet, and
-nothing before the last piece could be read, so it keeps the same pace at any speed. News told there
-is not told again by the world's own line.
+comes their news: a war on them, an alliance sworn or broken, a town lost, a new ruler, a plague, an
+invention that reaches them, a rival passed. What matters most is told first, small things only when
+it has been quiet, and nothing before the last piece could be read, so it keeps the same pace at any
+speed. News told there is not told again by the world's own line.
 
 When a state falls, the strip says how and offers who carries it on: the state that took it, those
 that rose from it, or its people under new masters. When a state breaks apart and lives on smaller,
@@ -366,6 +366,21 @@ what was weighing on it, and a place names its sicknesses and famines and their 
 causes history itself used or wrote down as things happened (`src/history/polity.ts`,
 `src/app/affairs.ts`); none is worked out afterwards, so a world saved before they were kept says
 less about its past.
+
+### Friends, rivals and camps
+
+States swear alliances, send tribute and fall into rivalries, each for reasons that can be read:
+a shared border, language or faith, how they are governed, marriages between ruling houses, an
+enemy or a feared neighbour in common, old wars and broken promises. Allies and protectors are
+called when a friend is attacked, and some fail it. Two great industrial powers at war drag their
+friends in on both sides. Powers that hold the bomb do not fight each other: their quarrel is a
+cold war, fought through others. Great wars end in a congress, and an age with fast news founds a
+body of nations that makes war between its members less likely, until a great war breaks it.
+
+A state's card lists its allies, rivals and tribute with the reasons and the year. The **Wars**
+sheet shows the two sides of a great war, for whom a smaller war is fought, and the cold wars of
+the day. On the political map the **Camps** switch in the legend colours every state by the camp it
+is in (`src/history/diplomacy.ts`, `coalitions.ts`).
 
 ## God powers
 
