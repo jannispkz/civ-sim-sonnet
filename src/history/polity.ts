@@ -17,7 +17,7 @@ import { clamp, pow, ramp } from './math.ts';
 import { addNotable } from './people.ts';
 import { round, sack } from './settlements.ts';
 import { T } from './techs.ts';
-import { forget, ruinOfStates } from './wild.ts';
+import { forget, ruinOfStates, unsteered } from './wild.ts';
 import type { Polity, War, World } from './world.ts';
 
 const SALT_FOUND = 61;
@@ -615,12 +615,12 @@ function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity,
   if (city && w.roll(SALT_SACK, q) < 0.35) {
     const size = city.pop;
     sack(w, city, 0.35 + 0.35 * w.roll(SALT_SACK, q, 1));
-    if (s.wild && size >= 40000) forget(w, q, 0.14);
+    if (unsteered(w) && size >= 40000) forget(w, q, 0.14);
     if (size >= 20000) w.log('war', size >= (modern(w) ? 5e6 : 300000) ? 2 : 1, `${city.name} is sacked by the armies of ${winner.name}.`, w.cityCell(city));
   }
   const wasCapital = loser.capital === q;
   // A war that goes on for a generation wears away more than walls.
-  if (s.wild && war && s.year - war.start > 12 && w.roll(SALT_SACK, q, 2) < 0.2) forget(w, q, 0.1);
+  if (unsteered(w) && war && s.year - war.start > 12 && w.roll(SALT_SACK, q, 2) < 0.2) forget(w, q, 0.1);
   take(w, q, holder, days);
   if (war) {
     war.deaths += dead;
@@ -1092,7 +1092,7 @@ export function fragment(w: World, pol: Polity): Polity[] {
     .map((h) => h.name)
     .join(' and ');
   const title = was === 'empire' ? `The ${pol.name} Empire` : pol.name;
-  if (s.wild) ruinOfStates(w, pol, mine, before);
+  if (unsteered(w)) ruinOfStates(w, pol, mine, before);
   w.log('collapse', great ? 3 : peak >= 1e6 && before >= 0.03 * s.worldPop ? 2 : 1, `${title} breaks apart. ${heirs.length} successor states rise from it, among them ${named}; ${pol.ruler} keeps only the lands around ${w.placeName(pol.capital)}.`, w.cellOfProvince(pol.capital));
   return heirs;
 }

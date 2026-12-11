@@ -13,7 +13,7 @@ import { clamp, exp, ln, pow, ramp } from './math.ts';
 import { addNotable } from './people.ts';
 import { modern } from './future.ts';
 import { CROP_WAIT, FUTURE_TECH, NEED_HI, NEED_LO, T, TECHS, TECH_COUNT } from './techs.ts';
-import { eased, shut, stretch, thinking, wildBirths } from './wild.ts';
+import { eased, shut, stretch, thinking, unsteered, wildBirths } from './wild.ts';
 import type { World } from './world.ts';
 
 const SALT_FARM = 21;
@@ -71,16 +71,44 @@ export function referencePopulation(year: number): number {
  * The pace keeper: one global pair of multipliers between a half and two, on invention and on
  * births, that pull the calendar towards the real one. It never looks at a place. The half for
  * invention is set in `invent`, from how late the ideas now in the air are running.
+ *
+ * A world the user has harmed is steered towards the same curve less the share of humanity the
+ * harm took (`share`, see `reckon`), so the dead are not made good by large families elsewhere.
  */
 export function keepPace(w: World): void {
   const s = w.s;
-  if (s.wild) {
-    const freed = s.wild.freed;
+  if (unsteered(w)) {
+    const freed = s.wild!.freed;
     // Freed after today, the keeper had long let go of births: they stay as they were.
     s.keeper.births = !freed ? wildBirths(w) : freed.capacity !== undefined ? 1 : eased(w, freed.births, wildBirths(w));
     return;
   }
-  if (s.worldPop > 0 && !s.future) s.keeper.births = clamp(pow(referencePopulation(s.year) / s.worldPop, 1.5), 0.5, 2);
+  if (!(s.worldPop > 0) || s.future) return;
+  const reference = referencePopulation(s.year);
+  const k = s.keeper;
+  const harm = k.harm;
+  if (harm) {
+    // While the harm goes on, whatever it takes comes off the share too, and births stay as they were.
+    if (s.year < harm.until) k.share = Math.min(harm.share, s.worldPop / (reference * harm.pace));
+    else delete k.harm;
+  }
+  k.births = clamp(pow((reference * (k.share ?? 1)) / s.worldPop, 1.5), 0.5, 2);
+}
+
+/**
+ * Takes an act's harm into the pace keeper's reckoning, so that what it did stays done. `before`
+ * and `after` are the people alive on either side of it; `years` is how long it goes on killing,
+ * 0 if all its dying is already done.
+ */
+export function reckon(w: World, before: number, after: number, years: number): void {
+  const s = w.s;
+  if (unsteered(w) || s.future || !(before > 0)) return;
+  const k = s.keeper;
+  const was = k.share ?? 1;
+  const share = (was * after) / before;
+  const until = Math.max(k.harm?.until ?? 0, years > 0 ? s.year + years : -Infinity);
+  if (share < 1) k.share = share;
+  if (until > s.year) k.harm = { until, pace: before / (referencePopulation(s.year) * was), share };
 }
 
 /** Minds at work in a province: townsfolk above all, more so where people read. */
@@ -199,7 +227,7 @@ function inPlay(w: World): number[] {
   const s = w.s;
   const live: number[] = [];
   for (const tech of TECHS) {
-    if (tech.index === T.farming || (!s.wild && tech.index >= FUTURE_TECH && s.year < TODAY)) continue;
+    if (tech.index === T.farming || (!unsteered(w) && tech.index >= FUTURE_TECH && s.year < TODAY)) continue;
     if (s.wild && shut(w, tech.index)) continue;
     if (tech.needs.every((i) => s.techFirst[i] !== null)) live.push(tech.index);
   }
@@ -299,9 +327,9 @@ function invent(w: World, dt: number): void {
     // Beyond today there is no real calendar to keep: each world takes its own time over each idea.
     // A wild world has its own time for everything, old and new; one freed by the user's hand
     // keeps the times it had.
-    const stretched = s.wild && !s.wild.freed ? stretch(w, t) : t < FUTURE_TECH ? 1 : 0.4 + 1.3 * w.fixed(SALT_PACE, t) * w.fixed(SALT_PACE, t, 1) + 0.4 * w.fixed(SALT_PACE, t, 2);
+    const stretched = unsteered(w) && !s.wild!.freed ? stretch(w, t) : t < FUTURE_TECH ? 1 : 0.4 + 1.3 * w.fixed(SALT_PACE, t) * w.fixed(SALT_PACE, t, 1) + 0.4 * w.fixed(SALT_PACE, t, 2);
     const scale = (tech.wait * stretched) / SHAPE_MEAN;
-    const keeping = s.wild ? thinking(w, t) : s.keeper.invention;
+    const keeping = unsteered(w) ? thinking(w, t) : s.keeper.invention;
     // An idea that later ones have already overtaken is overdue: people who print books and
     // keep banks are not long in learning to cross an ocean. Later means further down the list.
     let overtaken = 0;
@@ -355,8 +383,9 @@ function invent(w: World, dt: number): void {
   slips.sort((a, b) => a - b);
   const mid = slips.length >> 1;
   const slip = slips.length === 0 ? 0 : slips.length % 2 ? slips[mid] : (slips[mid - 1] + slips[mid]) / 2;
-  if (s.wild) s.keeper.invention = s.wild.freed ? eased(w, s.wild.freed.invention, 1) : 1;
-  else s.keeper.invention = s.year >= TODAY ? 1 : clamp(pow(2, slip / span), 0.5, 2);
+  if (unsteered(w)) s.keeper.invention = s.wild!.freed ? eased(w, s.wild!.freed.invention, 1) : 1;
+  // A world that has lost much of its people to the user thinks up less, calendar or no.
+  else s.keeper.invention = s.year >= TODAY ? 1 : clamp(pow(2, slip / span), 0.5, 2) * (0.3 + 0.7 * (s.keeper.share ?? 1));
 }
 
 /**
@@ -422,7 +451,7 @@ function announce(w: World, p: number, t: number): void {
       who = `${name} of ${place}`;
       w.log(industrial(t) ? 'industry' : 'invention', tech.importance, `${who} is the first to ${tech.did}.`, cell);
     } else w.log('invention', tech.importance, `${who} ${tech.did}.`, cell);
-  } else if (tech.importance >= 2 && (s.wild ? !modern(w) : s.year < TODAY)) {
+  } else if (tech.importance >= 2 && (unsteered(w) ? !modern(w) : s.year < TODAY)) {
     w.log('invention', 1, `Far from where it was first done, people of ${place} ${tech.did} on their own.`, cell);
   }
 }

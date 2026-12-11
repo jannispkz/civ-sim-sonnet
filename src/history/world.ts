@@ -251,7 +251,11 @@ export interface Named {
   techRipe: number[];
   /** Provinces where farming was invented without having heard of it. */
   origins: number[];
-  keeper: { invention: number; births: number };
+  /**
+   * The last two are absent until the user harms a world like real history (see knowledge.ts):
+   * the share of the real numbers it is now steered towards, and the harm still going on.
+   */
+  keeper: { invention: number; births: number; share?: number; harm?: { until: number; pace: number; share: number } };
   worldPop: number;
   worldK: number;
   /** Gigatonnes of carbon burnt so far, and the warming it has caused. */

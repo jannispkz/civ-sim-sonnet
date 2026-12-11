@@ -14,12 +14,12 @@ import type { Job, JobReply, Report } from '../scripts/history-job.ts';
 
 const earth = readEarth();
 
-function run(job: Job): Promise<Report> {
+function run(job: Job, onSaved?: (bytes: Uint8Array) => void): Promise<Report> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../scripts/history-job.ts', import.meta.url).href);
     worker.onmessage = (event: MessageEvent<JobReply>) => {
       const reply = event.data;
-      if (reply.type === 'saved') return;
+      if (reply.type === 'saved') return void onSaved?.(reply.bytes);
       worker.terminate();
       if (reply.type === 'done') resolve(reply.report);
       else reject(new Error(reply.message));
@@ -109,7 +109,8 @@ describe('acts', () => {
     const snapshot = engine.snapshot();
     expect(snapshot.acts).toHaveLength(1);
     expect(snapshot.acts![0].title).toBe(result.record.title);
-    expect(snapshot.wild?.freed).toBe(engine.year);
+    // A world like real history is told by the calendar still.
+    expect(snapshot.wild).toBeUndefined();
     // The people shown are the people left, at once.
     let shown = 0;
     for (const n of snapshot.cells.population) shown += n;
@@ -191,7 +192,7 @@ describe('acts', () => {
     expect(engine.mode).toBe('real');
   });
 
-  test('every power leaves a world that goes on, and a freed world reads as real until the act', () => {
+  test('every power leaves a world that goes on, and it still reads as like real history', () => {
     const target = biggest(fresh());
     const acts: Act[] = [
       { kind: 'meteor', cell: target.cell, size: 'city' },
@@ -210,7 +211,7 @@ describe('acts', () => {
       const result = engine.act(act);
       expect(result.ok).toBe(true);
       expect(engine.mode).toBe('real');
-      expect(engine.snapshot().wild?.freed).toBe(engine.year);
+      expect(engine.snapshot().wild).toBeUndefined();
       engine.advanceTo(engine.year + 60);
       const w = engine.world;
       expect(Number.isFinite(w.s.worldPop)).toBe(true);
@@ -428,7 +429,44 @@ describe('what each power does', () => {
   }, 240_000);
 });
 
-describe('letting a real world go', () => {
+describe('an act in a world like real history', () => {
+  // Earthquake country with next to nobody in it: October Revolution Island.
+  const EMPTY = cellAt(97, 79.5);
+
+  test('where it reaches nobody, history keeps to the real pace to the end', async () => {
+    let saved: Uint8Array | undefined;
+    const calm = await run({ seed: 'hearth', years: [1200, TODAY], saveAt: 1200 }, (bytes) => (saved = bytes));
+    const struck = await run({ seed: 'hearth', years: [TODAY], saved, acts: [{ at: 1200, act: { kind: 'earthquake', cell: EMPTY } }] });
+    expect(struck.acts[0].ok).toBe(true);
+    const [a, b] = [calm.marks[1].stats, struck.marks[0].stats];
+    expect(b.population).toBeGreaterThan(7e9);
+    expect(Math.abs(b.population / a.population - 1)).toBeLessThan(0.1);
+    for (const art of ['printing', 'steam', 'factories', 'railways'] as const) expect(Math.abs(struck.firsts[art]! - calm.firsts[art]!)).toBeLessThan(60);
+  }, 900_000);
+
+  test('what it kills stays dead, and the rest of the world is not driven to make it good', async () => {
+    let saved: Uint8Array | undefined;
+    const calm = await run({ seed: 'hearth', years: [1200, 1300, 1600], saveAt: 1200 }, (bytes) => (saved = bytes));
+    const struck = await run({ seed: 'hearth', years: [1300, 1600], saved, acts: [{ at: 1200, act: { kind: 'plague', cell: cellAt(31, 30), severity: 'terrible' } }] });
+    const share = (i: number) => struck.marks[i].stats.population / calm.marks[i + 1].stats.population;
+    expect(share(0)).toBeLessThan(0.85);
+    // Four centuries on the world is still smaller for it, but it is a world and not a remnant.
+    expect(share(1)).toBeLessThan(0.93);
+    expect(share(1)).toBeGreaterThan(0.4);
+  }, 900_000);
+
+  test('keeps the harm in the pace keeper through a save', () => {
+    const a = createEngine(earth, 'hearth');
+    a.advanceTo(-1500);
+    const town = biggest(a);
+    expect(a.act({ kind: 'meteor', cell: town.cell, size: 'extinction' }).ok).toBe(true);
+    expect(a.world.s.keeper.share).toBeLessThan(0.9);
+    const b = createEngine(earth, 'hearth', a.save());
+    for (const engine of [a, b]) engine.advanceTo(-1400);
+    expect(b.hash()).toBe(a.hash());
+    expect(b.world.s.keeper).toEqual(a.world.s.keeper);
+  }, 240_000);
+
   test('a harmless act leaves a world as it was: ten years on it differs by under 3 percent', async () => {
     const years = [-5000, 1, 1200, 1800];
     const reports = await Promise.all(
@@ -475,7 +513,7 @@ describe('at every age', () => {
     expect(TODAY).toBeLessThan(2100);
   }, 900_000);
 
-  test('a world freed in the future, already with its own future running, stays well', async () => {
+  test('a world harmed in the future, already with its own future running, stays well', async () => {
     const report = await run({ seed: 'atlas', years: [2150, 2400], acts: [{ at: 2150, act: { kind: 'meteor', cell: cellAt(2, 48), size: 'extinction' } }, { at: 2150, act: { kind: 'sea', metres: 10 } }] });
     for (const mark of report.marks) expect(mark.problems).toEqual([]);
     expect(report.fewest).toBeGreaterThan(0.0099);

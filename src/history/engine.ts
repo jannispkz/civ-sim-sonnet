@@ -27,14 +27,14 @@ import { census, refresh, society } from './society.ts';
 import { T } from './techs.ts';
 import { notableOf, place, snapshot, somewhere, worldStats } from './view.ts';
 import { voyages } from './voyages.ts';
-import { beginWild, fate } from './wild.ts';
+import { beginWild, fate, mend, unsteered } from './wild.ts';
 import { World } from './world.ts';
 
 const SALT_START = 1;
 
 export interface Engine {
   readonly seed: string;
-  /** 'wild' for a world where anything can happen from the start; one that began like real history stays 'real', even once the user has freed it. */
+  /** 'wild' for a world where anything can happen from the start; one that began like real history stays 'real', whatever the user has done to it. */
   readonly mode: Mode;
   readonly world: World;
   /** Milliseconds spent in each part of the step so far, for tuning. */
@@ -99,8 +99,8 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
     };
     // Real history looks ahead from today. A wild world reckons with the air and the sea from
     // its first engine, and with the rest from its first thinking machine, whenever those come.
-    if (!s.future && (s.wild ? s.techFirst[T.steam] !== null : s.year >= TODAY)) beginFuture(w);
-    if (s.wild && s.future && !s.future.start && s.techFirst[T.ai] !== null) beginModern(w);
+    if (!s.future && (unsteered(w) ? s.techFirst[T.steam] !== null : s.year >= TODAY)) beginFuture(w);
+    if (unsteered(w) && s.future && !s.future.start && s.techFirst[T.ai] !== null) beginModern(w);
     keepPace(w);
     // With short steps the slow passes need not do everything every step. The passes over
     // provinces see to a share of them each step, the others take turns, and each covers the
@@ -148,7 +148,8 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
       lap('future');
     }
     if (s.wild) {
-      fate(w, dt);
+      if (s.wild.steered) mend(w, dt);
+      else fate(w, dt);
       lap('fate');
     }
     s.year += dt;
@@ -158,7 +159,7 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
   return {
     seed,
     get mode(): Mode {
-      return w.s.wild && !w.s.wild.freed ? 'wild' : 'real';
+      return unsteered(w) && !w.s.wild!.freed ? 'wild' : 'real';
     },
     world: w,
     timings,

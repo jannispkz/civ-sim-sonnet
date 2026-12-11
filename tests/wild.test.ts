@@ -7,7 +7,7 @@ import { readEarth } from '../src/earth/node.ts';
 import { createEngine } from '../src/history/engine.ts';
 import { refreshUse } from '../src/history/field.ts';
 import { NEED_HI, NEED_LO, T, TECH_COUNT } from '../src/history/techs.ts';
-import { forget, survey } from '../src/history/wild.ts';
+import { forget, freeFromHistory, survey } from '../src/history/wild.ts';
 import { ageOf } from '../src/shared/time.ts';
 import type { Job, JobReply, Report } from '../scripts/history-job.ts';
 
@@ -43,13 +43,29 @@ describe('one seed and mode, one history', () => {
   }, 600_000);
 });
 
-describe('stepping into a real world', () => {
+describe('a world like real history that was acted on', () => {
+  test('is still steered, and goes on being named by the calendar', () => {
+    const engine = createEngine(earth, 'hearth');
+    engine.advanceTo(-3000);
+    const town = engine.snapshot().cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    expect(engine.act({ kind: 'meteor', cell: town.cell, size: 'country' }).ok).toBe(true);
+    engine.advanceTo(-2900);
+    expect(engine.mode).toBe('real');
+    expect(engine.snapshot().wild).toBeUndefined();
+    expect(engine.world.s.wild!.steered).toBe(true);
+    expect(engine.world.s.wild!.forks).toEqual([]);
+  }, 120_000);
+});
+
+describe('a world freed by an older version', () => {
   const start = createEngine(earth, 'hearth');
   start.advanceTo(1200);
   const saved = start.save();
   const stepIn = () => {
     const engine = createEngine(earth, 'hearth', saved);
     const town = engine.snapshot().cities.filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+    // What older versions did on the first act, then the act itself.
+    freeFromHistory(engine.world);
     expect(engine.act({ kind: 'fate', cell: town.cell, fate: 'good-health', person: { origin: town.cell, line: 1, generation: 1, member: 0 }, name: 'Ada', place: town.name }).ok).toBe(true);
     return engine;
   };
