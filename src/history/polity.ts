@@ -471,8 +471,8 @@ function act(w: World, dt: number): void {
     const bond = tieBetween(w, id, other);
     // Tribute buys peace both ways. Only a hard and careless ruler turns on an ally.
     if (bond?.kind === 'tribute' || (bond?.kind === 'alliance' && (pol.martial < 0.65 || pol.admin > 0.6))) continue;
-    // Whoever would stand by them is counted too: allies are worth having before a blow is struck.
-    const shield = guard[other] - (bond?.kind === 'alliance' ? 0.3 * pol.power : 0);
+    // Once treaties are printed and known abroad, whoever would stand by them is counted too, before a blow is struck.
+    const shield = uses(w, them, T.printing) ? guard[other] - (bond?.kind === 'alliance' ? 0.3 * pol.power : 0) : 0;
     const edge = mine / (theirs + Math.max(0, shield) * arrives(w.days[q], them.reach) + 1e-9);
     if (edge < 0.8) continue;
     let hazard = dt * 0.012 * (0.3 + 1.4 * pol.martial) * Math.min(1.2, (edge - 0.8) / 1.2 + 0.1);
@@ -997,8 +997,8 @@ function wars(w: World, dt: number): void {
     const helpers = s.wars.filter((other) => other.aid === war.id).map((other) => s.polities[other.a - 1]);
     if (helpers.length >= 2) settle(w, winner, loser, [winner, loser, ...helpers]);
     const small = loser.provinces <= Math.max(3, 0.4 * winner.provinces);
-    // Under a crown without engines, one beaten may be left its own house for tribute.
-    const bows = war.aid === undefined && gains >= 1 && (small || gains >= 4) && mayBow(w, loser, winner) && tributariesOf(w, loser.id).length === 0 && w.roll(SALT_BOW, war.id) < 0.35;
+    // Under a crown without engines, one beaten may be left its own house for tribute. One small enough to swallow seldom is.
+    const bows = war.aid === undefined && gains >= 1 && (small || gains >= 2) && mayBow(w, loser, winner) && tributariesOf(w, loser.id).length === 0 && w.roll(SALT_BOW, war.id) < (small ? 0.08 : 0.4);
     // A beaten state much smaller than its conqueror is taken whole.
     const whole = !bows && gains >= 1 && loser.government !== 'colony' && small;
     endWar(w, war, { how: whole ? 'swallowed' : 'worn', side: beaten });
