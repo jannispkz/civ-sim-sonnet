@@ -9,7 +9,7 @@
  */
 import { placeName } from '../shared/names.ts';
 import { TODAY, formatYear } from '../shared/time.ts';
-import type { FutureInfo } from '../shared/world.ts';
+import type { Body, BodyHistory, FutureInfo, SpaceInfo } from '../shared/world.ts';
 import { modernPlague } from './disease.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
 import { SITES } from './geo.ts';
@@ -482,37 +482,66 @@ function spaceflight(w: World): void {
   f.orbit += (500 * ports.length * (1 + 12 * f.share.fusion + (colonies ? 80 * (0.1 + f.share.colonies) : 0)) - f.orbit) * 0.05;
 
   if (!f.moonBase) {
-    if (w.roll(SALT_SPACE, 1) < 1 / 6) {
+    const founding = w.roll(SALT_SPACE, 1) < 1 / 6;
+    // People may visit before anyone stays. A roll of its own, so that nothing else moves.
+    if (s.firsts.moonLanding === undefined && (founding || w.roll(SALT_SPACE, 11) < 1 / 4)) {
+      s.firsts.moonLanding = year;
+      beyond(w, 'moon', 3, `${leader.name} lands the first people on the Moon. They stand on the rim of a crater near the south pole, where the sun hardly sets.`);
+    }
+    if (founding) {
       f.moonBase = `${coin(w, leader, 1)} Station`;
       f.moon = 40;
-      w.log('space', 3, `${leader.name} plants ${f.moonBase} at the south pole of the Moon. For the first time people have an address that is not on Earth.`, -1);
+      s.firsts.moonSince = year;
+      beyond(w, 'moon', 3, `${leader.name} plants ${f.moonBase} at the south pole of the Moon. For the first time people have an address that is not on Earth.`);
     }
   } else {
     const room = colonies ? 2e5 + 3e6 * w.fixed(SALT_SPACE, 2) : 9000;
     const had = f.moon;
     f.moon += f.moon * 0.09 * (1 - f.moon / room);
-    if (had < 5000 && f.moon >= 5000) w.log('space', 2, `${f.moonBase} on the Moon is a town now, with five thousand people, a school and a quarrel about water rights.`, -1);
-    if (had < 5e5 && f.moon >= 5e5) w.log('space', 2, 'Half a million people live on the Moon. On clear nights their lights can be seen from Earth with the naked eye.', -1);
+    // Children are born where homes have been built for them. Before that the station holds only grown people.
+    if (colonies && s.firsts.moonChild === undefined && s.firsts.moonSince !== undefined && f.moon >= 300 && f.moon < 20000) {
+      s.firsts.moonChild = year;
+      beyond(w, 'moon', 3, `A child is born at ${f.moonBase}, the first person born on the Moon.`);
+    }
+    if (had < 5000 && f.moon >= 5000) beyond(w, 'moon', 2, `${f.moonBase} on the Moon is a town now, with five thousand people, a school and a quarrel about water rights.`);
+    if (had < 5e5 && f.moon >= 5e5) beyond(w, 'moon', 2, 'Half a million people live on the Moon. On clear nights their lights can be seen from Earth with the naked eye.');
+  }
+
+  // An expedition to Mars, there and back, before anyone can stay.
+  if (!colonies && f.moonBase && !f.marsBase && s.firsts.marsLanding === undefined && w.roll(SALT_SPACE, 12) < 1 / 12) {
+    s.firsts.marsLanding = year;
+    beyond(w, 'mars', 3, `${leader.name} puts the first people on Mars. They wait a year and a half for the planets to line up again, and come home.`);
   }
 
   if (colonies && !f.marsBase && w.roll(SALT_SPACE, 3) < 1 / 9) {
     f.marsBase = coin(w, leader, 2);
     f.mars = 60;
-    w.log('space', 3, `After seven months in the dark, settlers from ${leader.name} land on Mars and name their dome ${f.marsBase}. They do not expect to go home.`, -1);
+    s.firsts.marsLanding ??= year;
+    s.firsts.marsSince = year;
+    beyond(w, 'mars', 3, `After seven months in the dark, settlers from ${leader.name} land on Mars and name their dome ${f.marsBase}. They do not expect to go home.`);
   } else if (f.mars > 0) {
     const had = f.mars;
     f.mars += f.mars * 0.075 * (1 - f.mars / (2e6 + 4e7 * w.fixed(SALT_SPACE, 4)));
-    if (had < 300 && f.mars >= 300) w.log('space', 3, `A child is born at ${f.marsBase}: the first person who has never seen the Earth except as a star.`, -1);
-    if (had < 1e5 && f.mars >= 1e5) w.log('space', 2, `${f.marsBase} and its sister domes hold a hundred thousand Martians.`, -1);
-    if (had < 5e6 && f.mars >= 5e6) w.log('space', 2, 'Five million people live on Mars, more than lived on the whole Earth when farming began.', -1);
+    if (had < 300 && f.mars >= 300) {
+      s.firsts.marsChild ??= year;
+      beyond(w, 'mars', 3, `A child is born at ${f.marsBase}: the first person who has never seen the Earth except as a star.`);
+    }
+    if (had < 1e5 && f.mars >= 1e5) beyond(w, 'mars', 2, `${f.marsBase} and its sister domes hold a hundred thousand Martians.`);
+    if (had < 5e6 && f.mars >= 5e6) beyond(w, 'mars', 2, 'Five million people live on Mars, more than lived on the whole Earth when farming began.');
     if (!f.marsFree && f.mars > 3e5 && w.roll(SALT_SPACE, 5) < 1 / 40) {
       f.marsFree = true;
-      w.log('space', 3, `Mars declares itself free. The Republic of ${f.marsBase} will pay no more tax to any government it cannot see.`, -1);
+      beyond(w, 'mars', 3, `Mars declares itself free. The Republic of ${f.marsBase} will pay no more tax to any government it cannot see.`);
     }
   }
   once(w, 'asteroidOre', f.moonBase !== '' && w.roll(SALT_SPACE, 6) < 1 / 30, 'space', 2, `The first cargo of metal cut from an asteroid comes down near ${ports[0].name}. Miners on Earth read the news with dread.`, w.cityCell(ports[0]));
   once(w, 'starProbe', s.techFirst[T.fusion] !== null && f.moon > 5000 && w.roll(SALT_SPACE, 7) < 1 / 80, 'space', 3, 'A ship with nobody aboard sets out for the nearest star. Those who launched it will not live to hear from it.', -1);
   once(w, 'signal', f.orbit > 20000 && w.roll(SALT_SPACE, 8) < 1 / 900, 'space', 3, 'A radio dish on the far side of the Moon hears a pattern from a nearby star that nothing in nature should make. It lasts nine minutes and never returns.', -1);
+}
+
+/** News from the Moon or Mars: it has no place on the map of the Earth, but a world it happened on. */
+function beyond(w: World, body: Body, importance: 2 | 3, text: string): void {
+  w.log('space', importance, text, -1);
+  w.s.events[w.s.events.length - 1].body = body;
 }
 
 /** Says something one time only, when its moment comes. */
@@ -766,8 +795,27 @@ export function ageName(w: World): string {
   return 'The age of thinking machines';
 }
 
+function spaceInfo(w: World): SpaceInfo | undefined {
+  const s = w.s;
+  const f = s.future!;
+  const of = (name: string, landed?: number, since?: number, child?: number, free?: boolean): BodyHistory | undefined =>
+    name || landed !== undefined ? { name, ...(landed !== undefined ? { landed } : null), ...(since !== undefined ? { since } : null), ...(child !== undefined ? { child } : null), ...(free ? { free } : null) } : undefined;
+  const moon = of(f.moonBase, s.firsts.moonLanding, s.firsts.moonSince, s.firsts.moonChild);
+  const mars = of(f.marsBase, s.firsts.marsLanding, s.firsts.marsSince, s.firsts.marsChild, f.marsFree);
+  if (!moon && !mars) return undefined;
+  return {
+    ports: spaceports(w).length,
+    colonies: s.techFirst[T['space-colonies']] !== null,
+    fusion: f.share.fusion,
+    ...(s.wild && s.year < s.wild.skyUntil ? { closed: true } : null),
+    ...(moon ? { moon } : null),
+    ...(mars ? { mars } : null),
+  };
+}
+
 export function futureInfo(w: World): FutureInfo {
   const f = w.s.future!;
+  const space = spaceInfo(w);
   return {
     age: ageName(w),
     seaRise: seaLevel(w),
@@ -775,6 +823,7 @@ export function futureInfo(w: World): FutureInfo {
     orbit: Math.round(f.orbit),
     moon: Math.round(f.moon),
     mars: Math.round(f.mars),
+    ...(space ? { space } : null),
   };
 }
 
