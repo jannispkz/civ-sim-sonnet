@@ -26,6 +26,9 @@ import { today } from './family.ts';
 import { deadAt, Families, type Life, livesAt, roadOf, serving, whereAt } from './lives.ts';
 import { buried, funeralRite, type Rite } from './occasions.ts';
 import { bierAt, riteVeil, showProcession } from './riteArt.ts';
+import { festivalRite, LEAVES } from './civic.ts';
+import type { Feast } from './feasts.ts';
+import { festivalVeil, groundsOf } from './festivalArt.ts';
 import type { Brush } from './draw.ts';
 import type { Service } from './muster.ts';
 import { enrol, fellIn, ordain, sideOf } from './ranks.ts';
@@ -143,6 +146,8 @@ export interface Caption {
   weather: string;
   sky: string;
   trouble: string;
+  /** What the town keeps today, if anything. */
+  feast: string;
   /** Someone lives here to be followed. */
   peopled: boolean;
 }
@@ -396,6 +401,7 @@ export class NearView {
       line: [...townLine(place, ground), holds || place.culture.name, ...known].filter(Boolean).join(' · '),
       weather: `${weather.season} · ${weather.temperature}°C`,
       sky: [weather.sky, river || BIOME_NAMES[ground.biome]].join(' · '),
+      feast: !revolt && !siege?.plot ? (stage.feasts().today?.name ?? '') : '',
       trouble: [war ? warLine(war, { chapter, walled: siege!.walled, broken }) : place.strife.war ? 'War' : '', revolt && revoltLine(revolt, revolt.chapter(this.warClock - revolt.since)), telling, besides('famine', 'Food shortage'), besides('plague', 'Epidemic')].filter(Boolean).join(' · '),
       peopled: stage.walkers.length > 0,
     };
@@ -442,6 +448,7 @@ export class NearView {
       weather: `${weather.season} · ${weather.temperature}°C`,
       sky: sea ? weather.sky : [weather.sky, BIOME_NAMES[earth.biome[war.met]]].join(' · '),
       trouble: fieldLine(war, { chapter: battle.chapter(t), broken: Boolean(battle.blow && t >= battle.blow.at) }),
+      feast: '',
       peopled: false,
     };
   }
@@ -555,6 +562,46 @@ export class NearView {
     else this.emit();
   }
 
+  /** The next day the town in view keeps, and how many days off it is. */
+  get holiday(): { name: string; days: number } | null {
+    const stage = this.here?.stage;
+    const next = stage?.feasts().next;
+    if (!stage || !next || this.speed.years || stage.revolt || stage.war?.plot) return null;
+    return { name: next.feast.name, days: next.offset - stage.feasts().day };
+  }
+
+  /** Lets the days go by to the town's next feast, and shows where it begins. */
+  toFeast(): void {
+    const stage = this.here?.stage;
+    const next = stage?.feasts().next;
+    if (!stage || !next) return;
+    this.date = Math.max(this.date, stage.place.year + next.offset / yearDays(stage.place.year));
+    this.minute = LEAVES - 5;
+    this.newDay(true);
+    if (this.following) this.find();
+    else this.takeInFeast(stage, next.feast);
+    if (!this.pace) this.setPace(this.resume);
+    else this.emit();
+  }
+
+  /** Comes down over the square and the beginning of the way there. */
+  private takeInFeast(stage: Stage, feast: Feast): void {
+    const town = this.visible.find((t) => t.stage === stage);
+    if (!town) return;
+    this.framing = null;
+    const { ground } = stage;
+    const rite = festivalRite(ground, feast);
+    const points = [groundsOf(ground).square, rite.from].map((p) => ground.project(p.u, p.v));
+    const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+    const west = Math.min(...xs) - 120, east = Math.max(...xs) + 120, north = Math.min(...ys) - 90, south = Math.max(...ys) + 80;
+    const camera = this.host.camera;
+    const wide = camera.width - camera.inset.left - camera.inset.right;
+    const tall = camera.height - camera.inset.top - camera.inset.bottom;
+    const z = Math.min(wide / (east - west), tall / (south - north));
+    const to = fromArt(town.spot, (west + east) / 2, (north + south) / 2);
+    camera.flyTo(to.lon, to.lat, Math.max(CLOSE * 1.3, Math.min(FOLLOW_SCALE, z * ART_PER_DEGREE)), 1.2);
+  }
+
   /** Between towns: the country under the middle of the view, with no town's name on it. */
   private openCountry(): Caption | null {
     const weather = this.focus?.stage.weather;
@@ -568,6 +615,7 @@ export class NearView {
       weather: `${weather.season} · ${weather.temperature}°C`,
       sky: [weather.sky, BIOME_NAMES[earth.biome[cell]]].join(' · '),
       trouble: '',
+      feast: '',
       peopled: false,
     };
   }
@@ -1679,6 +1727,13 @@ export class NearView {
         shine.globalAlpha = c.globalAlpha;
         shine.imageSmoothingEnabled = c.imageSmoothingEnabled;
         shining = { c: shine, minute: lampHour, weather: lamps ? weather! : stage.weather, residents: stage.walkers };
+      }
+      // What the town keeps today, unless something has driven it from the streets.
+      const feast = near && !harm && !revolt && !siege?.plot && !this.speed.years ? stage.feasts().today : null;
+      if (feast) {
+        const dressed = festivalVeil(stage.ground, feast, this.minute, this.warClock);
+        veils.push(dressed);
+        lit.push({ spot: town.spot, art: dressed });
       }
       if (near && !harm) {
         // The day's weddings and burials, and the burial of the followed one whoever is there to walk in it.

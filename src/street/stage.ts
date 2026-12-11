@@ -5,6 +5,7 @@ import type { ActRecord, Battle, ChronicleEvent, PlaceContext, WorldSnapshot } f
 import { planDay, resident, type Walker } from './day.ts';
 import { household } from './family.ts';
 import { deadAt, Families, type Life, livesAt, whereAt } from './lives.ts';
+import { type Feast, feastOn, nextFeast } from './feasts.ts';
 import { gatherings } from './occasions.ts';
 import type { Ordeal } from './ordeal.ts';
 import type { Revolt } from './revolt.ts';
@@ -92,6 +93,12 @@ export class Stage {
   jumpTo(moment: number, minute: number) {
     const days = yearDays(this.place.year);
     this.skip = { date: this.place.year + Math.ceil((moment - this.place.year) * days) / days, minute };
+  }
+  private kept?: { day: number; today: Feast | null; next: { feast: Feast; offset: number } | null };
+  /** The feast of the day on show, if it is one, and the next one after it. */
+  feasts() {
+    if (this.kept?.day !== this.day) this.kept = { day: this.day, today: feastOn(this.place, this.day), next: nextFeast(this.place, this.day + 1) };
+    return this.kept;
   }
   /** The processions, ceremonies and new graves of the day on show. */
   gatherings() {

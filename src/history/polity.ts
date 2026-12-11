@@ -118,6 +118,7 @@ function crown(w: World, pol: Polity): void {
   const s = w.s;
   const rng = w.rng(SALT_RULER, pol.id * 512 + pol.reigns);
   pol.reigns++;
+  pol.crowned = s.year;
   const culture = s.cultures[pol.culture - 1];
   const elected = ELECTED.includes(pol.government);
   const female = rng.chance(elected && s.year > 1900 ? 0.25 : 0.1);

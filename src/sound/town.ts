@@ -11,6 +11,7 @@ import type { Technique } from '../shared/world.ts';
 import type { SoundName } from './bank.ts';
 import { clamp01, smooth } from './dsp.ts';
 import { ordealSources } from './ordeal.ts';
+import { feastSources } from './feast.ts';
 import { revoltSources } from './revolt.ts';
 import { fighting, storyTime, warSources } from './war.ts';
 
@@ -354,6 +355,10 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     const shore = docks.length ? docks : here.water;
     now('gull', shore, docks.length ? 4 : 9, day * (ruined ? 0.5 : 1), 1.4);
   }
+
+  // A feast, where nothing has driven it from the streets.
+  const feast = alive && moving && !clock.lapse && !revolt && !battle ? stage.feasts().today : null;
+  if (feast) found.push(...feastSources(ground, feast, m));
 
   // Trouble.
   if (revolt && alive && moving) found.push(...revoltSources(revolt, risen, { centre: here.centre, temples, metal }));

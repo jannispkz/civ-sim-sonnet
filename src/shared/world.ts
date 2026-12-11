@@ -603,6 +603,8 @@ export interface PlaceContext {
   scourges?: Scourge[];
   /** A revolt that has just happened in this town. */
   uprising?: Uprising;
+  /** A ruler just crowned, where this town is the seat they are crowned in. */
+  crowning?: { year: number; ruler: string };
   /** Crops grown and animals kept here (names from earth.ts). Empty for foragers. */
   grows: string[];
   keeps: string[];

@@ -7,7 +7,7 @@ import { stepLength } from '../shared/time.ts';
 import { FRESH_YEARS } from '../shared/war.ts';
 import { CELLS, cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { roll } from '../shared/rng.ts';
-import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Technique, type Uprising, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
+import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Government, type Technique, type Uprising, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
 import { advanced, cityLand, futureInfo, seaLevel, spaceports } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
 import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
@@ -298,6 +298,16 @@ export function snapshot(w: World): WorldSnapshot {
     ...(s.scourges ? { scourges: { strikes: Float32Array.from(s.scourges.strikes), names: { ...s.scourges.names }, sent: s.scourges.sent.slice() } } : null),
     ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null) }) as typeof war) } : null),
   };
+}
+
+/** Governments that crown, anoint or hail whoever comes to rule them. */
+const CROWNS: ReadonlySet<Government> = new Set(['tribe', 'chiefdom', 'city-state', 'kingdom', 'empire', 'theocracy']);
+
+/** A crowning in a state's capital, for as long as the history is no more than a step or a year past it. */
+function crowningHere(w: World, pol: Polity | null | undefined, cell: number): { crowning?: { year: number; ruler: string } } {
+  if (!pol || pol.crowned === undefined || !CROWNS.has(pol.government) || w.s.year - pol.crowned > Math.max(1, stepLength(pol.crowned))) return {};
+  const city = w.cityOf(pol.capital);
+  return (city ? w.cityCell(city) : w.cellOfProvince(pol.capital)) === cell ? { crowning: { year: pol.crowned, ruler: pol.ruler } } : {};
 }
 
 /** The latest revolt in a town, for as long as it is news: a few years, or a step of history where that is longer. */
@@ -600,6 +610,7 @@ export function place(w: World, cell: number): PlaceContext {
     strife: { war: w.warUntil[p] > year, plague: w.plagueUntil[p] > year, famine: w.famineUntil[p] > year },
     ...scourgesHere(w, p),
     ...uprisingHere(w, cell),
+    ...crowningHere(w, onLand ? pol : null, cell),
     grows,
     keeps,
     notables,

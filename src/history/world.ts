@@ -44,6 +44,8 @@ export interface Polity {
   span: number;
   /** Renewed whenever the state is refounded by a revolution. */
   renewed: number;
+  /** The year the present ruler came to power, for those who look on. Absent in older saves. */
+  crowned?: number;
   peakArea: number;
   /** 0 none, 1 called an empire, 2 called a great empire. */
   hailed: number;
