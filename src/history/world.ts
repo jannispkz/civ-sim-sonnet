@@ -8,6 +8,7 @@ import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import type { ActRecord, Battle, Breakup, Fall, Jolt, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service, Tie, League, Uprising } from '../shared/world.ts';
 import type { Future } from './future.ts';
+import type { Money } from './money.ts';
 import type { Strait } from './straits.ts';
 import type { Trade } from './trade.ts';
 import type { Wild } from './wild.ts';
@@ -69,6 +70,8 @@ export interface Polity {
   foreign: number;
   /** A conqueror sent by the user leads it: the factor on its strength, until they die. */
   drive?: number;
+  /** What its people pay with (see money.ts). Absent until the first reckoning of its trade. */
+  money?: Money;
   // Only records, for those who look on: nothing in the history reads them back.
   jolts?: Jolt[];
   broke?: Breakup;

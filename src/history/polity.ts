@@ -8,6 +8,7 @@ import { Biome, Flag } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
+import { STRAIT_NAMES } from '../shared/goods.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
 import { Cause, PULLS, type BreakCause, type Battle, type Fall, type Government, type Jolt, type Obituary, type Peril, type Pull, type StateAffairs, type WarCause, type WarEnd, type WarRecord } from '../shared/world.ts';
 import { answered, breakLeague, callAllies, congress, councils, greatCamps, names, openGreatWar, sameLeague, settle } from './coalitions.ts';
@@ -16,8 +17,10 @@ import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
 import { clamp, pow, ramp } from './math.ts';
+import { dismay } from './money.ts';
 import { addNotable } from './people.ts';
 import { round, sack } from './settlements.ts';
+import { straitBetween } from './straits.ts';
 import { T } from './techs.ts';
 import { rose } from './uprisings.ts';
 import { forget, ruinOfStates, unsteered } from './wild.ts';
@@ -146,6 +149,9 @@ export function createPolity(w: World, capital: number, government: Government, 
     far: 0,
     foreign: 0,
   };
+  // People go on paying with the money they had, whoever rules them now.
+  const before = w.polity(overlord || w.owner[capital]);
+  if (before?.money) pol.money = { ...before.money };
   s.polities.push(pol);
   s.alive.push(id);
   crown(w, pol);
@@ -327,6 +333,7 @@ function finish(w: World, pol: Polity): void {
     pol.fall ??= { how: 'landless' };
     pol.ended = s.year;
   }
+  delete pol.money;
   forgetState(w, pol.id);
   for (const other of pol.wars) {
     const enemy = s.polities[other - 1];
@@ -492,6 +499,8 @@ function act(w: World, dt: number): void {
     if (bond?.kind === 'alliance') hazard *= 0.5;
     if (bond?.kind === 'rivalry' && !(pol.nuclear && them.nuclear)) hazard *= 1.8;
     if (sameLeague(w, id, other)) hazard *= 0.4;
+    // Whoever lives by a strait wants it open, or its own.
+    if (w.s.straits && straitBetween(w, other, id)) hazard *= 2.5;
     // The camps of a cold war fight each other where their patrons are not.
     if (camps && patronsOf(w, camps, id, other)) hazard *= 3;
     if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
@@ -819,6 +828,7 @@ function quarrel(w: World, pol: Polity, them: Polity, q: number, edge: number): 
   const zeal = pol.faith !== them.faith && pol.zeal > ZEALOUS;
   const martial = pol.martial > WARLIKE;
   const bond = tieBetween(w, pol.id, them.id)?.kind;
+  const strait = straitBetween(w, them.id, pol.id)?.id;
   return {
     by: 'quarrel',
     ...(edge >= 1 ? { stronger: true } : null),
@@ -831,6 +841,7 @@ function quarrel(w: World, pol: Polity, them: Polity, q: number, edge: number): 
     ...(fromOverSea(w, pol, them) ? { oversea: true } : null),
     ...(pol.government === 'colony' ? { colony: true } : null),
     ...(bond === 'rivalry' ? { feud: true } : null),
+    ...(strait ? { strait } : null),
     ...(bond === 'alliance' ? { betrayal: true } : null),
     ...(zeal || martial ? { ruler: pol.ruler } : null),
   };
@@ -854,7 +865,7 @@ function declare(w: World, pol: Polity, them: Polity, q: number, edge: number): 
     if (broken) betrayal(w, pol);
     const answer = callAllies(w, war, pol, them);
     const wide = answer.defenders.length + answer.attackers.length >= 2 && great.includes(them.id);
-    const news = broken ? `${pol.name} breaks its word and falls on ${them.name}, its ally, over ${w.placeName(q)}.` : `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`;
+    const news = broken ? `${pol.name} breaks its word and falls on ${them.name}, its ally, over ${w.placeName(q)}.` : why.by === 'quarrel' && why.strait ? `${pol.name} goes to war with ${them.name}, which holds ${STRAIT_NAMES[why.strait]}, over the way through.` : `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`;
     const behind = proxy ? ` Behind them stand ${proxy[0].name} and ${proxy[1].name}, who dare not fight each other.` : '';
     w.log('war', big || wide || broken || proxy ? 2 : 1, news + answered(answer, pol, them) + behind, cell);
     return;
@@ -1061,6 +1072,7 @@ export function leanings(w: World, pol: Polity): Record<Pull, number> {
     hardship: w.plagueUntil[cap] > year || w.famineUntil[cap] > year ? -0.1 : 0,
     faith: w.faith[cap] === pol.faith ? 0.05 : 0,
     wealth: 0.1 * ramp(pol.income, 5000, 25000),
+    money: -0.12 * dismay(pol, year),
   };
 }
 

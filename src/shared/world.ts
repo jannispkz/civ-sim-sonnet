@@ -4,6 +4,7 @@
  * The one thing that does is an `Act`, asked for on purpose and written into the world: the same
  * seed, mode and acts at the same steps always give the same history.
  */
+import type { StraitId } from './goods.ts';
 import type { Arms } from './war.ts';
 import type { Scourge, Scourges } from './scourge.ts';
 
@@ -114,6 +115,8 @@ export const Cause = {
   Comrades: 32768,
   /** A rivalry between two great powers with the bomb. */
   ColdWar: 65536,
+  /** One taxes or shuts a strait that the other lives by. */
+  Strait: 131072,
 } as const;
 
 export type TieKind = 'alliance' | 'tribute' | 'rivalry';
@@ -165,7 +168,7 @@ export interface PolityInfo {
 }
 
 /** The things that pull a state's stability up or down, in the order the engine adds them up. */
-export const PULLS = ['ruler', 'distance', 'war', 'strangers', 'age', 'hardship', 'faith', 'wealth'] as const;
+export const PULLS = ['ruler', 'distance', 'war', 'strangers', 'age', 'hardship', 'faith', 'wealth', 'money'] as const;
 export type Pull = (typeof PULLS)[number];
 
 /** A sudden thing that moved a state's stability, written down as it happened. */
@@ -719,6 +722,8 @@ export type WarCause =
       oversea?: true;
       /** It was a colony, which wants the whole country. */
       colony?: true;
+      /** The other held a strait it lived by, and taxed it or kept it shut. */
+      strait?: StraitId;
       /** Who ruled it. */
       ruler?: string;
     }

@@ -10,10 +10,11 @@
  * and what it earns by trade.
  */
 import { G, GOODS, GOOD_COUNT, STRAITS } from '../shared/goods.ts';
-import { EdgeKind } from './geo.ts';
+import { EdgeKind, type Geo } from './geo.ts';
 import { CARRIED, GOOD_DEFS, ORE_GOODS, ableTo, breedsHorses, industryOf, lodesOf, veinLife, wantedBy, yieldOf } from './goods.ts';
 import { Heap } from './heap.ts';
 import { clamp, ramp } from './math.ts';
+import { coinage, easeOf, partnersOf } from './money.ts';
 import { LIVES_BY, crownOf, gatesOf, straits } from './straits.ts';
 import { T } from './techs.ts';
 import type { World } from './world.ts';
@@ -47,6 +48,8 @@ export const FAR = 3500;
 const PORTAGE = 3;
 const TOLL = 2.5;
 const NEVER = 1e9;
+/** What carriage costs where there is neither state nor coin, against a land with good coins. */
+const BARTER = 1.22;
 
 /** Years between two reckonings. */
 export function tradeEvery(year: number): number {
@@ -99,6 +102,15 @@ const scratch = {
   near: new Float32Array(0),
   offers: new Uint32Array(0),
   gates: new Uint16Array(0),
+};
+
+/** The lanes found so far in one reckoning, and where each pair of marts is kept among them. */
+const lanes = {
+  count: 0,
+  a: new Int32Array(MAX_LANES),
+  b: new Int32Array(MAX_LANES),
+  link: new Int32Array(MAX_LANES),
+  cost: new Float32Array(MAX_LANES),
   slot: new Int32Array(HASH),
 };
 
@@ -134,15 +146,23 @@ function haulOf(w: World, p: number, e: number, q: number, fighting: Uint8Array)
     if (a && b && fighting[a] && fighting[b] && w.s.polities[a - 1].wars.includes(b)) cost *= 3;
   } else if (!a) cost *= 1.25;
   if (w.warUntil[p] > w.s.year || w.warUntil[q] > w.s.year) cost *= 1.3;
+  cost *= (ease[a] + ease[b]) / 2;
   return cost;
 }
 
 const fighting = new Uint8Array(65536);
+/** For each state what its money does to the cost of trade; for nobody's land, barter. */
+const ease = new Float32Array(65536);
 
 function hauls(w: World, haul: Float32Array): void {
   const geo = w.geo;
   fighting.fill(0);
-  for (const id of w.s.alive) if (w.s.polities[id - 1].wars.length) fighting[id] = 1;
+  ease[0] = BARTER;
+  for (const id of w.s.alive) {
+    const pol = w.s.polities[id - 1];
+    if (pol.wars.length) fighting[id] = 1;
+    ease[id] = easeOf(w, pol);
+  }
   const gates = gatesOf(geo);
   let shut = 0;
   let toll = 0;
@@ -234,53 +254,18 @@ export function reckon(w: World): Reckoning {
   const M = list.length;
   while (heap.size) {
     const p = heap.pop();
-    if (heap.key > dist[p]) continue;
-    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
-      const q = geo.edgeTo[e];
-      if (haul[e] >= NEVER) continue;
-      // Keys are kept as `dist` holds them (see `markets` in network.ts).
-      const next = Math.fround(dist[p] + haul[e]);
-      if (next < dist[q]) {
-        dist[q] = next;
-        mart[q] = mart[p];
-        way[q] = geo.edgeBack[e];
-        heap.push(next, q);
-      }
-    }
+    if (heap.key <= dist[p]) gather(geo, p, haul, dist, mart, way);
   }
 
   // Where the country of one mart meets another's there is a lane between the two: the cheapest crossing.
-  const { slot } = scratch;
-  slot.fill(-1);
-  const laneA = new Int32Array(MAX_LANES);
-  const laneB = new Int32Array(MAX_LANES);
-  const laneLink = new Int32Array(MAX_LANES);
-  const laneCost = new Float32Array(MAX_LANES);
-  let L = 0;
-  for (let p = 0; p < P; p++) {
-    const a = mart[p];
-    if (a < 0) continue;
-    for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
-      const q = geo.edgeTo[e];
-      const b = mart[q];
-      if (b <= a || haul[e] >= NEVER) continue;
-      const cost = dist[p] + haul[e] + dist[q];
-      let h = (Math.imul(a, 40503) ^ Math.imul(b, 9973)) & (HASH - 1);
-      while (slot[h] >= 0 && (laneA[slot[h]] !== a || laneB[slot[h]] !== b)) h = (h + 1) & (HASH - 1);
-      let lane = slot[h];
-      if (lane < 0) {
-        if (L === MAX_LANES) continue;
-        lane = slot[h] = L++;
-        laneA[lane] = a;
-        laneB[lane] = b;
-        laneCost[lane] = NEVER;
-      }
-      if (cost < laneCost[lane]) {
-        laneCost[lane] = cost;
-        laneLink[lane] = e;
-      }
-    }
-  }
+  lanes.count = 0;
+  lanes.slot.fill(-1);
+  for (let p = 0; p < P; p++) if (mart[p] >= 0) meet(geo, p, haul, dist, mart);
+  const L = lanes.count;
+  const laneA = lanes.a.slice(0, L);
+  const laneB = lanes.b.slice(0, L);
+  const laneLink = lanes.link.slice(0, L);
+  const laneCost = lanes.cost.slice(0, L);
   // Which straits each lane passes, on the way out of one country, across, and into the other.
   const mask = scratch.gates;
   const laneGates = new Uint16Array(L);
@@ -322,10 +307,10 @@ export function reckon(w: World): Reckoning {
     dist,
     way,
     L,
-    laneA: laneA.slice(0, L),
-    laneB: laneB.slice(0, L),
-    laneLink: laneLink.slice(0, L),
-    laneCost: laneCost.slice(0, L),
+    laneA,
+    laneB,
+    laneLink,
+    laneCost,
     laneGates,
     flow: new Float32Array(GOOD_COUNT * L),
     buys: new Float32Array(GOOD_COUNT * M),
@@ -342,6 +327,51 @@ export function reckon(w: World): Reckoning {
   };
   for (let g = 0; g < GOOD_COUNT; g++) carry(w, made, g, start, around, pit, wealth);
   return made;
+}
+
+// The loops over one province's links are functions of their own for the same reason as in
+// society.ts: called ten thousand times a reckoning they stay compiled.
+
+/** Draws the neighbours of a province into the country of its mart, where that is their cheapest. */
+function gather(geo: Geo, p: number, haul: Float32Array, dist: Float32Array, mart: Int32Array, way: Int32Array): void {
+  for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
+    const q = geo.edgeTo[e];
+    if (haul[e] >= NEVER) continue;
+    // Keys are kept as `dist` holds them (see `markets` in network.ts).
+    const next = Math.fround(dist[p] + haul[e]);
+    if (next < dist[q]) {
+      dist[q] = next;
+      mart[q] = mart[p];
+      way[q] = geo.edgeBack[e];
+      heap.push(next, q);
+    }
+  }
+}
+
+/** Notes every crossing from a province into the country of another mart, if it is the cheapest between the two so far. */
+function meet(geo: Geo, p: number, haul: Float32Array, dist: Float32Array, mart: Int32Array): void {
+  const a = mart[p];
+  const { slot } = lanes;
+  for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) {
+    const q = geo.edgeTo[e];
+    const b = mart[q];
+    if (b <= a || haul[e] >= NEVER) continue;
+    const cost = dist[p] + haul[e] + dist[q];
+    let h = (Math.imul(a, 40503) ^ Math.imul(b, 9973)) & (HASH - 1);
+    while (slot[h] >= 0 && (lanes.a[slot[h]] !== a || lanes.b[slot[h]] !== b)) h = (h + 1) & (HASH - 1);
+    let lane = slot[h];
+    if (lane < 0) {
+      if (lanes.count === MAX_LANES) continue;
+      lane = slot[h] = lanes.count++;
+      lanes.a[lane] = a;
+      lanes.b[lane] = b;
+      lanes.cost[lane] = NEVER;
+    }
+    if (cost < lanes.cost[lane]) {
+      lanes.cost[lane] = cost;
+      lanes.link[lane] = e;
+    }
+  }
 }
 
 function largestNear(w: World, p: number, size: Float32Array, haul: Float32Array): number {
@@ -368,11 +398,13 @@ function country(w: World, p: number, m: number, M: number, offers: number, dist
     wants.hi = w.useHi[p];
     wants.mask = wantedBy(wants.lo, wants.hi);
   }
-  const want = wants.mask;
-  for (let g = 0; g < GOOD_COUNT; g++) {
+  for (let left = wants.mask; left; left &= left - 1) {
+    const g = 31 - Math.clz32(left & -left);
+    wealth[g * M + m] += spare * SHARE[g];
+  }
+  for (let left = offers; left; left &= left - 1) {
+    const g = 31 - Math.clz32(left & -left);
     const at = g * M + m;
-    if ((want >>> g) & 1) wealth[at] += spare * SHARE[g];
-    if (!((offers >>> g) & 1)) continue;
     const hands = yieldOf(w, p, g);
     if (hands <= 0) continue;
     // The price at the mart is that of the best placed pit, less where there are many.
@@ -499,11 +531,41 @@ export function trade(w: World, dt: number): void {
   t.at = s.year;
   last.set(w, { step: s.step, made });
   settleUp(w, made, years);
+  coinage(w, made, partnersOf(w, made), years);
   news(w, made, years);
 }
 
 /** How much more of what carriage leaves behind stays in the town itself than in as many people of the country around. */
 const SEAT = 4;
+
+/** How much of what carriage leaves at a mart comes to a person here. */
+const nearness = (r: Reckoning, p: number): number => (r.way[p] < 0 ? SEAT : 1 / (1 + r.dist[p]));
+
+/** What one province can buy, earns and learns. `each` is what carriage leaves per person here. */
+function earn(w: World, r: Reckoning, p: number, offers: number, suits: number, all: number, near: boolean, each: number, years: number): void {
+  const { M } = r;
+  const m = r.mart[p];
+  const pop = w.pPop[p];
+  let sold = all;
+  if (!near) for (let g = 0; g < GOOD_COUNT; g++) if ((all >>> g) & 1 && r.price[g * M + m] + BULK[g] * r.dist[p] > TOO_DEAR) sold &= ~(1 << g);
+  let earns = each * pop;
+  for (let left = offers; left; left &= left - 1) {
+    const g = 31 - Math.clz32(left & -left);
+    const at = g * M + m;
+    if (r.sells[at] > 0) earns += (r.sells[at] * yieldOf(w, p, g)) / r.supply[at] / 2;
+  }
+  w.sold[p] = sold;
+  w.trade[p] = clamp(earns / (pop * w.income[p]), 0, 1);
+  const wants = sold & CARRIED & suits & ~w.makes[p] & ~offers;
+  if (wants) plant(w, p, wants, r, years);
+  const silver = (offers >>> G.silver) & 1;
+  const gold = (offers >>> G.gold) & 1;
+  if (silver | gold) {
+    const mine = (w.s.trade!.mines[p] ??= [0, 0]);
+    if (silver && !mine[0]) mine[0] = w.s.year;
+    if (gold && !mine[1]) mine[1] = w.s.year;
+  }
+}
 
 /** Puts down in the world what came of a reckoning. */
 function settleUp(w: World, r: Reckoning, years: number): void {
@@ -516,32 +578,22 @@ function settleUp(w: World, r: Reckoning, years: number): void {
   const { offers } = scratch;
   // What carriage leaves behind is shared by the country around, the town itself first.
   const people = new Float64Array(M);
-  for (let p = 0; p < P; p++) if (r.mart[p] >= 0) people[r.mart[p]] += w.pPop[p] * (r.way[p] < 0 ? SEAT : 1 / (1 + r.dist[p]));
+  for (let p = 0; p < P; p++) if (r.mart[p] >= 0) people[r.mart[p]] += w.pPop[p] * nearness(r, p);
+  // What each mart has on sale at all, and how far from it every one of those things can still be had.
+  const all = new Uint32Array(M);
+  const everywhere = new Float64Array(M).fill(NEVER);
+  for (let g = 0; g < GOOD_COUNT; g++) {
+    for (let m = 0; m < M; m++) {
+      const spare = TOO_DEAR - r.price[g * M + m];
+      if (spare < 0) continue;
+      all[m] |= 1 << g;
+      everywhere[m] = Math.min(everywhere[m], spare / BULK[g]);
+    }
+  }
   for (let p = 0; p < P; p++) {
     const m = r.mart[p];
-    const pop = w.pPop[p];
-    if (m < 0 || pop < 1) {
-      w.sold[p] = 0;
-      w.trade[p] = 0;
-      continue;
-    }
-    let sold = 0;
-    let earns = (r.carriage[m] * pop * (r.way[p] < 0 ? SEAT : 1 / (1 + r.dist[p]))) / Math.max(1, people[m]);
-    for (let g = 0, at = m; g < GOOD_COUNT; g++, at += M) {
-      if (r.price[at] + BULK[g] * r.dist[p] <= TOO_DEAR) sold |= 1 << g;
-      if ((offers[p] >>> g) & 1 && r.sells[at] > 0) earns += (r.sells[at] * yieldOf(w, p, g)) / r.supply[at] / 2;
-    }
-    w.sold[p] = sold;
-    w.trade[p] = clamp(earns / (pop * w.income[p]), 0, 1);
-    const wants = sold & CARRIED & suits[p] & ~w.makes[p] & ~offers[p];
-    if (wants) plant(w, p, wants, r, years);
-    const metals = offers[p] & ((1 << G.silver) | (1 << G.gold));
-    if (metals && !t.mines[p]) t.mines[p] = [0, 0];
-    if (metals) {
-      const mine = t.mines[p];
-      if (metals & (1 << G.silver) && !mine[0]) mine[0] = s.year;
-      if (metals & (1 << G.gold) && !mine[1]) mine[1] = s.year;
-    }
+    if (m < 0 || w.pPop[p] < 1) w.sold[p] = w.trade[p] = 0;
+    else earn(w, r, p, offers[p], suits[p], all[m], r.dist[p] <= everywhere[m], (r.carriage[m] * nearness(r, p)) / Math.max(1, people[m]), years);
   }
   t.total = 0;
   for (let g = 0; g < GOOD_COUNT; g++) t.total += r.total[g];

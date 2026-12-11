@@ -245,6 +245,10 @@ function hashWorld(w: World): number {
     const pol = s.polities[id - 1];
     eat(pol.capital);
     eat(Math.round(pol.stability * 1e6));
+    if (pol.money) {
+      eat(Math.round(pol.money.prices * 1e6));
+      eat(Math.round((pol.money.credit ?? 0) * 1e6));
+    }
   }
   // Who stands with whom, when anyone does.
   for (const tie of s.ties ?? []) {
