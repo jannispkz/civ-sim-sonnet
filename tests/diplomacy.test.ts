@@ -221,8 +221,9 @@ describe('the late age', () => {
   beforeAll(() => {
     // A history with great wars in it, saved in the middle of the first.
     engine = createEngine(earth, 'ember');
-    engine.advanceTo(1885);
-    expect(engine.world.s.wars.some((war) => war.conflict > 0)).toBe(true);
+    const great = () => engine.world.s.wars.some((war) => war.conflict > 0);
+    for (let year = 1800; year < 1980 && !great(); year++) engine.advanceTo(year);
+    expect(great()).toBe(true);
     reloaded = createEngine(earth, 'ember', engine.save());
     engine.advanceTo(1990);
     reloaded.advanceTo(1990);
