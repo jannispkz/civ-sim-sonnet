@@ -93,6 +93,14 @@ describe('states', () => {
   });
 });
 
+describe('faiths', () => {
+  test('a few of them grow into faiths of the whole world', () => {
+    const sizes = w.s.faiths.map((faith) => faith.followers / w.s.worldPop).sort((a, b) => b - a);
+    expect(sizes[0]).toBeGreaterThan(0.15);
+    expect(sizes[0] + sizes[1] + sizes[2]).toBeGreaterThan(0.35);
+  });
+});
+
 describe('a world saved by an older version', () => {
   test('with fewer ways across the water, still loads and goes on', () => {
     const young = createEngine(earth, 'hearth');

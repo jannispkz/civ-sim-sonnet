@@ -190,6 +190,11 @@ export function addFaith(w: World, kind: FaithKind, name: string, founder: strin
   return id;
 }
 
+/** Gods of one place or one people, as against a faith or a creed meant for everyone. */
+function local(kind: FaithKind): boolean {
+  return kind === 'ancestral' || kind === 'temple';
+}
+
 export function faiths(w: World, dt: number): void {
   const geo = w.geo;
   const s = w.s;
@@ -227,6 +232,9 @@ export function faiths(w: World, dt: number): void {
       if (g && g !== f && w.contact[e] > 0) {
         rival = g;
         push = dt * 0.03 * w.contact[e] * pull(w, g, p) * s.faithMeta[g - 1].zeal;
+        // A faith that says it is for everyone sends people out to say so, and finds the readiest
+        // ears among those whose gods are those of one place or one people.
+        if (s.faithMeta[g - 1].kind === 'prophetic' && local(s.faithMeta[f - 1].kind)) push *= 4;
       }
     }
     // The state's faith presses harder than any neighbour.
@@ -237,19 +245,26 @@ export function faiths(w: World, dt: number): void {
         push = official;
       }
     }
+    // Once such a faith has a foothold, believers bring in their neighbours and children.
+    const second = w.faith2[p];
+    if (second && s.faithMeta[second - 1].kind === 'prophetic' && local(s.faithMeta[f - 1].kind)) {
+      w.fshare[p] += dt * 0.008 * s.faithMeta[second - 1].zeal * w.fshare[p] * (1 - w.fshare[p]);
+    }
     if (rival) {
       const mine = pull(w, f, p);
       push *= 1 / (1 + mine * 2);
-      if (w.faith2[p] === rival) w.fshare[p] += push;
+      if (w.faith2[p] === rival) w.fshare[p] = Math.min(1, w.fshare[p] + push);
       else if (w.fshare[p] < 0.06) {
         w.faith2[p] = rival;
-        w.fshare[p] = push;
-      }
-      if (w.fshare[p] > 0.5) {
-        w.faith[p] = rival;
-        w.faith2[p] = f;
-        w.fshare[p] = 1 - w.fshare[p];
-      }
+        w.fshare[p] = Math.min(1, push);
+        // Converts come from an older minority too; without this the first one shut out all others.
+      } else w.fshare[p] = Math.max(0, w.fshare[p] - push);
+    }
+    if (w.faith2[p] && w.fshare[p] > 0.5) {
+      const was = w.faith[p];
+      w.faith[p] = w.faith2[p];
+      w.faith2[p] = was;
+      w.fshare[p] = 1 - w.fshare[p];
     }
   }
   for (let i = 0; i < s.faiths.length; i++) {
@@ -264,7 +279,7 @@ export function faiths(w: World, dt: number): void {
       m.hailed++;
       w.log('faith', m.hailed === 2 ? 3 : 2, `${s.faiths[i].name} now counts ${round(s.faiths[i].followers)} followers, one in ${Math.round(1 / share)} of all people.`, w.cellOfProvince(m.origin));
     }
-    if ((m.kind === 'prophetic' || m.kind === 'philosophical') && m.provinces >= 150 && year - m.lastSplit > 300 && w.roll(SALT_SCHISM, i) < dt / 600) schism(w, i + 1);
+    if ((m.kind === 'prophetic' || m.kind === 'philosophical') && m.provinces >= 150 && year - m.lastSplit > (share > 0.3 ? 250 : 700) && w.roll(SALT_SCHISM, i) < dt / (share > 0.3 ? 300 : 1400)) schism(w, i + 1);
   }
 
   // Temple cults: an early state gathers its people's spirits under one roof.
@@ -289,9 +304,25 @@ export function faiths(w: World, dt: number): void {
     w.log('faith', pol.provinces >= 8 ? 2 : 1, `${pol.ruler} of ${pol.name} raises a temple to ${deity} in ${w.placeName(pol.capital)} and bids all the realm honour it.`, w.cellOfProvince(pol.capital));
   }
 
-  if (crowd > 0 && w.roll(SALT_PROPHET, 1) < (dt / (livingProphets >= 6 ? 900 : 260)) * s.keeper.invention) prophet(w, crowd, 'prophetic');
+  // The more people already hold a faith meant for everyone, the fewer will follow a new voice.
+  let held = 0;
+  for (let i = 0; i < s.faiths.length; i++) if (s.faithMeta[i].kind === 'prophetic') held += s.faiths[i].followers;
+  const open = 1 / (1 + 10 * (held / Math.max(1, s.worldPop)));
+  if (crowd > 0 && w.roll(SALT_PROPHET, 1) < (dt / (livingProphets >= 6 ? 900 : 260)) * s.keeper.invention * open) prophet(w, crowd, 'prophetic');
   if (schooled > 0 && w.roll(SALT_PROPHET, 2) < (dt / (thinkers >= 4 ? 1200 : 450)) * s.keeper.invention) prophet(w, schooled, 'philosophical');
   if (secular < 2 && s.techFirst[T.factories] !== null && year - s.techFirst[T.factories]! > 20 && w.roll(SALT_PROPHET, 3) < dt / 40) prophet(w, schooled, 'secular');
+
+  // A ruler may take up a faith for everyone while it is still the faith of a few at court:
+  // one god, one law and one realm suit a throne.
+  for (const pid of s.alive) {
+    const pol = s.polities[pid - 1];
+    const f = w.faith2[pol.capital];
+    if (!f || f === pol.faith || w.owner[pol.capital] !== pid || s.faithMeta[f - 1].kind !== 'prophetic') continue;
+    if (pol.faith && s.faithMeta[pol.faith - 1].kind === 'prophetic') continue;
+    if (w.fshare[pol.capital] < 0.1 || w.roll(SALT_CONVERT + 200, pid) >= dt / 30) continue;
+    pol.faith = f;
+    if (pol.provinces >= 10) w.log('faith', pol.hailed ? 2 : 1, `The ruler of ${pol.name} takes up ${s.faiths[f - 1].name} and makes it the faith of the state.`, w.cellOfProvince(pol.capital));
+  }
 
   // States follow their capital in the end.
   for (const pid of s.alive) {
@@ -380,9 +411,9 @@ function schism(w: World, id: number): void {
   const east = geo.pLon[far] - geo.pLon[m.origin];
   const north = geo.pLat[far] - geo.pLat[m.origin];
   const side = Math.abs(east) > Math.abs(north) ? (east > 0 ? 'Eastern' : 'Western') : north > 0 ? 'Northern' : 'Southern';
-  let name = `${side} ${old.name.replace(/^(Eastern|Western|Northern|Southern|Reformed) /, '')}`;
-  if (s.faiths.some((f) => f.name === name)) name = `Reformed ${old.name.replace(/^(Eastern|Western|Northern|Southern|Reformed) /, '')}`;
-  if (s.faiths.some((f) => f.name === name)) return;
+  const root = old.name.replace(/^((Eastern|Western|Northern|Southern|Reformed|Strict|Free) )+/, '');
+  const name = [side, 'Reformed', 'Strict', 'Free', `Strict ${side}`, `Free ${side}`].map((word) => `${word} ${root}`).find((taken) => !s.faiths.some((f) => f.name === taken));
+  if (!name) return;
   const child = addFaith(w, m.kind, name, old.founder, old.deity, far, id, Math.min(1.4, m.zeal * 1.1));
   const want = Math.floor(m.provinces * 0.35);
   const queue = [far];
