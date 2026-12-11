@@ -1,6 +1,7 @@
 /** That the maps can be read: colours that tell neighbours apart, names where things are, and words under the pointer. */
 import { describe, expect, test } from 'bun:test';
 import { createCanvas } from '@napi-rs/canvas';
+import { heightOf, nearestSample, valueAxis } from '../src/app/chart.ts';
 import { Camera } from '../src/atlas/camera.ts';
 import { ColourBook, SWATCHES, swatchDistance } from '../src/atlas/colours.ts';
 import { Labels } from '../src/atlas/labels.ts';
@@ -155,5 +156,41 @@ describe('what the pointer rests on', () => {
   test('is left unsaid on the other maps', () => {
     expect(whatIsThere(session, 'natural', cell, null)).toBeNull();
     expect(whatIsThere(session, 'wealth', cell, null)).toBeNull();
+  });
+});
+
+describe('the scales of the charts', () => {
+  test('marks round values from nought to above the highest', () => {
+    const axis = valueAxis([3, 47, NaN, 112], false);
+    expect(axis.ticks).toEqual([0, 50, 100, 150]);
+    expect(heightOf(axis, 0)).toBe(0);
+    expect(heightOf(axis, 150)).toBe(1);
+  });
+
+  test('keeps counts whole, and starts below nought where the values do', () => {
+    expect(valueAxis([0, 2], false, true).ticks).toEqual([0, 1, 2]);
+    const cold = valueAxis([-0.4, 1.8], false);
+    expect(cold.low).toBeLessThanOrEqual(-0.4);
+    expect(cold.ticks).toContain(0);
+  });
+
+  test('runs a logarithmic axis between powers of ten', () => {
+    const axis = valueAxis([4_000_000, 8_100_000_000], true);
+    expect(axis.low).toBe(1e6);
+    expect(axis.high).toBe(1e10);
+    expect(axis.ticks).toEqual([1e6, 1e8, 1e10]);
+    expect(heightOf(axis, 1e8)).toBeCloseTo(0.5);
+  });
+
+  test('has an axis even with nothing to show', () => {
+    expect(valueAxis([NaN], false).high).toBeGreaterThan(0);
+    expect(valueAxis([], true).high).toBeGreaterThan(1);
+  });
+
+  test('reads the sample nearest to the year pointed at', () => {
+    const years = [-9999, -5000, 1, 1500];
+    expect(nearestSample(years, -9000)).toBe(0);
+    expect(nearestSample(years, -100)).toBe(2);
+    expect(nearestSample(years, 9999)).toBe(3);
   });
 });
