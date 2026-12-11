@@ -30,8 +30,8 @@ const LONGEST = 2.4;
 
 const ANCIENT = new Set(['bronze', 'iron']);
 
-/** The second of its story a battle has got to by the war's clock. */
-export const storyTime = (battle: Battlefield, clock: Clock): number => (clock.warTime ?? 0) - battle.since;
+/** The second of its story a battle, sickness or famine has got to by the war's clock. */
+export const storyTime = (story: { since: number }, clock: Clock): number => (clock.warTime ?? 0) - story.since;
 
 export const fighting = (battle: Battlefield | null | undefined, clock: Clock): boolean => Boolean(battle?.fighting(storyTime(battle, clock)));
 

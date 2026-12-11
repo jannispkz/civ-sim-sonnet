@@ -4,6 +4,7 @@ import { mix } from '../shared/rng.ts';
 import type { ActRecord, Battle, ChronicleEvent, PlaceContext } from '../shared/world.ts';
 import { planDay, resident, type Walker } from './day.ts';
 import { deadAt, Families, type Life, livesAt, whereAt } from './lives.ts';
+import type { Ordeal } from './ordeal.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
 import type { Siege } from './siege.ts';
@@ -20,6 +21,8 @@ export class Stage {
   weather: Weather;
   /** The war the town is in just now, as it is seen and heard (see `siege.ts`). */
   war: Siege | null = null;
+  /** The sickness or famine the town is living through, as it is seen and heard (see `ordeal.ts`). */
+  ordeal: Ordeal | null = null;
   private choice = 0;
 
   constructor(

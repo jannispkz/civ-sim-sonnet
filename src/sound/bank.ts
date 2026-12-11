@@ -29,6 +29,7 @@ export const SOUNDS = {
   wind: loop(nature.wind, 0.7, 0),
   leaves: loop(nature.leaves, 0.28),
   hollow: loop(nature.hollow, 0.5, 0.3),
+  parched: loop(nature.parched, 0.34, 0),
   river: loop(nature.river, 0.55),
   fountain: loop(nature.fountain, 0.35),
   surf: loop(nature.surf, 0.8, 0),
@@ -58,6 +59,9 @@ export const SOUNDS = {
   vendor: shot(creature.vendor, 0.3, 5, 0.06, 0.3),
   shout: shot(creature.shout, 0.3, 4, 0.08, 0.35),
   cough: shot(creature.cough, 0.26, 4, 0.1),
+  lament: shot(creature.lament, 0.15, 4, 0.09, 0.3),
+  scoop: shot(thing.scoop, 0.16, 3, 0.1),
+  ambulance: shot(thing.ambulance, 0.12, 3, 0.04, 0.35),
   prayer: shot(thing.prayer, 0.24, 3, 0.03, 0.2),
 
   // Kept animals and wild birds.

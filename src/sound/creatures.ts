@@ -163,6 +163,20 @@ export function cough(r: Rand): Float32Array {
   return out;
 }
 
+/** Someone grieving, quietly: a few falling notes with the breath catching between them. */
+export function lament(r: Rand): Float32Array {
+  const out = silence(3.4);
+  const p = between(r, 260, 340);
+  let at = 0.05;
+  for (let i = 0; i < 3; i++) {
+    const long = between(r, 0.55, 0.85);
+    const from = p * (1 - i * 0.09);
+    add(out, utter(long, { pitch: (u) => from * (1.05 - 0.16 * u), formants: () => (i === 1 ? [500, 900, 2500] : [700, 1150, 2600]), envelope: (u) => rise(u, 0.3, 0.45), breath: 0.35, vibrato: { rate: between(r, 5, 6), depth: 0.018 }, q: 6 }, r), at, 1 - i * 0.2);
+    at += long + between(r, 0.12, 0.3);
+  }
+  return room(out, 1.1, 0.35)[0];
+}
+
 /** Many voices held on a few notes: prayers, and a choir for great moments. */
 export function chant(r: Rand, seconds: number, root = 130, voices = 5): Float32Array {
   const out = silence(seconds);

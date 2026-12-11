@@ -10,6 +10,7 @@ import type { Stage } from '../street/stage.ts';
 import type { Technique } from '../shared/world.ts';
 import type { SoundName } from './bank.ts';
 import { clamp01, smooth } from './dsp.ts';
+import { ordealSources } from './ordeal.ts';
 import { fighting, storyTime, warSources } from './war.ts';
 
 /** Art pixels from the town's anchor, and how much of the sound is there. */
@@ -164,6 +165,12 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   // A battle that harm has broken off leaves no more room for trade than one still raging.
   const broken = Boolean(siege?.blow && told >= siege.blow.at);
   const battle = broken || fighting(siege, clock);
+  // A sickness or famine as it is drawn, if one is, and how far its story has got.
+  const ordeal = stage.ordeal;
+  const lived = ordeal ? storyTime(ordeal, clock) : 0;
+  const trade = ordeal ? ordeal.trade(lived) : 1;
+  /** The share of the town's ordinary stir still to be heard. */
+  const astir = ordeal ? 1 - 0.8 * ordeal.emptied(lived) : 1;
   const ruined = ground.ruined;
   const alive = !ruined && place.population > 0;
   const metal = has('copper') || has('bronze') || has('iron');
@@ -180,9 +187,10 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   const props = here.props;
 
   // People: as many voices as there are people about.
-  // Those who have taken shelter are not heard in the street.
-  const people = bustle(battle && !broken ? stage.walkers.filter((w) => !siege!.shelters(w.p.key, w.u, w.v, told)) : stage.walkers);
-  const spirit = (plague || famine ? 0.55 : 1) * (ruined ? 0.2 : 1) * (clock.paused ? 0.35 : 1) * (weather.sky === 'Rain' || weather.sky === 'Snow' ? 0.65 : 1);
+  // Those who have taken shelter, or keep indoors, are not heard in the street.
+  const abroad = battle && !broken ? stage.walkers.filter((w) => !siege!.shelters(w.p.key, w.u, w.v, told)) : stage.walkers;
+  const people = bustle(ordeal ? abroad.filter((w) => !ordeal.keepsIn(w.p.key, lived)) : abroad);
+  const spirit = (ordeal ? 0.35 + 0.65 * trade : plague || famine ? 0.55 : 1) * (ruined ? 0.2 : 1) * (clock.paused ? 0.35 : 1) * (weather.sky === 'Rain' || weather.sky === 'Snow' ? 0.65 : 1);
   if (people.out > 0) {
     for (const knot of people.knots) {
       if (knot.n >= 4) loop('murmur', [[knot.x, knot.y, 1]], Math.sqrt(knot.n / 120) * spirit);
@@ -200,8 +208,10 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   }
   if (moving && !battle) {
     for (const [sound, at] of people.working) {
+      // Nobody is heard laughing, and there is less work done.
+      if (ordeal && sound === 'laugh') continue;
       const n = at.reduce((sum, p) => sum + p[2], 0);
-      now(sound, at, Math.max(1.4, 12 / Math.sqrt(n)), 0.8 * hours);
+      now(sound, at, Math.max(1.4, 12 / Math.sqrt(n)) / astir ** 2, 0.8 * hours);
     }
   }
 
@@ -209,12 +219,13 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   loop('fire', few(props.get('fire'), 3), 0.75 + 0.25 * night);
   if (alive) {
     const markets = few(props.get('market'), 3);
-    const trade = hours * spirit * clamp01(0.35 + Math.sqrt(people.out / 150));
+    // In a sickness or a famine the stalls fall quiet as they shut.
+    const stalls = hours * spirit * trade * clamp01(0.35 + Math.sqrt(people.out / 150));
     // Where there are motors the stalls are only one noise among many.
-    loop('market', markets, battle ? 0 : ground.modern ? trade * 0.65 : trade);
+    loop('market', markets, battle ? 0 : ground.modern ? stalls * 0.65 : stalls);
     if (moving && !battle) {
-      now('vendor', markets, 7, war || plague ? 0.2 : trade);
-      now('coins', markets, 6, trade * 0.8);
+      now('vendor', markets, 7, trade < 0.55 ? 0 : war || plague ? 0.2 : stalls);
+      now('coins', markets, 6, stalls * 0.8);
     }
     loop('kiln', few(props.get('kiln'), 3), 0.3 + 0.6 * hours);
     const works = few(props.get('factory'), 5);
@@ -237,7 +248,8 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     // Morning, noon and evening are rung; between them now and then.
     const hour = clock.lapse ? 60 : Math.min(Math.abs(m - weather.dawn - 30), Math.abs(m - 720), Math.abs(m - weather.dusk));
     const rung = hour < 40 ? 12 : 42;
-    now(metal ? 'bell' : 'templeDrum', temples, rung, 0.25 + 0.75 * day, 2.4);
+    // Once the sickness or the hunger has hold, the bell is only tolled.
+    if (trade >= 0.6) now(metal ? 'bell' : 'templeDrum', temples, rung, 0.25 + 0.75 * day, 2.4);
     now('chime', shrines, 14, 0.8);
     now('prayer', [...temples, ...shrines], 26, evening + dawn * 0.5);
   }
@@ -245,14 +257,21 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   // The animals that are kept, where they are now: in the pens, out at pasture and round the doors.
   const pens = few(props.get('pen'), 5);
   const beasts = new Map<string, Place[]>();
+  let kept = 0, gone = 0;
   for (const a of herds(ground, weather, m)) {
+    if (ordeal && !ordeal.beast(a.key, lived)) {
+      gone++;
+      continue;
+    }
+    kept++;
     const list = beasts.get(a.kind);
     if (list) list.push([a.x, a.y, 1]);
     else beasts.set(a.kind, [[a.x, a.y, 1]]);
   }
   if (!ruined && (pens.length || beasts.size)) {
     const sleepy = 1 + night * 5;
-    const rest = clock.paused ? 3 : 1;
+    // Where hunger has eaten most of the beasts, the rest are seldom heard.
+    const rest = (clock.paused ? 3 : 1) * (gone ? 1 + (3 * gone) / (gone + kept) : 1);
     const often: Record<string, number> = { sheep: 6, cattle: 9, pig: 7, horse: 10, camel: 13, llama: 14, chicken: 4, donkey: 19 };
     for (const beast of place.keeps) {
       if (!(beast in often)) continue;
@@ -278,13 +297,13 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   // Motors, only where they exist.
   if (alive && !battle && place.has.car > 0 && place.transport.road) {
     const cars = place.has.car;
-    const busy = (0.3 + 0.7 * day) * (clock.paused ? 0 : 1);
+    const busy = (0.3 + 0.7 * day) * (clock.paused ? 0 : 1) * astir;
     loop('traffic', here.streets.slice(0, 6), Math.min(1, cars * 1.3) * busy);
     if (moving) {
       const quiet = ground.future.has('robotics');
       const car: SoundName = quiet ? 'electricCar' : has('computing') ? 'carPass' : 'oldCar';
-      now(car, here.streets, Math.max(1.6, 2.5 / Math.max(0.08, cars)) / (0.4 + 0.6 * day), 0.9);
-      if (!quiet && cars > 0.15) now('carHorn', here.streets, 26, day);
+      now(car, here.streets, Math.max(1.6, 2.5 / Math.max(0.08, cars)) / (0.4 + 0.6 * day) / astir, 0.9);
+      if (!quiet && cars > 0.15 && !ordeal) now('carHorn', here.streets, 26, day);
     }
   }
   if (alive && !battle && place.transport.rail && moving) {
@@ -332,7 +351,9 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
 
   // Trouble.
   if (siege && alive) found.push(...warSources(siege, clock, { centre: here.centre, temples, electric: place.has.electricity > 0.1, metal, day }));
-  if (plague && alive && moving) {
+  if (ordeal && alive && moving) found.push(...ordealSources(ordeal, lived, { centre: here.centre, temples, streets: here.streets, metal, day }));
+  // A sickness that is not being played out, as while a battle has the stage, is still heard.
+  else if (plague && alive && moving) {
     now('cough', here.streets, 3.2, 1);
     if (metal) now('toll', temples.length ? temples : [here.centre], 17, 0.8, 2.4);
   }

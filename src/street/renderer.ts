@@ -120,6 +120,8 @@ export interface Veil {
   row(c: Brush, bucket: number): void;
   /** Over the roofs. */
   over(c: Brush): void;
+  /** Whether a beast of the town's is still there to be seen. */
+  beast?(key: number): boolean;
 }
 
 /** What of a town can be seen, in its own art pixels from its middle. */
@@ -570,7 +572,8 @@ export class TownArt {
       this.heads[b] = i;
     }
     const robots = this.ground.future.has('robotics');
-    this.movers.gather(this.ground, weather, minute, stir > 0 ? seen : { ...seen, z: 0 }, bucket, this.time);
+    const spared = (key: number) => veils.every((veil) => veil.beast?.(key) ?? true);
+    this.movers.gather(this.ground, weather, minute, stir > 0 ? seen : { ...seen, z: 0 }, bucket, this.time, spared);
     for (let i = 0; i < SIZE; i++) {
       const layer = this.cut?.bucket === i ? this.cut.layer : this.groups.get(i)?.slice;
       if (layer && layer.y < y1 && layer.y + layer.image.height > y0 && layer.x < x1 && layer.x + layer.image.width > x0) {

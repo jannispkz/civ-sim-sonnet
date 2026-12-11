@@ -41,6 +41,8 @@ import { type Notice, Tidings } from './tidings.ts';
 import { canvas } from './terrain.ts';
 import { fieldAt, fieldLine, warAt, warLine } from './warfare.ts';
 import { nextTarget, SPEEDS, stepAt, yearsPerSecond } from './time.ts';
+import { Ordeal, type OrdealAt, ordealLine, ordealsAt } from './ordeal.ts';
+import { OrdealArt } from './ordealArt.ts';
 
 /** Camera scales (screen pixels per degree): towns are got ready, begin to show, and have fully come. */
 const PREPARE = 1600;
@@ -103,6 +105,8 @@ interface Town {
   /** Its war, and what was last read to find it. */
   war: SiegeArt<Siege> | null;
   read: string;
+  /** The sickness or famine it is living through. */
+  ordeal: OrdealArt | null;
 }
 
 /** A battle being fought in the open: its picture and where it stands. */
@@ -112,7 +116,7 @@ interface Afield {
   art: SiegeArt<Field>;
 }
 
-/** A battle with a story, where it is and in which cell. */
+/** A battle, sickness or famine with a story, where it is and in which cell. */
 interface Watched {
   key: string;
   cell: number;
@@ -120,6 +124,7 @@ interface Watched {
 }
 
 const storyOf = (cell: number, siege: Siege) => `${cell}:${siege.war.key}`;
+const ordealOf = (cell: number, of: OrdealAt) => `${cell}:${of.kind}:${of.year}:${of.outbreak}`;
 
 export type { Notice };
 
@@ -187,6 +192,7 @@ function said(place: PlaceContext, acts: number): string {
     s && [s.id, s.name, about(s.population), s.kind, s.ruined, s.walled, s.port, s.capital, s.seawall, s.afloat, s.arcology, s.spaceport, s.scorched],
     place.techniques.length,
     place.strife,
+    place.scourges,
     place.wild,
     place.future?.flooded.toFixed(2),
     place.faith?.id,
@@ -368,12 +374,16 @@ export class NearView {
     // History hands a town over in one step; until it is seen to give up, it is its defenders'.
     const given = !broken && siege?.falls && (chapter === 'surrender' || chapter === 'after');
     const holds = war?.mode === 'storm' && war.own.name && place.polity?.id === war.foe.id && !given ? war.own.name : place.polity?.name;
+    // The sickness or famine being played out is told in full; whatever else there is, by name.
+    const ordeal = stage.ordeal;
+    const telling = ordeal && ordealLine(ordeal.of, ordeal.chapter(this.warClock - ordeal.since));
+    const besides = (kind: 'famine' | 'plague', name: string) => (place.strife[kind] && ordeal?.of.kind !== kind ? name : '');
     return {
       title: place.settlement?.name || area || 'Open country',
       line: [...townLine(place, ground), holds || place.culture.name, ...known].filter(Boolean).join(' · '),
       weather: `${weather.season} · ${weather.temperature}°C`,
       sky: [weather.sky, river || BIOME_NAMES[ground.biome]].join(' · '),
-      trouble: [war ? warLine(war, { chapter, walled: siege!.walled, broken }) : place.strife.war ? 'War' : '', place.strife.famine ? 'Food shortage' : '', place.strife.plague ? 'Epidemic' : ''].filter(Boolean).join(' · '),
+      trouble: [war ? warLine(war, { chapter, walled: siege!.walled, broken }) : place.strife.war ? 'War' : '', telling, besides('famine', 'Food shortage'), besides('plague', 'Epidemic')].filter(Boolean).join(' · '),
       peopled: stage.walkers.length > 0,
     };
   }
@@ -423,7 +433,10 @@ export class NearView {
     };
   }
 
-  /** The battle with a story nearest the middle of the view, if one is on screen. */
+  /**
+   * The battle with a story nearest the middle of the view, if one is on screen; failing that, the
+   * sickness or famine of a town.
+   */
   private watched(): Watched | null {
     const camera = this.host.camera;
     let near = Math.max(camera.width, camera.height) * 0.6;
@@ -437,6 +450,8 @@ export class NearView {
     };
     for (const town of this.visible) if (town.stage?.war?.plot) consider({ key: storyOf(town.cell, town.stage.war), cell: town.cell, spot: town.spot });
     for (const f of this.afield) consider({ key: f.key, cell: f.art.battle.war.met, spot: f.spot });
+    if (found) return found;
+    for (const town of this.visible) if (town.stage?.ordeal) consider({ key: ordealOf(town.cell, town.stage.ordeal.of), cell: town.cell, spot: town.spot });
     return found;
   }
 
@@ -487,7 +502,7 @@ export class NearView {
     camera.flyTo(to.lon, to.lat, Math.max(CLOSE * 1.1, Math.min(framing.scale, z * ART_PER_DEGREE)), 1.2);
   }
 
-  /** Whether there is a battle in view that has got far enough to be worth seeing again. */
+  /** Whether there is a story in view that has got far enough to be worth seeing again. */
   get replayable(): boolean {
     const battle = this.watched();
     const story = battle && this.stories.get(battle.key);
@@ -495,7 +510,7 @@ export class NearView {
     return Boolean(story && !story.blow && story.t > 6);
   }
 
-  /** Tells the battle in view again from the beginning. */
+  /** Tells the story in view again from the beginning. */
   replay(): void {
     const battle = this.watched();
     if (!battle) return;
@@ -635,9 +650,11 @@ export class NearView {
       const [sx, sy] = this.at(town.spot);
       const lx = (x - sx) / z, ly = (y - sy) / z;
       const siege = town.stage.war;
-      // Those who have taken shelter from a war are not there to be clicked.
+      // Those who have taken shelter from a war, or keep indoors, are not there to be clicked.
       const t = siege ? this.warClock - siege.since : 0;
-      const walkers = siege && !(siege.blow && t >= siege.blow.at) ? town.stage.walkers.filter((w) => w.p.id === this.following?.p.id || !siege.shelters(w.p.key, w.u, w.v, t)) : town.stage.walkers;
+      let walkers = siege && !(siege.blow && t >= siege.blow.at) ? town.stage.walkers.filter((w) => w.p.id === this.following?.p.id || !siege.shelters(w.p.key, w.u, w.v, t)) : town.stage.walkers;
+      const ordeal = town.stage.ordeal;
+      if (ordeal) walkers = walkers.filter((w) => w.p.id === this.following?.p.id || !ordeal.keepsIn(w.p.key, this.warClock - ordeal.since));
       const w = town.art.pick(walkers, lx, ly, z);
       if (!w) continue;
       const d = Math.hypot(lx - w.x, ly - w.y + 5);
@@ -1162,7 +1179,7 @@ export class NearView {
   private town(cell: number, spot: Spot): Town {
     let town = this.towns.get(cell);
     if (!town) {
-      town = { cell, spot, stage: null, art: null, born: 0, said: '', seen: -1, asked: -1e9, waiting: false, job: null, used: 0, war: null, read: '' };
+      town = { cell, spot, stage: null, art: null, born: 0, said: '', seen: -1, asked: -1e9, waiting: false, job: null, used: 0, war: null, read: '', ordeal: null };
       this.towns.set(cell, town);
     }
     return town;
@@ -1187,6 +1204,26 @@ export class NearView {
     else if (!had || had.ground !== ground || JSON.stringify(had.war) !== JSON.stringify(info)) town.war = new SiegeArt(new Siege(info, ground));
     stage.war = town.war?.battle ?? null;
     return town.war;
+  }
+
+  /**
+   * What sickness or famine a town is to be seen living through, if it is `watched`: near enough to
+   * see, with no harm of the user's being shown there. A fight for the town takes the stage from it.
+   */
+  private ordeal(town: Town, watched: boolean): OrdealArt | null {
+    const stage = town.stage!;
+    const ground = stage.ground;
+    const open = watched && !stage.war?.plot && ground.radius > 0 && !ground.ruined && stage.place.population > 0;
+    const of = open ? ordealsAt(stage.place)[0] : undefined;
+    if (!of) {
+      stage.ordeal = null;
+      return null;
+    }
+    // The same one in the same streets is laid out the same way, so it need not be again.
+    const had = town.ordeal?.ordeal;
+    if (!had || had.ground !== ground || ordealOf(town.cell, had.of) !== ordealOf(town.cell, of) || had.of.dead !== of.dead) town.ordeal = new OrdealArt(new Ordeal(of, ground), ground);
+    stage.ordeal = town.ordeal!.ordeal;
+    return town.ordeal;
   }
 
   /** The battles in the open that are near enough to the screen to be seen. */
@@ -1513,8 +1550,16 @@ export class NearView {
       const t = siege ? this.warClock - siege.since : 0;
       town.art!.breach(siege ? siege.breached(t) : []);
       const reach = (stage.ground.radius + 20) * 23;
+      const near = z >= 0.2 && seen.x0 < reach && seen.x1 > -reach && seen.y0 < reach / 2 && seen.y1 > -reach / 2;
+      const ordeal = this.ordeal(town, near && !harm);
+      if (ordeal) {
+        const { of } = ordeal.ordeal;
+        const story = this.stories.follow(ordealOf(town.cell, of), ordeal.ordeal, world.year - of.year, told);
+        ordeal.at(story.t, following?.cell === town.cell ? following.p.key : null);
+        veils.push(ordeal);
+      }
       // A battle goes under whatever else is happening to the town, so that both are seen.
-      if (war && z >= 0.2 && seen.x0 < reach && seen.x1 > -reach && seen.y0 < reach / 2 && seen.y1 > -reach / 2) {
+      if (war && near) {
         war.keep = this.following?.p.id;
         war.at(t, calm || !this.close ? 1 : lightAt(this.minute, stage.weather));
         veils.push(war);

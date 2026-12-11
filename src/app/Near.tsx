@@ -33,7 +33,7 @@ export function NearBar({ session }: { session: Session }) {
           </button>
         )}
         {near.close && near.replayable && (
-          <button class="quiet small" title="Tell this battle again from the beginning" onClick={() => near.replay()}>
+          <button class="quiet small" title="Tell it again from the beginning" onClick={() => near.replay()}>
             Watch again
           </button>
         )}

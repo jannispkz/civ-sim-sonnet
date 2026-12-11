@@ -147,6 +147,21 @@ lasts. An army beaten out there never got to the town it was after, which only s
 A disaster of yours that comes down on a battle stops it: those caught are thrown or fall, and the
 rest run. All of this follows the history's record of wars and battles and changes nothing in it.
 
+Sickness and famine can be watched the same way. A town where a plague wave or a failed harvest is
+killing plays it as a story from the moment you arrive. A sickness comes with a few shut houses, then
+doors are marked and shuttered and the stalls covered; at its worst the sick are helped or carried,
+the dead are taken out and a burial ground fills; people leave by the far roads with what they can
+carry; and at last it grows quiet, with new graves and emptier streets. In a famine the crops go brown
+and thin, the stalls are bare, a queue forms for what is left in the store, the animals grow fewer,
+people leave and some are buried. How much of this there is follows the share history says it kills:
+a mild one is a few shut doors and drives nobody away, a terrible one empties the town. It looks of
+its age, with crosses on the doors, biers and hand carts early on, and once there is germ theory
+masks, white tents and taped notices, with ambulances where there are motors. The line under the
+town's name says what it is, how bad and how far along, and **Watch again** tells it from the start.
+A town that is being fought over shows the fight instead, and a plague you have just sent is shown
+arriving first. The figures in these scenes are nobody in particular, and watching them changes
+nothing.
+
 ### What you hear
 
 Sound starts with your first click or key. `M` or the speaker button turns it off, the slider beside
@@ -164,6 +179,9 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
   the cheer or the retreat, and quiet at the end. Battles in the open and at sea are heard the same
   way, down to oars, rams and sinking ships, and a disaster that stops a fight is what you hear
   instead. A front that is only near is a dull thudding (or distant drums) from the side it lies on.
+- A sickness is heard as it is seen: coughing behind shut doors, a bell tolling for the dead, the
+  spade, the dead cart or a far ambulance, someone weeping, and a market that falls quiet. A famine is
+  a dry quiet: a thin wind, a scoop in an empty bin, few animals and no one crying their wares.
 - Higher up the town fades out until only a soft wind is left. Paused, nobody walks or works. While
   the years race, nobody is followed by ear.
 - Each god power has a sound of its own.

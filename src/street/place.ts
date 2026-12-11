@@ -646,7 +646,7 @@ export class Ground {
 
   private extras() {
     const p = this.place;
-    if (p.strife.plague) this.raise('tent', { u: 0.6, v: 2.1 }, 'hospital');
+    if (p.strife.plague) this.raise('tent', { u: 0.6, v: 2.1 }, 'hospital', { label: 'hospital' });
     if (p.strife.famine) this.raise('store', { u: 2.4, v: 0.6 }, 'market');
     if (p.strife.war) this.raise('store', { u: -1.6, v: 0.7 }, 'hall');
     if (this.camp && p.techniques.includes('pottery')) this.raise('kiln', { u: -4.5, v: 1.5 }, 'kiln');

@@ -1,5 +1,5 @@
 /** Where people live and work, from thatch to curtain glass, each in the manner of its builders. */
-import { block, type Brush, cone, cylinder, dome, eaves, gable, hip, line, openings, oval, poly, rect, solid, top, vault } from './draw.ts';
+import { block, type Brush, cone, cylinder, dome, eaves, gable, hip, line, type Opening, openings, oval, poly, rect, solid, top, vault } from './draw.ts';
 import type { Prop, Weather } from './place.ts';
 import { blend, type Style, type Tone, tone } from './style.ts';
 
@@ -40,6 +40,21 @@ export function smokeAt(style: Style, p: Prop): { x: number; y: number } {
   return { x: 0, y: -h - 5 - 3 * style.pitch };
 }
 
+/**
+ * The walls of a traditional house as `house` builds them, for painting on afterwards: where its
+ * nearest corner stands from its spot, before it is scaled up, and how big its faces are.
+ */
+export function walls(style: Style, p: Prop) {
+  const key = p.key, rich = p.kind === 'villa', tall = p.kind === 'terrace', primitive = p.kind === 'hut';
+  const grow = rich ? 1.22 : 1;
+  const w = Math.round((12 + key % 6) * grow), d = Math.round((11 + (key >>> 5) % 6) * grow);
+  const h = tall ? 15 + key % 7 : rich ? 12 : primitive ? 7 : 8 + (key % 3);
+  const family = primitive && (style.family === 'dome' || style.family === 'step' || style.family === 'hip') ? 'gable' : style.family;
+  const round = family === 'round' && !(tall && key % 3 === 0);
+  const form: Opening = family === 'dome' ? 'arch' : family === 'flat' ? 'slit' : family === 'eaves' ? 'tall' : 'square';
+  return { x: (w - d) / 2, y: (w + d) / 4 - (style.stilts && !tall ? 7 : 0), w, d, h, round, form };
+}
+
 /** A dwelling of timber, mud, stone or brick: the traditional building of a people. */
 export function house(c: Brush, style: Style, p: Prop, weather: Weather) {
   const key = p.key, rich = p.kind === 'villa', tall = p.kind === 'terrace';
@@ -74,7 +89,7 @@ export function house(c: Brush, style: Style, p: Prop, weather: Weather) {
     return;
   }
 
-  const form = family === 'dome' ? 'arch' : family === 'flat' ? 'slit' : family === 'eaves' ? 'tall' : 'square';
+  const { form } = walls(style, p);
   if (family === 'flat') {
     const lean = tall ? 0.5 : 1.8;
     poly(c, wall.front, 0, 0, -w, -w / 2, -w + lean, -w / 2 - h, -lean * 0.4, -h);

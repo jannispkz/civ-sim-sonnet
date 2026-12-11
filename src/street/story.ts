@@ -1,5 +1,5 @@
 /**
- * The shape of a battle as it is watched: its chapters, when each begins in seconds of its own clock,
+ * The shape of a battle, sickness or famine as it is watched: its chapters, when each begins in seconds of its own clock,
  * and what each is called. The clock starts when the viewer arrives and does not wait for history.
  * The picture, the sound and the caption all read it here.
  */
@@ -20,6 +20,13 @@ export type Chapter =
   | 'broadsides'
   | 'close'
   | 'rout'
+  // A sickness or a famine (see `ordeal.ts`).
+  | 'comes'
+  | 'spreads'
+  | 'wither'
+  | 'bare'
+  | 'worst'
+  | 'leaving'
   | 'after';
 
 /** The chapters in order, with the second each begins. */

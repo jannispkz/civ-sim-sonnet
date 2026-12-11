@@ -365,7 +365,7 @@ export class Movers {
   readonly drawn = { rigs: 0, boats: 0, beasts: 0 };
 
   /** Finds where everything is and puts it in the order it is to be drawn. */
-  gather(ground: Ground, weather: Weather, minute: number, seen: View, bucket: (depth: number) => number, time: number) {
+  gather(ground: Ground, weather: Weather, minute: number, seen: View, bucket: (depth: number) => number, time: number, spared?: (key: number) => boolean) {
     const list: Placed[] = [];
     this.list = list;
     this.next = 0;
@@ -391,7 +391,7 @@ export class Movers {
         this.drawn.rigs++;
       }
       for (const beast of herds(ground, weather, minute)) {
-        if (!inView(beast.x, beast.y, 20)) continue;
+        if (!inView(beast.x, beast.y, 20) || (spared && !spared(beast.key))) continue;
         const coat = beast.key % 3 === 0 ? 1 : 0;
         const s = sprite(`beast:${beast.kind}:${beast.left}:${beast.pose}:${beast.frame}:${coat}`, 28, 26, 14, 21, (c) => {
           if (beast.left) c.scale(-1, 1);
