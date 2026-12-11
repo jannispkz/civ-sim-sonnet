@@ -295,8 +295,15 @@ export function snapshot(w: World): WorldSnapshot {
     ...(acted ? { acts: s.acts!.map((record) => ({ ...record, act: { ...record.act } })) } : null),
     ...(s.battles ? { battles: s.battles.slice() } : null),
     ...(s.scourges ? { scourges: { strikes: Float32Array.from(s.scourges.strikes), names: { ...s.scourges.names }, sent: s.scourges.sent.slice() } } : null),
-    ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null) }) as typeof war) } : null),
+    ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null), ...wearOf(w, war.id) }) as typeof war) } : null),
   };
+}
+
+/** How near each side of a war still being fought is to giving up. */
+function wearOf(w: World, id: number): { wear?: [number, number] } {
+  const war = w.s.wars.find((x) => x.id === id);
+  const share = (x: number): number => Math.round(clamp(x, 0, 1) * 100) / 100;
+  return war ? { wear: [share(war.wearA), share(war.wearB)] } : {};
 }
 
 /**

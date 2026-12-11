@@ -556,7 +556,47 @@ export interface WarRecord {
   dead: [number, number];
   /** And its soldiers who fell in the battles. Absent before the first. */
   lost?: [number, number];
+  /** Why it began and how it ended. Absent if the world was saved before these were written down. */
+  why?: WarCause;
+  end?: WarEnd;
+  /** While it is fought, in snapshots only: how far each side is on the way to giving up, 0 to 1. */
+  wear?: [number, number];
 }
+
+export type WarCause =
+  /** The first side picked the quarrel. Each mark is something that made the engine likelier to. */
+  | {
+      by: 'quarrel';
+      /** It was the stronger where the two met. */
+      stronger?: true;
+      /** The place it wanted was peopled by its own culture. */
+      kin?: true;
+      /** The two follow different faiths, and its ruler was zealous. */
+      zeal?: true;
+      /** The other state was unsteady. */
+      shaky?: true;
+      /** Its ruler was warlike. */
+      martial?: true;
+      /** It was an empire that had declared itself without end or equal. */
+      endless?: true;
+      /** Who ruled it. */
+      ruler?: string;
+    }
+  /** A great power drawn into a war between two others. */
+  | { by: 'great' }
+  | { by: 'conqueror'; leader: string }
+  /** Its coasts were going under the sea. */
+  | { by: 'sea' }
+  | { by: 'you' };
+
+export type WarEnd =
+  /** One side could bear no more; `swallowed` if the other then took all that was left of it. */
+  | { how: 'worn' | 'swallowed'; side: 0 | 1 }
+  /** The great war it was part of ended, with this state beaten. */
+  | { how: 'great'; beaten: string }
+  /** One side broke apart, or ceased to exist. */
+  | { how: 'broke' | 'gone'; side: 0 | 1 }
+  | { how: 'you' };
 
 export interface WorldSnapshot {
   year: number;

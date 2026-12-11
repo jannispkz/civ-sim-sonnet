@@ -691,7 +691,7 @@ function statecraft(w: World): void {
       const higher = borders(pol).filter((other) => !other.ended && other.overlord !== pol.id && pol.overlord !== other.id && !(pol.nuclear && other.nuclear));
       const them = higher[Math.floor(w.roll(SALT_CLASH, 2) * higher.length)];
       if (them) {
-        startWar(w, pol, them, 0, false);
+        startWar(w, pol, them, 0, false, undefined, { by: 'sea' });
         w.log('war', 2, `With its coasts going under, ${pol.name} marches into the dry uplands of ${them.name}.`, w.cellOfProvince(them.capital));
       }
     }

@@ -1491,6 +1491,28 @@ kbd {
   margin-bottom: 5px;
   font-size: 13.5px;
 }
+.war-why {
+  margin-top: 3px;
+  padding-left: 17px;
+  color: var(--muted);
+  font-size: 12.5px;
+  list-style: disc;
+}
+.war-end {
+  margin-bottom: 5px;
+  font-size: 13.5px;
+}
+.war-holding {
+  margin: 4px 0 8px;
+}
+.war-wear {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(70px, 130px) minmax(0, 1.6fr);
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 13.5px;
+}
 .war-row {
   display: block;
   width: 100%;

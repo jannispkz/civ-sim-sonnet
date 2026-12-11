@@ -1,10 +1,12 @@
-/** The panels that say why: the card of a state, on a real world. */
+/** The panels that say why: the card of a state and the wars, on a real world. */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { openPage } from './dom.ts';
 
 const page = openPage(1280, 720);
 const { render } = await import('preact');
 const { SidePanel } = await import('../src/app/Panels.tsx');
+const { WarsSheet } = await import('../src/app/Wars.tsx');
+const { beginning, warsOf } = await import('../src/app/wars.ts');
 const { Session, Shell } = await import('../src/app/session.ts');
 const { memoryVault } = await import('../src/app/storage.ts');
 const { connect } = await import('../src/history/client.ts');
@@ -60,5 +62,38 @@ describe('the card of a state', () => {
     session.openCard('state', weak!.id);
     await show();
     expect(text('.peril')).toContain(PERILS.prey);
+  });
+});
+
+describe('the wars', () => {
+  test('say why they began and how each side is holding up', async () => {
+    const fought = () => warsOf(session.shown).find((w) => w.ended === undefined);
+    // History runs on to a time when a war is being fought.
+    for (let i = 0; i < 40 && !fought(); i++) {
+      await session.history.advanceTo(session.live.year + 10);
+      await page.frames(2);
+    }
+    const war = fought()!;
+    expect(war).toBeDefined();
+    session.openWar(war.id);
+    render(<WarsSheet session={session} />, root);
+    await page.frames(3);
+    const account = all('.war-account').find((el) => el.textContent!.includes(`${war.sides[0].name} picked the quarrel.`))!;
+    expect(account).toBeDefined();
+    for (const line of beginning(war)!.favoured) expect(account.textContent).toContain(line);
+    expect(account.querySelectorAll('.war-wear')).toHaveLength(2);
+    expect(account.querySelector('.war-holding')!.textContent).toContain('worn out');
+  }, 60_000);
+
+  test('say how an old one ended', async () => {
+    const over = warsOf(session.shown).filter((w) => w.ended !== undefined);
+    expect(over.length).toBeGreaterThan(0);
+    const war = over.sort((a, b) => b.ended! - a.ended!)[0];
+    session.openSheet(null);
+    session.openWar(war.id);
+    render(null, root);
+    render(<WarsSheet session={session} />, root);
+    await page.frames(3);
+    expect(text('.war-end').some((line) => line!.startsWith('It ended'))).toBe(true);
   });
 });

@@ -9,7 +9,7 @@ import { personName, placeName } from '../shared/names.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
-import { PULLS, type Battle, type Government, type Jolt, type Peril, type Pull, type StateAffairs, type WarRecord } from '../shared/world.ts';
+import { PULLS, type Battle, type Government, type Jolt, type Peril, type Pull, type StateAffairs, type WarCause, type WarEnd, type WarRecord } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
@@ -54,6 +54,9 @@ const BREAKS_FROM = 6;
 const REVOLT_BELOW = 0.4;
 /** Below this its neighbours pick quarrels with it twice as readily. */
 const PREY_BELOW = 0.35;
+/** Rulers past these are quicker to war: any with `ZEALOUS` against another faith. */
+const ZEALOUS = 0.6;
+const WARLIKE = 0.67;
 /** Years a setback is remembered, and how many at most. */
 const JOLT_MEMORY = 30;
 const JOLTS = 5;
@@ -280,7 +283,7 @@ function finish(w: World, pol: Polity): void {
     enemy.wars = enemy.wars.filter((x) => x !== pol.id);
   }
   pol.wars = [];
-  for (const war of s.wars) if (war.a === pol.id || war.b === pol.id) closeWar(w, war.id);
+  for (const war of s.wars) if (war.a === pol.id || war.b === pol.id) closeWar(w, war.id, { how: 'gone', side: war.a === pol.id ? 0 : 1 });
   s.wars = s.wars.filter((war) => war.a !== pol.id && war.b !== pol.id);
   if (pol.rulerId) s.notables[pol.rulerId - 1].dies = Math.min(s.notables[pol.rulerId - 1].dies, s.year + 10);
 }
@@ -418,7 +421,7 @@ function act(w: World, dt: number): void {
     let hazard = dt * 0.012 * (0.3 + 1.4 * pol.martial) * Math.min(1.2, (edge - 0.8) / 1.2 + 0.1);
     hazard /= 1 + pol.provinces / 30;
     if (w.culture[q] === pol.culture) hazard *= 2;
-    if (pol.faith !== them.faith && pol.zeal > 0.6) hazard *= 1.5;
+    if (pol.faith !== them.faith && pol.zeal > ZEALOUS) hazard *= 1.5;
     if (them.stability < PREY_BELOW) hazard *= 2;
     if (pol.nuclear && them.nuclear) hazard *= 0.02;
     if (uses(w, pol, T.television)) hazard *= 0.25;
@@ -426,7 +429,7 @@ function act(w: World, dt: number): void {
     if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
     const until = s.truces[truceKey(id, other)];
     if (until !== undefined && until > s.year) continue;
-    declare(w, pol, them, q);
+    declare(w, pol, them, q, edge);
   }
 }
 
@@ -683,43 +686,62 @@ function moveCapital(w: World, pol: Polity): void {
   if (best >= 0) pol.capital = best;
 }
 
-export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean, over?: number): void {
+export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean, over?: number, why?: WarCause): void {
   if (atWar(a, b) || a === b) return;
   const s = w.s;
   a.wars.push(b.id);
   b.wars.push(a.id);
   const id = s.nextWar++;
   s.wars.push({ id, a: a.id, b: b.id, start: s.year, conflict, wearA: 0, wearB: 0, gainA: 0, gainB: 0, big, deaths: 0 });
-  (s.warLog ??= []).push({ id, sides: [a.id, b.id], names: [a.name, b.name], hues: [a.hue, b.hue], began: s.year, cell: over ?? w.cellOfProvince(b.capital), ...(conflict ? { great: conflict } : null), taken: [0, 0], held: [0, 0], dead: [0, 0] });
+  (s.warLog ??= []).push({ id, sides: [a.id, b.id], names: [a.name, b.name], hues: [a.hue, b.hue], began: s.year, cell: over ?? w.cellOfProvince(b.capital), ...(conflict ? { great: conflict } : null), taken: [0, 0], held: [0, 0], dead: [0, 0], ...(why ? { why } : null) });
 }
 
 /** Notes in the record of wars that one is over. */
-function closeWar(w: World, id: number): void {
+function closeWar(w: World, id: number, end?: WarEnd): void {
   const log = w.s.warLog?.find((entry) => entry.id === id);
-  if (log) log.ended = w.s.year;
+  if (!log) return;
+  log.ended = w.s.year;
+  if (end) log.end = end;
 }
 
-function declare(w: World, pol: Polity, them: Polity, q: number): void {
+/** What stood in favour of a quarrel when it was picked: the very things `act` weighs. */
+function quarrel(w: World, pol: Polity, them: Polity, q: number, edge: number): WarCause {
+  const zeal = pol.faith !== them.faith && pol.zeal > ZEALOUS;
+  const martial = pol.martial > WARLIKE;
+  return {
+    by: 'quarrel',
+    ...(edge >= 1 ? { stronger: true } : null),
+    ...(w.culture[q] === pol.culture ? { kin: true } : null),
+    ...(zeal ? { zeal: true } : null),
+    ...(them.stability < PREY_BELOW ? { shaky: true } : null),
+    ...(martial ? { martial: true } : null),
+    ...(w.s.wild?.seal === pol.id ? { endless: true } : null),
+    ...(zeal || martial ? { ruler: pol.ruler } : null),
+  };
+}
+
+function declare(w: World, pol: Polity, them: Polity, q: number, edge: number): void {
   const s = w.s;
   const big = pol.pop >= 0.03 * s.worldPop && them.pop >= 0.03 * s.worldPop;
   const cell = w.cellOfProvince(q);
   const world = uses(w, pol, T.factories) && great.includes(pol.id) && great.includes(them.id) && !s.wars.some((war) => war.conflict > 0);
+  const why = quarrel(w, pol, them, q, edge);
   if (!world) {
-    startWar(w, pol, them, 0, big, cell);
+    startWar(w, pol, them, 0, big, cell, why);
     w.log('war', big ? 2 : 1, `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`, cell);
     return;
   }
   // Two of the great industrial powers at war drag the others in.
   const conflict = s.nextConflict++;
   s.greatWars++;
-  startWar(w, pol, them, conflict, true, cell);
+  startWar(w, pol, them, conflict, true, cell, why);
   let drawn = 2;
   for (const id of great) {
     if (id === pol.id || id === them.id) continue;
     const power = s.polities[id - 1];
     const r = w.fixed(SALT_JOIN, id, conflict);
-    if (r < 0.4) startWar(w, power, pol, conflict, true);
-    else if (r < 0.75) startWar(w, power, them, conflict, true);
+    if (r < 0.4) startWar(w, power, pol, conflict, true, undefined, { by: 'great' });
+    else if (r < 0.75) startWar(w, power, them, conflict, true, undefined, { by: 'great' });
     else continue;
     drawn++;
   }
@@ -727,14 +749,14 @@ function declare(w: World, pol: Polity, them: Polity, q: number): void {
   w.log('war', 3, `${title} begins: ${pol.name} attacks ${them.name}, and ${drawn} of the great powers send whole nations to the front.`, cell);
 }
 
-function endWar(w: World, war: War): void {
+function endWar(w: World, war: War, end?: WarEnd): void {
   const s = w.s;
   const a = s.polities[war.a - 1];
   const b = s.polities[war.b - 1];
   a.wars = a.wars.filter((x) => x !== b.id);
   b.wars = b.wars.filter((x) => x !== a.id);
   s.wars = s.wars.filter((x) => x !== war);
-  closeWar(w, war.id);
+  closeWar(w, war.id, end);
   s.truces[truceKey(a.id, b.id)] = s.year + 15 + 20 * w.roll(SALT_DECLARE, war.id);
 }
 
@@ -784,14 +806,14 @@ export function fighting(a: Polity, b: Polity): boolean {
 }
 
 /** Ends every war a state is in, and rests it and those it fought. Says who it was at war with. */
-export function makePeace(w: World, pol: Polity): Polity[] {
+export function makePeace(w: World, pol: Polity, end?: WarEnd): Polity[] {
   const s = w.s;
   const foes: Polity[] = [];
   for (const war of s.wars.slice()) {
     if (war.a !== pol.id && war.b !== pol.id) continue;
     const foe = s.polities[(war.a === pol.id ? war.b : war.a) - 1];
     if (!foes.includes(foe)) foes.push(foe);
-    endWar(w, war);
+    endWar(w, war, end);
   }
   pol.exhaustion = 0;
   for (const foe of foes) if (foe.wars.length === 0) foe.exhaustion = 0;
@@ -812,7 +834,7 @@ function wars(w: World, dt: number): void {
     const a = s.polities[war.a - 1];
     const b = s.polities[war.b - 1];
     if (a.ended || b.ended || a.provinces <= 0 || b.provinces <= 0) {
-      endWar(w, war);
+      endWar(w, war, { how: 'gone', side: a.ended || a.provinces <= 0 ? 0 : 1 });
       continue;
     }
     const tired = dt * 0.04 * (1 + (s.year - war.start) / 20);
@@ -829,6 +851,7 @@ function wars(w: World, dt: number): void {
     winner.stability = Math.min(1, winner.stability + 0.04);
     jolt(w, loser, 'war-lost', winner.name);
     jolt(w, winner, 'war-won', loser.name);
+    const beaten = loser === a ? 0 : 1;
     if (war.conflict) {
       // The great war ends for everyone at once.
       let dead = 0;
@@ -836,15 +859,16 @@ function wars(w: World, dt: number): void {
         if (other.conflict !== war.conflict) continue;
         const lost = s.warLog?.find((entry) => entry.id === other.id)?.lost;
         dead += other.deaths + (lost ? lost[0] + lost[1] : 0);
-        if (other !== war) endWar(w, other);
+        if (other !== war) endWar(w, other, { how: 'great', beaten: loser.name });
       }
-      endWar(w, war);
+      endWar(w, war, { how: 'great', beaten: loser.name });
       w.log('peace', 3, `The great war ends after ${years} years with ${loser.name} beaten. About ${round(dead)} are dead, and borders across the world have moved.`, w.cellOfProvince(loser.capital));
       continue;
     }
-    endWar(w, war);
-    if (gains >= 1 && loser.government !== 'colony' && loser.provinces <= Math.max(3, 0.4 * winner.provinces)) {
-      // A beaten state much smaller than its conqueror is taken whole.
+    // A beaten state much smaller than its conqueror is taken whole.
+    const whole = gains >= 1 && loser.government !== 'colony' && loser.provinces <= Math.max(3, 0.4 * winner.provinces);
+    endWar(w, war, { how: whole ? 'swallowed' : 'worn', side: beaten });
+    if (whole) {
       absorb(w, loser, winner);
       w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} swallows what is left of ${loser.name}.`, w.cellOfProvince(loser.capital));
     } else if (war.big) w.log('peace', gains >= 8 && loser.pop >= 0.03 * s.worldPop ? 2 : 1, gains > 0 ? `After ${years} years of war ${loser.name} sues for peace; ${winner.name} keeps ${gains} provinces.` : `${winner.name} and ${loser.name} make peace after ${years} years with nothing changed but the graves.`, w.cellOfProvince(loser.capital));
@@ -1157,7 +1181,7 @@ export function fragment(w: World, pol: Polity): Polity[] {
   }
   for (const other of pol.wars.slice()) {
     const war = findWar(w, pol.id, other);
-    if (war) endWar(w, war);
+    if (war) endWar(w, war, { how: 'broke', side: war.a === pol.id ? 0 : 1 });
   }
   pol.stability = 0.5;
   pol.exhaustion = 0;

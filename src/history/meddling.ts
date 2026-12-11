@@ -43,7 +43,7 @@ export function war(w: World, act: { cell: number; other: number }): { title: st
   const a = stateAt(w, act.cell)!;
   const b = stateAt(w, act.other)!;
   const big = a.pop >= 0.03 * w.s.worldPop && b.pop >= 0.03 * w.s.worldPop;
-  startWar(w, a, b, 0, big);
+  startWar(w, a, b, 0, big, undefined, { by: 'you' });
   const lasts = touch(w, a, b) ? [`They share a border, so the fighting starts there. It ends when one side tires, in some years.`] : [`They share no border, so little will come of it unless one of them can reach the other.`];
   return { title: `${a.name} set against ${b.name}`, deed: `You set ${a.name} against ${b.name}.`, lasts };
 }
@@ -56,7 +56,7 @@ export function truceRefusal(w: World, cell: number): string | null {
 
 export function truce(w: World, act: { cell: number }): { title: string; deed: string; lasts: string[] } {
   const a = stateAt(w, act.cell)!;
-  const foes = makePeace(w, a);
+  const foes = makePeace(w, a, { how: 'you' });
   const names = foes.map((foe) => foe.name);
   return {
     title: `Peace for ${a.name}`,
