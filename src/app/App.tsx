@@ -155,13 +155,23 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
 export function App({ shell }: { shell: Shell }) {
   useStore(shell.store);
   useMountEffect(() => {
+    // The button last pressed with a mouse or finger, until the keyboard takes the focus elsewhere.
+    let clicked: Element | null = null;
+    const onPointer = (event: Event) => {
+      clicked = (event.target as Element).closest('button');
+    };
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') clicked = null;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      // A focused button already answers to Space and Enter.
-      if (tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')) return;
+      // A button reached by keyboard answers to Space and Enter. After a click, Space is for time again.
+      if (tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')) {
+        if (event.key !== ' ' || target !== clicked) return;
+        // Some browsers press the focused button when Space is let go, whatever was done on the way down.
+        target!.blur();
+      }
       if (pressKey(shell, event.key)) event.preventDefault();
     };
     // Leaving the page, or hiding it, is the last sure moment to save.
@@ -169,12 +179,14 @@ export function App({ shell }: { shell: Shell }) {
       if (document.visibilityState === 'hidden') void shell.session?.save();
     };
     window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointer, true);
     document.addEventListener('visibilitychange', onHide);
     const deafen = shell.sound.listen();
     void shell.refresh();
     return () => {
       deafen();
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointer, true);
       document.removeEventListener('visibilitychange', onHide);
     };
   });

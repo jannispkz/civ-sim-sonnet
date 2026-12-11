@@ -5,10 +5,10 @@ import { plots } from '../src/atlas/ground.ts';
 import { Labels } from '../src/atlas/labels.ts';
 import { RAMPS, densityToUnit, incomeToUnit, rampColor, tint, unitToIncome } from '../src/atlas/layers.ts';
 import { geographyOf } from '../src/shared/geography.ts';
-import { buildRoutes, placeCities, routeSignature, segmentRuns, sortSegments, townReach } from '../src/atlas/scene.ts';
+import { buildRoutes, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, townReach } from '../src/atlas/scene.ts';
 import { readEarth } from '../src/earth/node.ts';
 import { Flag } from '../src/shared/earth.ts';
-import { cellAt } from '../src/shared/grid.ts';
+import { cellAt, cellLat, cellLon } from '../src/shared/grid.ts';
 import { Rng } from '../src/shared/rng.ts';
 import type { CityInfo, Route, WorldSnapshot } from '../src/shared/world.ts';
 
@@ -233,6 +233,17 @@ describe('routes and settlements', () => {
 });
 
 describe('names on the map', () => {
+  test('writes the name of a state whose middle lies outside it by its capital', () => {
+    // Two lands with a gap between them, and the capital in the western one.
+    const land = Int32Array.from([cellAt(10, 45), cellAt(30, 45)]);
+    const polity = new Uint16Array(earth.flags.length);
+    for (const c of land) polity[c] = 1;
+    const world = { cells: { polity }, polities: [{ id: 1, capital: land[0] }], cities: [] } as unknown as WorldSnapshot;
+    const [shape] = stateShapes(world, land);
+    expect(shape.lon).toBe(cellLon(land[0]));
+    expect(shape.lat).toBe(cellLat(land[0]) + 0.6);
+  });
+
   const labels = new Labels(earth, 2048, 1, onLand, (w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
 
   const boxes = (c: Camera): { text: number; left: number; right: number; top: number; bottom: number }[] => {
