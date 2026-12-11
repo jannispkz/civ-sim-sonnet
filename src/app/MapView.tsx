@@ -25,22 +25,32 @@ export function MapView({ shell }: { shell: Shell }) {
       shell.attach(map);
     }
     let last = 0;
+    let told = -Infinity;
     let frame = requestAnimationFrame(function loop(now) {
+      // Asked for first, so that nothing going wrong below can stop the frames for good.
+      frame = requestAnimationFrame(loop);
       const dt = last ? Math.min(100, now - last) : 16;
       // Behind the start screen the Earth turns slowly, unless this machine finds that hard work.
       if (!shell.session && !shell.busy && !press.current && last && map?.stats.quality === 1) camera.panBy(Math.min(50, dt) * 0.004, 0);
       last = now;
-      if (map) map.frame(now);
-      else {
-        const box = element.getBoundingClientRect();
-        camera.resize(box.width, box.height);
-        camera.update(dt / 1000);
-        shell.session?.near.frame(now);
+      try {
+        if (map) map.frame(now);
+        else {
+          const box = element.getBoundingClientRect();
+          camera.resize(box.width, box.height);
+          camera.update(dt / 1000);
+          shell.session?.near.frame(now);
+        }
+      } catch (error) {
+        // A picture that fails on every frame would bury the console.
+        if (now - told > 10_000) {
+          told = now;
+          console.error(error);
+        }
       }
       const session = shell.session;
       session?.tick();
       shell.sound.frame(now, session && { earth: shell.earth, camera, near: session.near, shown: session.shown });
-      frame = requestAnimationFrame(loop);
     });
     return () => {
       cancelAnimationFrame(frame);

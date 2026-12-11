@@ -109,6 +109,16 @@ describe('watched harm', () => {
     expect(disasters.watching).toBeNull();
   });
 
+  test('never runs before its blow, though a frame is stamped earlier than the strike', () => {
+    const disasters = new Disasters();
+    disasters.brace(act, 1, null, [town()], () => [0, 0], () => 0, 1200, 0, 0);
+    disasters.strike(record, 1000);
+    disasters.update(990, 1200, [record]);
+    expect(disasters.watching?.t).toBe(0);
+    disasters.update(1500, 1200, [record]);
+    expect(disasters.watching?.t).toBe(0.5);
+  });
+
   test('does not survive a rewind, an undo or time moving on', () => {
     for (const [year, acts] of [[1100, [record]], [1200, []], [1210, [record]]] as const) {
       const disasters = struck();
