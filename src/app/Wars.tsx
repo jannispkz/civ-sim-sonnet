@@ -1,6 +1,7 @@
 /** The sheet that tells the wars: those being fought, and those over within about a lifetime. */
 import { useRef, useState } from 'preact/hooks';
-import { css, tint } from '../atlas/layers.ts';
+import { mapColours } from '../atlas/colours.ts';
+import { css } from '../atlas/layers.ts';
 import { Flag } from '../shared/earth.ts';
 import { formatYear } from '../shared/time.ts';
 import { BATTLE_MEMORY } from '../shared/war.ts';
@@ -14,7 +15,7 @@ import { deadOf, fightDetail, fightsOf, greatTitle, groupWars, placeAt, span, ve
 const FIGHTS = 8;
 const OVER = 25;
 
-const swatch = (side: WarSide) => <i class="war-swatch" style={{ background: css(tint(side.hue, 'political')) }} />;
+const swatch = (side: WarSide) => <i class="war-swatch" style={{ background: css(mapColours.rgb('political', side)) }} />;
 
 /** A side by name, which opens its card while the state is still on the map. */
 function Side({ session, side }: { session: Session; side: WarSide }) {

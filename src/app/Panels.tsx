@@ -1,6 +1,7 @@
 /** The panel on the right: what is at a place, or the card of a state, a faith or a culture. */
 import type { ComponentChildren } from 'preact';
-import { css, tint } from '../atlas/layers.ts';
+import { mapColours } from '../atlas/colours.ts';
+import { css } from '../atlas/layers.ts';
 import { BIOME_NAMES } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
 import { Rng } from '../shared/rng.ts';
@@ -240,14 +241,15 @@ export function PlacePanel({ session }: { session: Session }) {
   );
 }
 
-function CardFrame({ session, kind, hue, eyebrow, title, id, children }: { session: Session; kind: CardKind; hue: number; eyebrow: string; title: string; id: number; children: ComponentChildren }) {
+function CardFrame({ session, kind, entity, eyebrow, children }: { session: Session; kind: CardKind; entity: { id: number; name: string; hue: number }; eyebrow: string; children: ComponentChildren }) {
+  const { id, name: title } = entity;
   return (
     <aside class="card side right panel" aria-label={title}>
       <header>
         <div>
           <p class="eyebrow">{eyebrow}</p>
           <h2>
-            <i class="swatch" style={{ background: css(tint(hue, kind === 'state' ? 'political' : kind)) }} />
+            <i class="swatch" style={{ background: css(mapColours.rgb(kind === 'state' ? 'political' : kind, entity)) }} />
             {title}
           </h2>
         </div>
@@ -304,7 +306,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
   const foes = state.atWarWith.map((foe) => session.polity(foe)).filter((p) => p !== undefined);
   const world = session.shown.stats.population;
   return (
-    <CardFrame session={session} kind="state" hue={state.hue} eyebrow={capital(state.government)} title={state.name} id={id}>
+    <CardFrame session={session} kind="state" entity={state} eyebrow={capital(state.government)}>
       <section>
         <dl>
           <Row label="Ruler">{state.ruler}</Row>
@@ -376,14 +378,14 @@ function StateCard({ session, id }: { session: Session; id: number }) {
   );
 }
 
-const FAITH_KINDS = { ancestral: 'Ancestral faith', temple: 'Temple faith', prophetic: 'Prophetic faith', philosophical: 'Philosophy', secular: 'Secular creed' } as const;
+export const FAITH_KINDS = { ancestral: 'Ancestral faith', temple: 'Temple faith', prophetic: 'Prophetic faith', philosophical: 'Philosophy', secular: 'Secular creed' } as const;
 
 function FaithCard({ session, id }: { session: Session; id: number }) {
   const faith = session.faith(id);
   if (!faith) return gone(session, 'Faith');
   const world = session.shown.stats.population;
   return (
-    <CardFrame session={session} kind="faith" hue={faith.hue} eyebrow={FAITH_KINDS[faith.kind]} title={faith.name} id={id}>
+    <CardFrame session={session} kind="faith" entity={faith} eyebrow={FAITH_KINDS[faith.kind]}>
       <section>
         <dl>
           <Row label="Began">{formatYear(faith.founded)}</Row>
@@ -410,7 +412,7 @@ function CultureCard({ session, id }: { session: Session; id: number }) {
   const names = [personName(rng, culture, true), personName(rng, culture, false), personName(rng, culture, true), personName(rng, culture, false)];
   const places = [placeName(rng, culture), placeName(rng, culture)];
   return (
-    <CardFrame session={session} kind="culture" hue={culture.hue} eyebrow="Culture" title={culture.name} id={id}>
+    <CardFrame session={session} kind="culture" entity={culture} eyebrow="Culture">
       <section>
         <dl>
           <Row label="Arose">{formatYear(culture.born)}</Row>

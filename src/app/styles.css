@@ -72,6 +72,31 @@ body,
   height: 100%;
 }
 
+/* What the pointer rests on. */
+.map-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  gap: 1px;
+  width: max-content;
+  max-width: 260px;
+  padding: 6px 11px 7px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.map-tip[hidden] {
+  display: none;
+}
+.map-tip strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.map-tip span {
+  color: var(--muted);
+}
+
 .panel {
   background: var(--panel);
   border: 1px solid var(--edge);

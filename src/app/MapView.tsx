@@ -1,5 +1,6 @@
 /** The map canvas, and how the pointer, the wheel and the frame clock drive it. */
 import { useRef } from 'preact/hooks';
+import { whatIsThere, type Told } from './hover.ts';
 import { AtlasMap, webgl2 } from '../atlas/map.ts';
 import { battleWords, standoffWords } from '../atlas/war.ts';
 import { useMountEffect } from './hooks.ts';
@@ -7,10 +8,55 @@ import type { Shell } from './session.ts';
 
 /** Pixels the pointer may wander and still count as a click. */
 const CLICK_SLOP = 5;
+/** What the pointer rests on is read again this often, as history and the map move under it. */
+const REREAD_MS = 250;
+
+/** What is under a resting pointer, or nothing: other things say their own piece. */
+function under(shell: Shell, x: number, y: number): Told | null {
+  const session = shell.session;
+  const map = shell.map;
+  if (!session || !map || session.aim || session.near.close || map.battleAt(x, y) || map.standoffAt(x, y)) return null;
+  const land = map.landUnder(x, y);
+  return land && whatIsThere(session, session.layer, land.cell, land.city?.city ?? null);
+}
+
+/** Puts the words beside the pointer, or takes them away. */
+function tell(tip: HTMLElement, told: Told | null, x: number, y: number): void {
+  tip.hidden = !told;
+  if (!told) return;
+  const text = JSON.stringify(told);
+  if (tip.dataset.told !== text) {
+    tip.dataset.told = text;
+    const title = document.createElement('strong');
+    if (told.color) {
+      const swatch = document.createElement('i');
+      swatch.className = 'swatch';
+      swatch.style.background = told.color;
+      title.append(swatch);
+    }
+    title.append(told.title);
+    tip.replaceChildren(
+      title,
+      ...told.lines.map((line) => {
+        const row = document.createElement('span');
+        row.textContent = line;
+        return row;
+      }),
+    );
+  }
+  // To the lower right of the pointer, or on its other side near an edge.
+  const room = tip.parentElement!.getBoundingClientRect();
+  const left = x + 16 + tip.offsetWidth > room.width - 8 ? x - 12 - tip.offsetWidth : x + 16;
+  const top = y + 18 + tip.offsetHeight > room.height - 8 ? y - 12 - tip.offsetHeight : y + 18;
+  tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+}
 
 export function MapView({ shell }: { shell: Shell }) {
   const holder = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number; at: number; moved: boolean } | null>(null);
+  const tip = useRef<HTMLDivElement>(null);
+  /** Where a mouse or pen rests over the map. A finger covers what it points at, and gets no words. */
+  const resting = useRef<{ x: number; y: number } | null>(null);
 
   useMountEffect(() => {
     const element = holder.current;
@@ -26,6 +72,7 @@ export function MapView({ shell }: { shell: Shell }) {
     }
     let last = 0;
     let told = -Infinity;
+    let read = -Infinity;
     let frame = requestAnimationFrame(function loop(now) {
       // Asked for first, so that nothing going wrong below can stop the frames for good.
       frame = requestAnimationFrame(loop);
@@ -49,6 +96,11 @@ export function MapView({ shell }: { shell: Shell }) {
         }
       }
       const session = shell.session;
+      const at = resting.current;
+      if (at && tip.current && now - read > REREAD_MS) {
+        read = now;
+        tell(tip.current, under(shell, at.x, at.y), at.x, at.y);
+      }
       session?.tick();
       shell.sound.frame(now, session && { earth: shell.earth, camera, near: session.near, shown: session.shown });
     });
@@ -70,6 +122,7 @@ export function MapView({ shell }: { shell: Shell }) {
     shell.session?.endJourney(false);
     const [x, y] = at(event);
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    onPointerLeave();
     press.current = { x, y, at: performance.now(), moved: false };
     shell.camera.grab(x, y);
   };
@@ -85,6 +138,8 @@ export function MapView({ shell }: { shell: Shell }) {
       const war = session && !battle ? shell.map?.standoffAt(x, y) : null;
       element.style.cursor = battle ? 'pointer' : '';
       element.title = battle ? `${battleWords(session!.shown, battle)}. Click to watch.` : war ? `${standoffWords(session!.shown, war.war, war.wet)}.` : '';
+      resting.current = event.pointerType === 'touch' ? null : { x, y };
+      if (tip.current) tell(tip.current, resting.current && under(shell, x, y), x, y);
       return;
     }
     if (Math.hypot(x - held.x, y - held.y) > CLICK_SLOP) held.moved = true;
@@ -130,6 +185,11 @@ export function MapView({ shell }: { shell: Shell }) {
     else session.clearSelection();
   };
 
+  const onPointerLeave = () => {
+    resting.current = null;
+    if (tip.current) tip.current.hidden = true;
+  };
+
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
     shell.session?.endJourney(false);
@@ -145,8 +205,9 @@ export function MapView({ shell }: { shell: Shell }) {
   };
 
   return (
-    <div class="map" ref={holder} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel} onDblClick={onDblClick}>
+    <div class="map" ref={holder} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onPointerLeave={onPointerLeave} onWheel={onWheel} onDblClick={onDblClick}>
       <canvas />
+      <div class="map-tip panel" ref={tip} role="tooltip" hidden />
     </div>
   );
 }

@@ -5,8 +5,9 @@
 import type { Earth, Feature, FeatureKind } from '../shared/earth.ts';
 import type { Camera } from './camera.ts';
 import { CANALS, type CanalId } from './canal.ts';
-import { hsl } from './layers.ts';
-import type { PlacedCity, StateShape } from './scene.ts';
+import type { Rgb } from './layers.ts';
+import type { PlacedCity } from './scene.ts';
+import { MARK_LIFT, MARK_RADIUS, warAlpha, warSize, type BattleMark } from './war.ts';
 
 export const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'P052', 'C059', 'Century Schoolbook', 'Noto Serif', Georgia, serif";
 
@@ -57,6 +58,8 @@ const FEATURE_LAST_PX = 5000;
 const TOWN_LAST_PX = 9000;
 const TOWN_ABOVE_PX = 2600;
 
+/** Where the name of a country is tried, in its own heights up and down from the middle. */
+const NUDGES = [0, -1.1, 1.1, -2.2, 2.2];
 /** Zoom (screen pixels per degree) from which a feature of a rank is named. */
 const RANK_PX = [0, 5, 10, 21, 42, 85, 150];
 
@@ -76,6 +79,24 @@ interface Candidate {
   lift: number;
   /** For a settlement: how far its houses reach, in degrees. */
   reach?: number;
+  /** For the name of a country: its height in degrees, within which the name may be moved. */
+  room?: number;
+}
+
+/** A name written across a country: a state, or a stretch of one faith or culture. */
+export interface Territory {
+  key: string;
+  text: string;
+  /** What kind of thing it names: states are lettered in capitals. */
+  kind: 'state' | 'group';
+  lon: number;
+  lat: number;
+  /** Rough width and height of the country in degrees. */
+  width: number;
+  height: number;
+  cells: number;
+  /** The colour of the country on the map. */
+  color: Rgb;
 }
 
 interface Metrics {
@@ -92,6 +113,8 @@ interface Shown {
   target: number;
   /** Which of the four sides of its symbol the name took, to keep it there. */
   side: number;
+  /** Fading out only to come back on another side. */
+  moving?: boolean;
 }
 
 interface Slot {
@@ -106,7 +129,9 @@ const FLOATS = 10;
 export class Labels {
   private features: Candidate[] = [];
   private cities: Candidate[] = [];
-  private states: Candidate[] = [];
+  private territories: Candidate[] = [];
+  private pins: readonly BattleMark[] = [];
+  private pinned = '';
   private canals: Candidate[] = [];
   private readonly shown = new Map<string, Shown>();
   private readonly metrics = new Map<string, Metrics>();
@@ -174,24 +199,37 @@ export class Labels {
     this.stale = true;
   }
 
-  setStates(shapes: readonly StateShape[]): void {
-    this.states = shapes.map((s) => {
-      const [r, g, b] = hsl(s.polity.hue, 0.5, 0.2);
+  setTerritories(shapes: readonly Territory[]): void {
+    this.territories = shapes.map((s) => {
+      const [r, g, b] = s.color.map((v) => Math.round(v * 0.24));
+      const state = s.kind === 'state';
       return {
-        key: `s${s.polity.id}:${s.polity.name}`,
-        text: s.polity.name,
-        style: { size: 13, spacing: 3.5, upper: true, weight: 600, color: `rgba(${r}, ${g}, ${b}, 0.88)`, halo: 'rgba(247, 241, 226, 0.6)', haloWidth: 2.4 },
+        // The colour is part of the picture, so a name is drawn again when its country changes colour.
+        key: `${s.key}:${s.text}:${r},${g},${b}`,
+        text: s.text,
+        style: { size: state ? 13 : 13.5, spacing: state ? 3.5 : 0.8, upper: state, italic: !state, weight: 600, color: `rgba(${r}, ${g}, ${b}, 0.95)`, halo: 'rgba(250, 245, 232, 0.78)', haloWidth: 2.4 },
         lon: s.lon,
         lat: s.lat,
         priority: 70 + Math.log10(s.cells + 1) * 8,
         // Shown once its land is wide enough to hold the name; never deep inside a city.
-        minPx: (s.polity.name.length * 12 + 20) / Math.max(0.5, s.width * 0.9),
+        minPx: (s.text.length * (state ? 12 : 7) + 20) / Math.max(0.5, s.width * 0.9),
         maxPx: 2600 / Math.max(1, s.width),
         point: 0,
         angle: 0,
         lift: 0,
+        room: s.height,
       };
     });
+    this.stale = true;
+  }
+
+  /** The marks of battle drawn over the map. Names are put where the marks will not lie on them. */
+  setPins(marks: readonly BattleMark[]): void {
+    const shown = marks.filter((m) => !m.covered);
+    const mark = shown.map((m) => `${m.lon.toFixed(2)},${m.lat.toFixed(2)},${Math.round(m.minPx)}`).join(';');
+    if (mark === this.pinned) return;
+    this.pinned = mark;
+    this.pins = shown;
     this.stale = true;
   }
 
@@ -291,7 +329,7 @@ export class Labels {
   }
 
   /** Chooses which names to show for the current view. Cheap enough to run several times a second. */
-  private layout(camera: Camera, showStates: boolean): void {
+  private layout(camera: Camera, showTerritories: boolean): void {
     const px = camera.px;
     const w = camera.width;
     const h = camera.height;
@@ -309,7 +347,7 @@ export class Labels {
     gather(this.features);
     gather(this.cities);
     gather(this.canals);
-    if (showStates) gather(this.states);
+    if (showTerritories) gather(this.territories);
     // A name already on screen keeps its place against a slightly better newcomer: no flicker.
     const rank = (c: Candidate) => c.priority + ((this.shown.get(c.key)?.target ?? 0) > 0 ? 4 : 0);
     pool.sort((a, b) => rank(b) - rank(a));
@@ -336,6 +374,19 @@ export class Labels {
         }
       }
     };
+
+    // The marks of battle take their room first: no name is written where one will cover it.
+    if (warAlpha(px) >= 0.5) {
+      const size = warSize(px);
+      for (const mark of this.pins) {
+        if (px < mark.minPx * 0.93) continue;
+        const { x, y, facing } = camera.locate(mark.lon, mark.lat);
+        if (facing <= 0.08 || x < -40 || x > w + 40 || y < -20 || y > h + 80) continue;
+        const r = MARK_RADIUS * size * mark.scale;
+        const up = y - MARK_LIFT * size;
+        claim(x - r - 2, up - r - 2, x + r + 2, up + r * 1.5);
+      }
+    }
 
     const kept = new Set<string>();
     const sameName = new Map<string, [number, number][]>();
@@ -379,9 +430,17 @@ export class Labels {
         const dy = -Math.cos(c.angle) * c.lift;
         // A name cut off by the edge of the map reads badly; it waits until it fits.
         const inside = x + dx - bw / 2 > -4 && x + dx + bw / 2 < w + 4;
-        if (inside && free(x + dx - bw / 2 + 3, y + dy - bh / 2 + 3, x + dx + bw / 2 - 3, y + dy + bh / 2 - 3)) {
-          chosen = { dx, dy, side: 0 };
-          claim(x + dx - bw / 2, y + dy - bh / 2, x + dx + bw / 2, y + dy + bh / 2);
+        // The name of a country may move up or down within it, out of the way of what is there.
+        const most = c.room === undefined ? 0 : Math.max(bh * 1.3, c.room * px * 0.35);
+        const first = before?.side ?? 0;
+        for (let k = 0; inside && k < NUDGES.length && !chosen; k++) {
+          const side = (first + k) % NUDGES.length;
+          const down = dy + NUDGES[side] * bh;
+          if (Math.abs(down - dy) > most) continue;
+          if (free(x + dx - bw / 2 + 3, y + down - bh / 2 + 3, x + dx + bw / 2 - 3, y + down + bh / 2 - 3)) {
+            chosen = { dx, dy: down, side };
+            claim(x + dx - bw / 2, y + down - bh / 2, x + dx + bw / 2, y + down + bh / 2);
+          }
         }
       }
       if (!chosen) continue;
@@ -395,7 +454,8 @@ export class Labels {
         before.metrics = m;
         before.target = 1;
         // A visible name does not jump to another side of its dot; it fades out and back in.
-        if (before.side !== chosen.side && before.alpha > 0.05) before.target = 0;
+        before.moving = before.side !== chosen.side && before.alpha > 0.05;
+        if (before.moving) before.target = 0;
         else {
           before.dx = chosen.dx;
           before.dy = chosen.dy;
@@ -412,12 +472,12 @@ export class Labels {
    * Advances fades, re-runs the layout when the view has changed enough, and refills `data`.
    * Returns whether anything is still fading, so that the map keeps drawing.
    */
-  update(camera: Camera, now: number, dt: number, showStates: boolean): boolean {
+  update(camera: Camera, now: number, dt: number, showTerritories: boolean): boolean {
     const moved = Math.abs(camera.px / this.last.scale - 1) > 0.03 || Math.abs(camera.curl - this.last.curl) > 0.04 || Math.hypot((camera.lon - this.last.lon) * camera.scaleX, (camera.lat - this.last.lat) * camera.px) > 28;
     if ((this.stale || moved) && now - this.last.at > (this.stale ? 0 : 90)) {
       if (this.stale && this.slots.size > 0 && this.toneOfSlots !== this.tone) this.clearAtlas();
       this.toneOfSlots = this.tone;
-      this.layout(camera, showStates);
+      this.layout(camera, showTerritories);
       this.last = { lon: camera.lon, lat: camera.lat, scale: camera.px, curl: camera.curl, at: now };
       this.stale = false;
     }
@@ -448,6 +508,8 @@ export class Labels {
       if (label.alpha !== label.target) fading = true;
       if (label.alpha <= 0 && label.target <= 0) {
         this.shown.delete(key);
+        // Gone from where it was: placed again at once, even if nothing else has changed.
+        if (label.moving) this.stale = true;
         continue;
       }
       if (!slot || label.alpha <= 0) continue;

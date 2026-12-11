@@ -1,0 +1,159 @@
+/** That the maps can be read: colours that tell neighbours apart, names where things are, and words under the pointer. */
+import { describe, expect, test } from 'bun:test';
+import { createCanvas } from '@napi-rs/canvas';
+import { Camera } from '../src/atlas/camera.ts';
+import { ColourBook, SWATCHES, swatchDistance } from '../src/atlas/colours.ts';
+import { Labels } from '../src/atlas/labels.ts';
+import { patches } from '../src/atlas/scene.ts';
+import { MARK_LIFT, MARK_RADIUS, warSize, type BattleMark } from '../src/atlas/war.ts';
+import { whatIsThere } from '../src/app/hover.ts';
+import type { Session } from '../src/app/session.ts';
+import { readEarth } from '../src/earth/node.ts';
+import { CELLS, WIDTH, cellAt } from '../src/shared/grid.ts';
+import type { WorldSnapshot } from '../src/shared/world.ts';
+
+/** A world of states in a row of squares, each as many people as asked for, all of one hue. */
+function row(sizes: number[], order = sizes.map((_, i) => i + 1)) {
+  const polity = new Uint16Array(CELLS);
+  const population = new Float32Array(CELLS);
+  const land: number[] = [];
+  order.forEach((id, i) => {
+    const c = 200 * WIDTH + 100 + i;
+    land.push(c);
+    polity[c] = id;
+    population[c] = sizes[id - 1];
+  });
+  const polities = sizes.map((_, i) => ({ id: i + 1, name: `State ${i + 1}`, hue: 120 }));
+  const world = { cells: { polity, population }, polities, faiths: [], cultures: [] } as unknown as WorldSnapshot;
+  return { world, land: Int32Array.from(land), polities };
+}
+
+const slotOf = (rgb: readonly number[]) => SWATCHES.findIndex((s) => s.every((v, i) => v === rgb[i]));
+
+describe('colours on the map', () => {
+  test('tell neighbours apart, though the world gave them one hue', () => {
+    const { world, land, polities } = row(Array.from({ length: 20 }, (_, i) => 1000 - i));
+    const book = new ColourBook();
+    book.settle(world, 'political', land, 0);
+    const slots = polities.map((p) => slotOf(book.rgb('political', p)));
+    for (let i = 1; i < slots.length; i++) expect(swatchDistance(slots[i - 1], slots[i])).toBeGreaterThan(14);
+  });
+
+  test('never repeat among the largest, which the legend lists', () => {
+    // Far apart on the map, so only their size keeps them apart.
+    const { world, land, polities } = row([900, 800, 700, 600, 500], [1, 0, 2, 0, 3, 0, 4, 0, 5]);
+    const book = new ColourBook();
+    book.settle(world, 'political', land, 0);
+    expect(new Set(polities.map((p) => slotOf(book.rgb('political', p)))).size).toBe(5);
+  });
+
+  test('stay with their owner when another overtakes it', () => {
+    const first = row([900, 800, 700, 600]);
+    const book = new ColourBook();
+    book.settle(first.world, 'political', first.land, 0);
+    const before = first.polities.map((p) => book.rgb('political', p));
+    const later = row([100, 200, 300, 400]);
+    book.settle(later.world, 'political', later.land, 5000);
+    expect(later.polities.map((p) => book.rgb('political', p))).toEqual(before);
+  });
+});
+
+describe('names of faiths and cultures', () => {
+  test('are written on each large piece, and inside it', () => {
+    const ids = new Uint16Array(CELLS);
+    const land: number[] = [];
+    const fill = (lon: number, lat: number, w: number, h: number) => {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const c = cellAt(lon + x * 0.25, lat + y * 0.25);
+          ids[c] = 7;
+          land.push(c);
+        }
+      }
+    };
+    // Two squares a continent apart, and a speck that is not worth a name.
+    fill(10, 20, 12, 12);
+    fill(60, 20, 10, 10);
+    fill(100, 20, 2, 2);
+    const found = patches(ids, Int32Array.from(land));
+    expect(found.map((p) => p.cells).sort((a, b) => b - a)).toEqual([144, 100]);
+    for (const p of found) expect(ids[cellAt(p.lon, p.lat)]).toBe(7);
+  });
+
+  test('stay on a crescent, whose middle lies off it', () => {
+    const ids = new Uint16Array(CELLS);
+    const land: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      for (const c of [cellAt(10 + i * 0.25, 20), cellAt(10, 20 + i * 0.25), cellAt(19.75, 20 + i * 0.25)]) {
+        if (ids[c]) continue;
+        ids[c] = 3;
+        land.push(c);
+      }
+    }
+    const [p] = patches(ids, Int32Array.from(land));
+    expect(ids[cellAt(p.lon, p.lat)]).toBe(3);
+  });
+});
+
+const earth = readEarth();
+
+describe('marks of battle', () => {
+  test('do not lie on a name', () => {
+    const camera = new Camera();
+    camera.resize(1000, 700);
+    camera.view = { lon: 20, lat: 15, scale: 20 };
+    const labels = new Labels(earth, 2048, 1, () => true, (w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
+    const country = { key: 'x', text: 'Overthere', kind: 'state' as const, lon: 20, lat: 15, width: 20, height: 15, cells: 500, color: [100, 100, 100] as [number, number, number] };
+    labels.setTerritories([country]);
+    const place = (at: number): { top: number; bottom: number; left: number; right: number } => {
+      for (let i = 0; i < 60; i++) labels.update(camera, at + i * 100, 0.1, true);
+      for (let i = 0; i < labels.count; i++) {
+        const d = labels.data.subarray(i * 10, i * 10 + 10);
+        if (d[0] !== 20 || d[1] !== 15) continue;
+        const [x, y] = camera.toScreen(d[0], d[1]);
+        return { left: x + d[2] - d[6] / 2, right: x + d[2] + d[6] / 2, top: y - d[3] - d[7] / 2, bottom: y - d[3] + d[7] / 2 };
+      }
+      throw new Error('the country has no name');
+    };
+    const size = warSize(camera.px);
+    const [, middle] = camera.toScreen(20, 15);
+    expect(place(0).top).toBeLessThan(middle);
+    expect(place(0).bottom).toBeGreaterThan(middle);
+
+    // A fight just south of the middle, whose mark would stand right on the name.
+    const lat = 15 - (MARK_LIFT * size) / camera.px;
+    labels.setPins([{ lon: 20, lat, minPx: 0, scale: 1, covered: false } as BattleMark]);
+    const box = place(100_000);
+    const up = camera.toScreen(20, lat)[1] - MARK_LIFT * size;
+    const pin = MARK_RADIUS * size;
+    // The halo round the letters may touch the mark; the letters may not.
+    expect(box.bottom - 4 <= up - pin || box.top + 4 >= up + pin).toBe(true);
+  });
+});
+
+describe('what the pointer rests on', () => {
+  const cell = cellAt(10, 45);
+  const cells = { polity: new Uint16Array(CELLS), faith: new Uint16Array(CELLS), culture: new Uint16Array(CELLS), population: new Float32Array(CELLS) };
+  cells.polity[cell] = 1;
+  cells.faith[cell] = 2;
+  cells.population[cell] = 500;
+  const session = {
+    shown: { cells },
+    polity: (id: number) => (id === 1 ? { id, name: 'Wofa', hue: 10, government: 'kingdom', overlord: 0 } : undefined),
+    faith: (id: number) => (id === 2 ? { id, name: 'Temple of Rivi', hue: 10, kind: 'temple' } : undefined),
+    culture: () => undefined,
+  } as unknown as Session;
+
+  test('is named after the map being looked at', () => {
+    const town = { name: 'Riti', capital: true, ruined: false } as never;
+    expect(whatIsThere(session, 'political', cell, town)).toMatchObject({ title: 'Wofa', lines: ['Kingdom', 'Capital: Riti'] });
+    expect(whatIsThere(session, 'faith', cell, null)).toMatchObject({ title: 'Temple of Rivi', lines: ['Temple faith'] });
+    expect(whatIsThere(session, 'culture', cell, null)).toMatchObject({ title: 'Nobody lives here' });
+    expect(whatIsThere(session, 'political', cell + 5, null)).toMatchObject({ title: 'No state' });
+  });
+
+  test('is left unsaid on the other maps', () => {
+    expect(whatIsThere(session, 'natural', cell, null)).toBeNull();
+    expect(whatIsThere(session, 'wealth', cell, null)).toBeNull();
+  });
+});
