@@ -194,6 +194,9 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
       case 'notable':
         answer(request.id, e.notable(request.notable));
         break;
+      case 'obituary':
+        answer(request.id, e.obituary(request.polity));
+        break;
       case 'somewhere':
         answer(request.id, e.somewhere(request.salt));
         break;

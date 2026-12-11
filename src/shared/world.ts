@@ -160,6 +160,84 @@ export interface PolityInfo {
   atWarWith: number[];
   /** The state that leads the camp of allies it is in. Absent if it is in none. */
   bloc?: number;
+  /** Why it is as steady as it is. Absent from stand-ins that run no engine, and from old saves. */
+  affairs?: StateAffairs;
+}
+
+/** The things that pull a state's stability up or down, in the order the engine adds them up. */
+export const PULLS = ['ruler', 'distance', 'war', 'strangers', 'age', 'hardship', 'faith', 'wealth'] as const;
+export type Pull = (typeof PULLS)[number];
+
+/** A sudden thing that moved a state's stability, written down as it happened. */
+export interface Jolt {
+  year: number;
+  what: 'succession' | 'capital' | 'war-lost' | 'war-won' | 'secession' | 'disaster' | 'sickness' | 'winter' | 'fire' | 'hothouse' | 'machines' | 'riots';
+  /** The other state, by the name it had then. */
+  other?: string;
+}
+
+/** Dangers a state's stability has brought it to, by the engine's own thresholds. */
+export type Peril = 'breakup' | 'revolution' | 'vast' | 'prey';
+
+export type BreakCause = 'unrest' | 'vast' | 'disaster' | 'winter' | 'edict' | 'fire' | 'machines' | 'vote' | 'you';
+
+/** The last time a state broke apart and kept only what lay round its capital. */
+export interface Breakup {
+  year: number;
+  /** Absent if nobody wrote it down. */
+  why?: BreakCause;
+  /** Of 'unrest': what weighed on it most when it broke, heaviest first. */
+  drags?: Pull[];
+  /** The setbacks it had suffered not long before. */
+  after?: Jolt[];
+}
+
+/** How a state came to an end. */
+export interface Fall {
+  how: 'conquered' | 'swallowed' | 'joined' | 'annexed' | 'union' | 'submitted' | 'merged' | 'landless';
+  /** The state that took it, and its name then. */
+  into?: number;
+  name?: string;
+  /** The war it was lost in: when that began, and whether the fallen state was the one that began it. */
+  war?: { began: number; started: boolean };
+}
+
+export interface StateAffairs {
+  /** 0 to 1, and where it is drifting. */
+  stability: number;
+  heading: number;
+  /** How hard each of `PULLS` presses, up or down. */
+  pulls: number[];
+  /** Shares of its people too far from the capital to be governed well, and of another culture than the state's. */
+  far: number;
+  foreign: number;
+  /** Years since it was founded or last remade. */
+  age: number;
+  /** The ruler's, 0 to 1: martial, administrative, zeal, curiosity. */
+  traits: [number, number, number, number];
+  culture: number;
+  faith: number;
+  /** An empire without end, or one run by machines: nothing shakes it. */
+  unrivalled?: true;
+  perils?: Peril[];
+  jolts?: Jolt[];
+  broke?: Breakup;
+}
+
+/** What is kept of any state, standing or fallen. */
+export interface Obituary {
+  id: number;
+  name: string;
+  hue: number;
+  government: Government;
+  ruler: string;
+  founded: number;
+  /** Absent while it stands. */
+  ended?: number;
+  /** Absent for a state that fell before such things were written down. */
+  fall?: Fall;
+  broke?: Breakup;
+  jolts?: Jolt[];
 }
 
 export type SettlementKind = 'camp' | 'village' | 'town' | 'city' | 'metropolis';
@@ -607,7 +685,61 @@ export interface WarRecord {
   dead: [number, number];
   /** And its soldiers who fell in the battles. Absent before the first. */
   lost?: [number, number];
+  /** Why it began and how it ended. Absent if the world was saved before these were written down. */
+  why?: WarCause;
+  end?: WarEnd;
+  /** While it is fought, in snapshots only: how far each side is on the way to giving up, 0 to 1. */
+  wear?: [number, number];
 }
+
+export type WarCause =
+  /** The first side picked the quarrel. Each mark is something that made the engine likelier to. */
+  | {
+      by: 'quarrel';
+      /** It was the stronger where the two met. */
+      stronger?: true;
+      /** The place it wanted was peopled by its own culture. */
+      kin?: true;
+      /** The two follow different faiths, and its ruler was zealous. */
+      zeal?: true;
+      /** The other state was unsteady. */
+      shaky?: true;
+      /** Its ruler was warlike. */
+      martial?: true;
+      /** It was an empire that had declared itself without end or equal. */
+      endless?: true;
+      /** Both were great powers of the age of electricity, arming against each other. */
+      rivals?: true;
+      /** The two were declared rivals. */
+      feud?: true;
+      /** The two were allies, and it broke its word. */
+      betrayal?: true;
+      /** It came with guns from over the ocean against a people who had never met the like. */
+      oversea?: true;
+      /** It was a colony, which wants the whole country. */
+      colony?: true;
+      /** Who ruled it. */
+      ruler?: string;
+    }
+  /** A great power drawn into a war between two others. */
+  | { by: 'great' }
+  /** The side numbered `side` went to war to stand by a friend, named as it was then. */
+  | { by: 'ally'; friend: string; side: 0 | 1 }
+  | { by: 'conqueror'; leader: string }
+  /** Its coasts were going under the sea. */
+  | { by: 'sea' }
+  | { by: 'you' };
+
+export type WarEnd =
+  /** One side could bear no more; `swallowed` if the other then took all that was left of it. */
+  | { how: 'worn' | 'swallowed'; side: 0 | 1 }
+  /** The great war it was part of ended, with this state beaten. */
+  | { how: 'great'; beaten: string }
+  /** One side broke apart, or ceased to exist. */
+  | { how: 'broke' | 'gone'; side: 0 | 1 }
+  /** It was joined for a friend, and the friend's war ended. */
+  | { how: 'ally' }
+  | { how: 'you' };
 
 export interface WorldSnapshot {
   year: number;
@@ -744,6 +876,8 @@ export interface HistoryClient {
   place(cell: number): Promise<PlaceContext>;
   /** One notable by number, alive or dead (the street asks after the one it follows). Optional for stand-ins. */
   notable?(id: number): Promise<Notable | null>;
+  /** One state by number, standing or fallen. Optional for stand-ins. */
+  obituary?(id: number): Promise<Obituary | null>;
   /**
    * Changes history on purpose. The engine applies it between steps and sends a snapshot at once;
    * an act it cannot do comes back with a reason and changes nothing.

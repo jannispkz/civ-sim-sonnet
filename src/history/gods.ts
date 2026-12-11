@@ -22,7 +22,7 @@ import { SITES } from './geo.ts';
 import { breakup, breakupRefusal, merge, mergeRefusal, sizeOf, stateAt, truce, truceRefusal, war, warNotes, warRefusal } from './meddling.ts';
 import { clamp, greatCircleKm, ramp } from './math.ts';
 import { hasten, lengthen, perish, shorten, spare } from './people.ts';
-import { fragment, succeed } from './polity.ts';
+import { fragment, jolt, succeed } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
 import { T } from './techs.ts';
 import { burn, darken, forget, scar } from './wild.ts';
@@ -262,10 +262,11 @@ function shake(w: World, before: Float64Array, salt: number): string[] {
     const share = sum[0] / sum[1];
     if (share < 0.01) continue;
     pol.stability = Math.max(0.02, pol.stability - 0.9 * share);
+    if (share >= 0.05) jolt(w, pol, 'disaster');
     const headless = share > 0.1 && before[pol.capital] > 0 && w.pPop[pol.capital] < 0.5 * before[pol.capital];
     if ((share < 0.3 && !headless) || pol.provinces < 4 || w.roll(salt, id) >= share + 0.35) continue;
     const name = pol.name;
-    fragment(w, pol);
+    fragment(w, pol, 'disaster');
     if (fallen.length < 12) fallen.push(name);
   }
   return fallen;

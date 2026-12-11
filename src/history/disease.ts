@@ -10,7 +10,7 @@ import { DIE_BACK } from './field.ts';
 import { MAX_DISEASES } from './world.ts';
 import type { Disease, Wave, World } from './world.ts';
 import { clamp, ramp } from './math.ts';
-import { strike } from './polity.ts';
+import { jolt, strike } from './polity.ts';
 import { round, sack } from './settlements.ts';
 import { PLAGUE_BEASTS, T } from './techs.ts';
 import { darken, forget, fork, unsteered } from './wild.ts';
@@ -172,6 +172,7 @@ export function greatDying(w: World): boolean {
   const disease: Disease = { id, name: GREAT_NAMES[rng.int(GREAT_NAMES.length)], born: s.year, virgin: 0.36 + 0.22 * rng.next(), seasoned: 0.05, lastWave: s.year, modern: true, great: true };
   s.diseases[id] = disease;
   for (const pid of s.alive) s.polities[pid - 1].stability = Math.max(0.02, s.polities[pid - 1].stability - 0.2);
+  for (const pid of s.alive) jolt(w, s.polities[pid - 1], 'sickness');
   fork(w, 'great-dying', cap(disease.name), 'plague', `A sickness starts in the lanes of ${w.placeName(origin)} that is like nothing before it: of every five who catch it, two or three die. They will call it ${disease.name}.`, w.cellOfProvince(origin));
   startWave(w, disease, origin, 1);
   return true;
@@ -205,6 +206,7 @@ export function sendPlague(w: World, origin: number, severity: PlagueSeverity, s
   const disease: Disease = { id, name, born: s.year, virgin: kind.virgin, seasoned: kind.seasoned, lastWave: s.year, modern: true, act: true, ...(severity === 'mild' ? null : { great: true }) };
   s.diseases[id] = disease;
   for (const pid of s.alive) s.polities[pid - 1].stability = Math.max(0.02, s.polities[pid - 1].stability - kind.shaken);
+  if (kind.shaken >= 0.1) for (const pid of s.alive) jolt(w, s.polities[pid - 1], 'sickness');
   startWave(w, disease, origin, 1);
   return name;
 }

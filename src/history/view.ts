@@ -11,6 +11,7 @@ import { standingLeague } from './coalitions.ts';
 import { blocsOf } from './diplomacy.ts';
 import { advanced, cityLand, futureInfo, seaLevel, spaceports } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
+import { affairs } from './polity.ts';
 import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
 import { rebuilt } from './settlements.ts';
 import { childMortality } from './society.ts';
@@ -167,6 +168,7 @@ function polityInfo(w: World, pol: Polity): PolityInfo {
     areaKm2: Math.round(pol.area),
     overlord: pol.overlord,
     atWarWith: pol.wars.slice(),
+    affairs: affairs(w, pol),
   };
 }
 
@@ -306,8 +308,15 @@ export function snapshot(w: World): WorldSnapshot {
     ...(s.ties?.length ? { ties: s.ties.filter((tie) => !s.polities[tie.a - 1].ended && !s.polities[tie.b - 1].ended).map((tie) => ({ ...tie })) } : null),
     ...(s.scourges ? { scourges: { strikes: Float32Array.from(s.scourges.strikes), names: { ...s.scourges.names }, sent: s.scourges.sent.slice() } } : null),
     ...(league ? { leagues: [{ ...league, members: league.members.filter((id) => !s.polities[id - 1].ended) }] } : null),
-    ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null) }) as typeof war) } : null),
+    ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null), ...wearOf(w, war.id) }) as typeof war) } : null),
   };
+}
+
+/** How near each side of a war still being fought is to giving up. */
+function wearOf(w: World, id: number): { wear?: [number, number] } {
+  const war = w.s.wars.find((x) => x.id === id);
+  const share = (x: number): number => Math.round(clamp(x, 0, 1) * 100) / 100;
+  return war ? { wear: [share(war.wearA), share(war.wearB)] } : {};
 }
 
 /**

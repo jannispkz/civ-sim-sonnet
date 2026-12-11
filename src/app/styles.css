@@ -749,6 +749,27 @@ button.link:hover:not(:disabled) {
   color: #f3b7a8;
   font-size: 13px;
 }
+.troubles-list {
+  margin-bottom: 10px;
+}
+.troubles-list .troubles {
+  margin-bottom: 4px;
+  line-height: 1.4;
+}
+.troubles.over {
+  background: rgba(190, 62, 48, 0.1);
+  color: var(--muted);
+}
+.account {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.account + .account {
+  margin-top: 4px;
+}
+.fall h4 {
+  margin-top: 10px;
+}
 .shares-bar {
   display: flex;
   height: 7px;
@@ -816,6 +837,65 @@ button.link:hover:not(:disabled) {
   color: var(--muted);
   font-size: 12.5px;
   text-align: right;
+}
+.ruler-name {
+  font-size: 14.5px;
+}
+.trait {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.meter {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+}
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+}
+.meter.high i {
+  background: var(--gifts);
+}
+.meter.low i {
+  background: var(--wrath);
+}
+.steadiness {
+  margin-top: 5px;
+  font-size: 13.5px;
+}
+.peril {
+  margin-top: 3px;
+  color: var(--act-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.condition h4 {
+  margin-top: 10px;
+}
+.pulls li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.38;
+}
+.pulls em {
+  flex: none;
+  color: var(--dim);
+  font-size: 11.5px;
+  font-style: normal;
+}
+.jolts li {
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.38;
 }
 .sounds {
   font-size: 14.5px;
@@ -1438,11 +1518,33 @@ kbd {
     padding-left: 7px;
   }
 }
-.war-gone {
+.link.war-gone {
   color: var(--muted);
 }
 .war-verdict {
   margin-bottom: 5px;
+  font-size: 13.5px;
+}
+.war-why {
+  margin-top: 3px;
+  padding-left: 17px;
+  color: var(--muted);
+  font-size: 12.5px;
+  list-style: disc;
+}
+.war-end {
+  margin-bottom: 5px;
+  font-size: 13.5px;
+}
+.war-holding {
+  margin: 4px 0 8px;
+}
+.war-wear {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(70px, 130px) minmax(0, 1.6fr);
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
   font-size: 13.5px;
 }
 .war-row {

@@ -275,7 +275,7 @@ export function send(w: World, act: { cell: number; role: Greatness }, salt: num
     pol.exhaustion = 0;
     const foe = weakestNeighbour(w, pol, false);
     if (foe) {
-      const war = startWar(w, pol, foe, 0, pol.pop >= 0.03 * s.worldPop && foe.pop >= 0.03 * s.worldPop);
+      const war = startWar(w, pol, foe, 0, pol.pop >= 0.03 * s.worldPop && foe.pop >= 0.03 * s.worldPop, undefined, { by: 'conqueror', leader: name });
       if (war) callAllies(w, war, pol, foe);
       entry.wars++;
       lasts.push(`${pol.name} is ${Math.round((GREATNESS.conquerorPower - 1) * 100)} percent stronger in war while they live, and goes to war with ${foe.name} at once.`);
@@ -366,7 +366,7 @@ function lead(w: World, g: Sent): void {
   if (pol.wars.length > 0) return;
   const foe = weakestNeighbour(w, pol, true);
   if (!foe) return;
-  const war = startWar(w, pol, foe, 0, pol.pop >= 0.03 * s.worldPop && foe.pop >= 0.03 * s.worldPop);
+  const war = startWar(w, pol, foe, 0, pol.pop >= 0.03 * s.worldPop && foe.pop >= 0.03 * s.worldPop, undefined, { by: 'conqueror', leader: s.notables[g.id - 1].name });
   const help = war ? answered(callAllies(w, war, pol, foe), pol, foe) : '';
   w.log('war', 2, `${s.notables[g.id - 1].name} leads ${pol.name} to war with ${foe.name}${g.wars ? ' once more' : ''}.${help}`, w.cellOfProvince(pol.capital));
   g.wars++;

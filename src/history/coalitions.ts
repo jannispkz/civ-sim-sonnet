@@ -2,7 +2,7 @@
  * Wars between more than two: whom a war draws in and on which side, how the great ones are
  * settled, and the league of nations that may come of it.
  */
-import { Cause, type League } from '../shared/world.ts';
+import { Cause, type League, type WarCause } from '../shared/world.ts';
 import { Court, allied, blocsOf, faithless, friendsOf, greatPowers, neighbours, pairKey, protectorOf, sovereign, tieBetween, untie } from './diplomacy.ts';
 import { fighting, kin, secede, startWar } from './polity.ts';
 import { T } from './techs.ts';
@@ -47,7 +47,7 @@ export function callAllies(w: World, war: War, a: Polity, b: Polity): Answer {
   const reaches = (from: Polity, over: Polity) => court.touching(from.id, a.id) || court.touching(from.id, b.id) || court.touching(from.id, over.id) || (court.isGreat(from.id) && w.uses(from.capital, T['ocean-navigation']));
   const free = (friend: Polity, foe: Polity) => friend !== foe && !kin(friend, foe) && !fighting(friend, foe) && !allied(w, friend.id, foe.id) && !(friend.nuclear && shielded(foe));
   const come = (friend: Polity, foe: Polity, beside: Polity, side: Polity[]) => {
-    startWar(w, friend, foe, 0, war.big, undefined, war.id);
+    startWar(w, friend, foe, 0, war.big, undefined, { by: 'ally', friend: beside.name, side: 0 }, war.id);
     const tie = tieBetween(w, friend.id, beside.id);
     if (tie) tie.why |= Cause.Comrades;
     side.push(friend);
@@ -132,14 +132,18 @@ export function greatCamps(w: World, a: Polity, b: Polity): [Polity[], Polity[]]
 }
 
 /** Sets the two camps at each other: each member against the other side's leader, and against whoever of it lives next door. */
-export function openGreatWar(w: World, camps: [Polity[], Polity[]], conflict: number, cell: number): void {
+export function openGreatWar(w: World, camps: [Polity[], Polity[]], conflict: number, cell: number, why?: WarCause): void {
   const [ours, theirs] = camps;
   const next = neighbours(w);
   // The war of the two who began it comes first: the great war lasts as long as it does.
-  startWar(w, ours[0], theirs[0], conflict, true, cell);
+  startWar(w, ours[0], theirs[0], conflict, true, cell, why);
   for (const x of ours) {
     for (const y of theirs) {
-      if ((x === ours[0] || y === theirs[0] || next.get(x.id)?.has(y.id)) && !kin(x, y)) startWar(w, x, y, conflict, true);
+      if ((x === ours[0] || y === theirs[0] || next.get(x.id)?.has(y.id)) && !kin(x, y)) {
+        // Whoever of the two is not the one that began it, or was not first attacked, has come in for that one.
+        const side = x === ours[0] ? 1 : 0;
+        startWar(w, x, y, conflict, true, undefined, { by: 'ally', friend: (side ? theirs : ours)[0].name, side });
+      }
     }
   }
 }

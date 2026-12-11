@@ -9,7 +9,7 @@ const page = openPage(1280, 720);
 const { render } = await import('preact');
 const { ColdFront, Standing } = await import('../src/app/Diplomacy.tsx');
 const { coldWars, reasons, relationsOf } = await import('../src/app/diplomacy.ts');
-const { campsOf, warsOf } = await import('../src/app/wars.ts');
+const { beginning, campsOf, ending, warsOf } = await import('../src/app/wars.ts');
 const { UNALIGNED, blocs, campColours, fillCamps } = await import('../src/atlas/camps.ts');
 
 afterAll(() => page.close());
@@ -98,9 +98,16 @@ describe('the map of camps', () => {
 describe('wars fought for a friend', () => {
   const record = (id: number, over: Partial<WarRecord>): WarRecord => ({ id, sides: [1, 2], names: ['One', 'Two'], hues: [10, 20], began: 100, cell: 5, taken: [0, 0], held: [0, 0], dead: [0, 0], ...over });
 
-  test('say for whom they are fought', () => {
-    const wars = warsOf({ polities: [], warLog: [record(1, {}), record(2, { sides: [3, 1], names: ['Three', 'One'], aid: 1 }), record(3, { sides: [4, 2], names: ['Four', 'Two'], aid: 1 })] });
-    expect(wars.map((war) => war.beside)).toEqual([undefined, 'Two', 'One']);
+  test('say for whom they are fought, and that they end with the friend\'s war', () => {
+    const wars = warsOf({ polities: [], warLog: [record(1, { sides: [3, 1], names: ['Three', 'One'], aid: 1, why: { by: 'ally', friend: 'Two', side: 0 }, ended: 110, end: { how: 'ally' } }), record(2, { sides: [1, 4], names: ['One', 'Four'], great: 1, why: { by: 'ally', friend: 'Two', side: 1 } })] });
+    expect(wars.map((war) => beginning(war)!.text)).toEqual(['Three went to war with One to stand by Two.', 'Four went to war with One to stand by Two.']);
+    expect(ending(wars[0])).toBe("It ended with the friend's war it was joined for.");
+  });
+
+  test('say when the quarrel was between rivals, or a broken word', () => {
+    const [feud, broken] = warsOf({ polities: [], warLog: [record(1, { why: { by: 'quarrel', feud: true } }), record(2, { why: { by: 'quarrel', betrayal: true } })] });
+    expect(beginning(feud)!.favoured).toContain('One and Two were already rivals');
+    expect(beginning(broken)!.text).toBe('One broke its word and turned on its ally.');
   });
 
   test('of a great war are told as two sides', () => {

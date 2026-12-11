@@ -14,7 +14,7 @@ import { modernPlague } from './disease.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
 import { SITES } from './geo.ts';
 import { answered, callAllies } from './coalitions.ts';
-import { fragment, startWar, strike, unify } from './polity.ts';
+import { fragment, jolt, startWar, strike, unify } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
 import { T } from './techs.ts';
 import { unsteered } from './wild.ts';
@@ -636,6 +636,7 @@ function machines(w: World): void {
   const kind = Math.floor(w.roll(SALT_MACHINE, 2) * 6);
   if (kind === 0) {
     pol.stability = Math.max(0.05, pol.stability - 0.3);
+    jolt(w, pol, 'riots');
     w.log('revolution', 2, `Crowds in ${place} who have had no work for years burn the machine halls. The government of ${pol.name} calls out troops, some of them human.`, cell);
   } else if (kind === 1) {
     for (let p = 0; p < w.geo.P; p++) if (w.owner[p] === pol.id) w.net[p] *= 0.5;
@@ -690,7 +691,7 @@ function statecraft(w: World): void {
       const people = partners.reduce((sum, other) => sum + other.pop, lead.pop);
       if (partners.length >= 2 && people < 0.25 * s.worldPop) {
         const names = partners.map((other) => other.name);
-        for (const other of partners) unify(w, other, lead);
+        for (const other of partners) unify(w, other, lead, 'union');
         const root = lead.name.replace(/ (Union|League|Commonwealth)$/, '');
         const style = ['Union', 'League', 'Commonwealth'][Math.floor(w.roll(SALT_UNION, 2) * 3)];
         lead.name = `${root} ${style}`;
@@ -709,7 +710,7 @@ function statecraft(w: World): void {
     if (pol) {
       const name = pol.name;
       w.log('revolution', pol.pop > 0.01 * s.worldPop ? 2 : 1, `Years of quarrels end in ${name}: its provinces vote, one after another, to go their own ways.`, w.cellOfProvince(pol.capital));
-      fragment(w, pol);
+      fragment(w, pol, 'vote');
     }
   }
 
@@ -722,7 +723,7 @@ function statecraft(w: World): void {
       const higher = borders(pol).filter((other) => !other.ended && other.overlord !== pol.id && pol.overlord !== other.id && !(pol.nuclear && other.nuclear));
       const them = higher[Math.floor(w.roll(SALT_CLASH, 2) * higher.length)];
       if (them) {
-        const war = startWar(w, pol, them, 0, false);
+        const war = startWar(w, pol, them, 0, false, undefined, { by: 'sea' });
         const help = war ? answered(callAllies(w, war, pol, them), pol, them) : '';
         w.log('war', 2, `With its coasts going under, ${pol.name} marches into the dry uplands of ${them.name}.${help}`, w.cellOfProvince(them.capital));
       }

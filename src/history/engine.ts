@@ -9,7 +9,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Flag } from '../shared/earth.ts';
 import { stepLength, TODAY } from '../shared/time.ts';
-import type { Act, ActPreview, ActRecord, ActResult, ChronicleEvent, Mode, Notable, PlaceContext, TeachOption, WorldSnapshot, WorldStats } from '../shared/world.ts';
+import type { Act, ActPreview, ActRecord, ActResult, ChronicleEvent, Mode, Notable, Obituary, PlaceContext, TeachOption, WorldSnapshot, WorldStats } from '../shared/world.ts';
 import { colour } from './chronicle.ts';
 import { faiths, firstPeoples, peoples } from './culture.ts';
 import { harvests, plagues } from './disease.ts';
@@ -20,7 +20,7 @@ import { beginFuture, beginModern, future } from './future.ts';
 import { discover, keepPace, spread } from './knowledge.ts';
 import { network } from './network.ts';
 import { mourn } from './people.ts';
-import { politics } from './polity.ts';
+import { obituary, politics } from './polity.ts';
 import { load, save } from './save.ts';
 import { settle } from './settlements.ts';
 import { census, refresh, society } from './society.ts';
@@ -58,6 +58,8 @@ export interface Engine {
   place(cell: number): PlaceContext;
   /** A notable by number, alive or dead. */
   notable(id: number): Notable | null;
+  /** A state by number, standing or fallen. */
+  obituary(id: number): Obituary | null;
   somewhere(salt: number): number;
   /** A fingerprint of the whole state: two runs of one seed agree on it at every year. */
   hash(): number;
@@ -186,6 +188,7 @@ export function createEngine(earth: Earth, seed: string, saved?: Uint8Array, mod
     stats: () => worldStats(w),
     place: (cell: number) => place(w, cell),
     notable: (id: number) => notableOf(w, id),
+    obituary: (id: number) => obituary(w, id),
     somewhere: (salt: number) => somewhere(w, salt),
     hash: () => hashWorld(w),
     save: () => save(w),

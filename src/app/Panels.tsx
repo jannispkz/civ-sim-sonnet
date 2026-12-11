@@ -6,7 +6,8 @@ import { BIOME_NAMES } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
 import { Rng } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
-import type { CityInfo, PlaceContext } from '../shared/world.ts';
+import type { CityInfo, Jolt, PlaceContext, PolityInfo, StateAffairs } from '../shared/world.ts';
+import { PERILS, breakLines, drift, fallLines, joltLine, pullLines, rulerTraits, steadiness, troubleLines } from './affairs.ts';
 import { Standing } from './Diplomacy.tsx';
 import { KIND_NAMES } from './Chronicle.tsx';
 import { area, capital, coordinates, count, list, money, percent } from './format.ts';
@@ -163,8 +164,7 @@ export function PlacePanel({ session }: { session: Session }) {
   const people = !past && place ? place.population : cells.population[cell];
   const biome = BIOME_NAMES[session.shell.earth.biome[cell]];
   const near = !past && !city ? place?.nearestCity : null;
-  const strife = cells.strife[cell];
-  const troubles = [strife & 1 ? 'War' : '', strife & 2 ? 'Plague' : '', strife & 4 ? 'Famine' : ''].filter(Boolean);
+  const troubles = troubleLines(cells.strife[cell], (!past && place) || null);
   return (
     <aside class="place side right panel" aria-label="Place">
       <header>
@@ -181,7 +181,15 @@ export function PlacePanel({ session }: { session: Session }) {
         </button>
       </header>
       <div class="side-body">
-        {troubles.length > 0 && <p class="troubles">{list(troubles)} in this country</p>}
+        {troubles.length > 0 && (
+          <div class="troubles-list">
+            {troubles.map((trouble) => (
+              <p key={trouble.text} class={trouble.now ? 'troubles' : 'troubles over'}>
+                {trouble.text}
+              </p>
+            ))}
+          </div>
+        )}
         <div class="actions">
           <button class="primary" disabled={people < 1} onClick={() => session.meet(cell)} title={past ? 'Returns to the present first' : undefined}>
             Follow someone here
@@ -242,7 +250,7 @@ export function PlacePanel({ session }: { session: Session }) {
   );
 }
 
-function CardFrame({ session, kind, entity, eyebrow, children }: { session: Session; kind: CardKind; entity: { id: number; name: string; hue: number }; eyebrow: string; children: ComponentChildren }) {
+function CardFrame({ session, kind, entity, eyebrow, fallen, children }: { session: Session; kind: CardKind; entity: { id: number; name: string; hue: number }; eyebrow: string; fallen?: boolean; children: ComponentChildren }) {
   const { id, name: title } = entity;
   return (
     <aside class="card side right panel" aria-label={title}>
@@ -260,9 +268,12 @@ function CardFrame({ session, kind, entity, eyebrow, children }: { session: Sess
       </header>
       <div class="side-body">
         <div class="actions">
-          <button class="primary" onClick={() => session.showOnMap(kind, id)}>
-            Show on the map
-          </button>
+          {/* What has fallen is nowhere on the map to be shown. */}
+          {!fallen && (
+            <button class="primary" onClick={() => session.showOnMap(kind, id)}>
+              Show on the map
+            </button>
+          )}
           {session.selection && (
             <button class="quiet" onClick={() => session.closeCard()}>
               Back to the place
@@ -292,9 +303,137 @@ const gone = (session: Session, what: string) => (
   </aside>
 );
 
+function Jolts({ title, jolts }: { title: string; jolts: Jolt[] }) {
+  return (
+    <div>
+      <h4>{title}</h4>
+      <ul class="jolts">
+        {jolts
+          .slice()
+          .reverse()
+          .map((jolt, i) => (
+            <li key={i}>
+              <span class="event-year">{formatYear(jolt.year)}</span> {joltLine(jolt)}
+            </li>
+          ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Who rules, what they are like, and how steady the state is under them. */
+function Condition({ session, state, affairs }: { session: Session; state: PolityInfo; affairs: StateAffairs }) {
+  const traits = rulerTraits(affairs.traits);
+  const pulls = affairs.unrivalled ? [] : pullLines(affairs, state, session.culture(affairs.culture)?.name);
+  const side = (up: boolean) => pulls.filter((line) => line.up === up);
+  return (
+    <>
+      <section class="ruler">
+        <h3>Who rules</h3>
+        <p class="ruler-name">{state.ruler}</p>
+        {traits.length === 0 ? (
+          <p class="trait">Of the common run: nothing in this character pushes the state one way or another.</p>
+        ) : (
+          traits.map((trait) => (
+            <p key={trait} class="trait">
+              {trait}
+            </p>
+          ))
+        )}
+      </section>
+      <section class="condition">
+        <h3>How steady it is</h3>
+        <div class={`meter${affairs.stability < 0.4 ? ' low' : affairs.stability >= 0.55 ? ' high' : ''}`} role="meter" aria-label="Stability" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(affairs.stability * 100)}>
+          <i style={{ width: `${affairs.stability * 100}%` }} />
+        </div>
+        <p class="steadiness">
+          {steadiness(affairs.stability)}
+          {affairs.unrivalled ? '. It has no rival, and nothing shakes it.' : `, and ${drift(affairs)}.`}
+        </p>
+        {affairs.perils?.map((peril) => (
+          <p key={peril} class="peril">
+            {PERILS[peril]}
+          </p>
+        ))}
+        {(
+          [
+            [false, 'Pulling it down'],
+            [true, 'Holding it up'],
+          ] as const
+        ).map(
+          ([up, title]) =>
+            side(up).length > 0 && (
+              <div key={title}>
+                <h4>{title}</h4>
+                <ul class="pulls">
+                  {side(up).map((line) => (
+                    <li key={line.pull}>
+                      <span>{line.text}</span>
+                      <em>{line.weight}</em>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ),
+        )}
+        {affairs.jolts && <Jolts title="Lately" jolts={affairs.jolts} />}
+      </section>
+      {affairs.broke && (
+        <section class="broke">
+          <h3>It once broke apart</h3>
+          {breakLines(affairs.broke).map((line) => (
+            <p key={line} class="account">
+              {line}
+            </p>
+          ))}
+        </section>
+      )}
+    </>
+  );
+}
+
+/** A state that is not on the map: how it fell, if it has, and why. */
+function Departed({ session, id }: { session: Session; id: number }) {
+  const kept = session.obituary(id);
+  if (!kept) return gone(session, 'State');
+  // Looking at the past, a state may yet be to come.
+  if (kept.ended === undefined || kept.ended > session.shown.year) return gone(session, 'State');
+  const setbacks = kept.jolts ?? [];
+  return (
+    <CardFrame session={session} kind="state" entity={kept} eyebrow={`${capital(kept.government)}, fallen`} fallen>
+      <section>
+        <dl>
+          <Row label="Founded">{formatYear(kept.founded)}</Row>
+          <Row label="Fell">{formatYear(kept.ended)}</Row>
+          <Row label="Last ruler">{kept.ruler}</Row>
+        </dl>
+      </section>
+      <section class="fall">
+        <h3>How it fell</h3>
+        {fallLines(kept.fall, kept.ended).map((line) => (
+          <p key={line} class="account">
+            {line}
+          </p>
+        ))}
+        {setbacks.length > 0 && <Jolts title="In its last years" jolts={setbacks} />}
+      </section>
+      {kept.broke && (
+        <section class="broke">
+          <h3>Before that</h3>
+          {breakLines(kept.broke).map((line) => (
+            <p key={line} class="account">
+              {line}
+            </p>
+          ))}
+        </section>
+      )}
+    </CardFrame>
+  );
+}
+
 function StateCard({ session, id }: { session: Session; id: number }) {
   const state = session.polity(id);
-  if (!state) return gone(session, 'State');
+  if (!state) return <Departed session={session} id={id} />;
   // The capital is a map cell. Its town may have fallen, leaving only ruins or open country.
   const town = session.cityAt(state.capital);
   const seat = town?.ruined ? undefined : town;
@@ -310,7 +449,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
     <CardFrame session={session} kind="state" entity={state} eyebrow={capital(state.government)}>
       <section>
         <dl>
-          <Row label="Ruler">{state.ruler}</Row>
+          {!state.affairs && <Row label="Ruler">{state.ruler}</Row>}
           <Row label="Capital">
             {seat ? (
               <button class="link" onClick={() => session.selectCity(seat)}>
@@ -360,6 +499,7 @@ function StateCard({ session, id }: { session: Session; id: number }) {
           )}
         </dl>
       </section>
+      {state.affairs && <Condition session={session} state={state} affairs={state.affairs} />}
       <Standing session={session} id={id} />
       {cities.length > 0 && (
         <section>

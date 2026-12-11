@@ -46,7 +46,7 @@ export function war(w: World, act: { cell: number; other: number }): { title: st
   const b = stateAt(w, act.other)!;
   const big = a.pop >= 0.03 * w.s.worldPop && b.pop >= 0.03 * w.s.worldPop;
   const bond = tieBetween(w, a.id, b.id);
-  const begun = startWar(w, a, b, 0, big);
+  const begun = startWar(w, a, b, 0, big, undefined, { by: 'you' });
   const lasts = touch(w, a, b) ? [`They share a border, so the fighting starts there. It ends when one side tires, in some years.`] : [`They share no border, so little will come of it unless one of them can reach the other.`];
   if (bond && bond.kind !== 'rivalry') lasts.push(bond.kind === 'alliance' ? `Their alliance is broken, and neither will forget it for a lifetime.` : `The tribute between them stops.`);
   const help = begun ? answered(callAllies(w, begun, a, b), a, b).trim() : '';
@@ -76,7 +76,7 @@ export function truceRefusal(w: World, cell: number): string | null {
 
 export function truce(w: World, act: { cell: number }): { title: string; deed: string; lasts: string[] } {
   const a = stateAt(w, act.cell)!;
-  const foes = makePeace(w, a);
+  const foes = makePeace(w, a, { how: 'you' });
   const names = foes.map((foe) => foe.name);
   return {
     title: `Peace for ${a.name}`,
@@ -97,7 +97,7 @@ export function breakupRefusal(w: World, cell: number): string | null {
 export function breakup(w: World, act: { cell: number }): { title: string; deed: string; lasts: string[] } {
   const a = stateAt(w, act.cell)!;
   const was = sizeOf(w, a);
-  const heirs = fragment(w, a);
+  const heirs = fragment(w, a, 'you');
   const after = sizeOf(w, a);
   const names = heirs.map((heir) => heir.name);
   return {
@@ -123,7 +123,7 @@ export function merge(w: World, act: { cell: number; other: number }): { title: 
   const a = stateAt(w, act.cell)!;
   const b = stateAt(w, act.other)!;
   const took = sizeOf(w, b);
-  unify(w, b, a);
+  unify(w, b, a, 'merged');
   const now = sizeOf(w, a);
   return {
     title: `${b.name} joined to ${a.name}`,
