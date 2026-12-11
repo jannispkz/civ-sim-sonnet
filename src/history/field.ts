@@ -13,7 +13,7 @@ import type { World } from './world.ts';
 /** People a square kilometre of perfect land feeds with the first crops and a digging stick. */
 const BASE_DENSITY = 3.2;
 /** How fast people die back when there are more than the land feeds, a year per unit of excess. */
-const DIE_BACK = 0.05;
+export const DIE_BACK = 0.05;
 /** Extra yearly growth of people with empty land all around them. */
 const ROOM = 0.011;
 const CAMEL = 1 << 4;

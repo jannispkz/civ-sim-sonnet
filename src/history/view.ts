@@ -14,6 +14,7 @@ import { childMortality } from './society.ts';
 import { T } from './techs.ts';
 import { wildInfo } from './wild.ts';
 import type { City, NotableRecord, Polity, World } from './world.ts';
+import { STRIDE, scourgeAt, type Scourge } from '../shared/scourge.ts';
 
 /** `CellLayers.wealth` runs from 200 dollars a head at 0 to 100,000 at 255, on a log scale. */
 export const WEALTH_FLOOR = 200;
@@ -290,8 +291,23 @@ export function snapshot(w: World): WorldSnapshot {
     ...(s.wild ? { wild: wildInfo(w) } : null),
     ...(acted ? { acts: s.acts!.map((record) => ({ ...record, act: { ...record.act } })) } : null),
     ...(s.battles ? { battles: s.battles.slice() } : null),
+    ...(s.scourges ? { scourges: { strikes: Float32Array.from(s.scourges.strikes), names: { ...s.scourges.names }, sent: s.scourges.sent.slice() } } : null),
     ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null) }) as typeof war) } : null),
   };
+}
+
+/** What is killing in a province now. */
+function scourgesHere(w: World, p: number): { scourges?: Scourge[] } {
+  const record = w.s.scourges;
+  if (!record) return {};
+  const cell = w.cellOfProvince(p);
+  const here: Scourge[] = [];
+  for (let i = 0; i < record.strikes.length; i += STRIDE) {
+    if (record.strikes[i + 1] !== cell) continue;
+    const scourge = scourgeAt(record, i);
+    if (scourge.year + scourge.lasts > w.s.year) here.push(scourge);
+  }
+  return here.length ? { scourges: here } : {};
 }
 
 function site(w: World, p: number): [number, number] {
@@ -568,6 +584,7 @@ export function place(w: World, cell: number): PlaceContext {
     },
     has: { electricity: boost(w.elec[p]), car: w.car[p] * (1 - 0.2 * inTown), phone: boost(w.phone[p]), internet: boost(w.net[p]) },
     strife: { war: w.warUntil[p] > year, plague: w.plagueUntil[p] > year, famine: w.famineUntil[p] > year },
+    ...scourgesHere(w, p),
     grows,
     keeps,
     notables,

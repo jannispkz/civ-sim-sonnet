@@ -227,6 +227,8 @@ export interface Named {
   battles?: Battle[];
   /** How each war has gone. Like `battles`, only a record: nothing in the history reads it. */
   warLog?: WarRecord[];
+  /** Where sickness and hunger have killed, packed as in shared/scourge.ts. Only a record too. */
+  scourges?: { strikes: number[]; names: Record<number, string>; sent: number[] };
   nextWar: number;
   nextConflict: number;
   greatWars: number;

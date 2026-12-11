@@ -5,6 +5,7 @@
  * seed, mode and acts at the same steps always give the same history.
  */
 import type { Arms } from './war.ts';
+import type { Scourge, Scourges } from './scourge.ts';
 
 export const TECHNIQUES = [
   'farming',
@@ -537,6 +538,8 @@ export interface WorldSnapshot {
   battles?: Battle[];
   /** The wars being fought and those over within about the last lifetime, oldest first. Absent if none. */
   warLog?: WarRecord[];
+  /** Where sickness and hunger have killed within about the last lifetime. Absent if nowhere. */
+  scourges?: Scourges;
 }
 
 /** Everything needed to build a street in one cell at one moment. */
@@ -574,6 +577,8 @@ export interface PlaceContext {
   /** Shares of households, 0 to 1. */
   has: { electricity: number; car: number; phone: number; internet: number };
   strife: { war: boolean; plague: boolean; famine: boolean };
+  /** The sicknesses and hunger killing here now, oldest first. Absent if none, or if the world was saved before they were kept. */
+  scourges?: Scourge[];
   /** Crops grown and animals kept here (names from earth.ts). Empty for foragers. */
   grows: string[];
   keeps: string[];

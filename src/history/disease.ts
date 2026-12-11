@@ -4,7 +4,9 @@
  * in spells a few years long over regions about a thousand kilometres across, and now and then
  * a distant eruption cools the whole world.
  */
+import { FAMINE_YEARS, PLAGUE_YEARS, STRIDE } from '../shared/scourge.ts';
 import type { PlagueSeverity } from '../shared/world.ts';
+import { DIE_BACK } from './field.ts';
 import { MAX_DISEASES } from './world.ts';
 import type { Disease, Wave, World } from './world.ts';
 import { clamp, ramp } from './math.ts';
@@ -27,7 +29,38 @@ const KINDS = ['Pox', 'Fever', 'Plague', 'Sweat', 'Flux', 'Cough', 'Rash', 'Sick
 /** Outbreak rounds a year: a sickness crosses about this many provinces in that time. */
 const ROUNDS_PER_YEAR = 6;
 
+/** Years the record of sickness and hunger is kept: longer than anyone lives. */
+const MEMORY = 120;
+
+/** Writes down that a province was struck. Nothing in the history reads it back (see shared/scourge.ts). */
+function note(w: World, p: number, dead: number, outbreak: number, name?: string, sent?: boolean): void {
+  const record = (w.s.scourges ??= { strikes: [], names: {}, sent: [] });
+  record.strikes.push(w.s.year, w.cellOfProvince(p), Math.round(1.4 * Math.sqrt(w.geo.pArea[p] / Math.PI)), Math.round(dead * 1e4) / 1e4, outbreak);
+  if (name) record.names[outbreak] = name;
+  if (sent && !record.sent.includes(outbreak)) record.sent.push(outbreak);
+}
+
+/** Lets go of what is longer ago than anyone remembers. */
+function forgetStrikes(w: World): void {
+  const record = w.s.scourges;
+  if (!record) return;
+  const { strikes } = record;
+  let old = 0;
+  while (old < strikes.length && strikes[old] <= w.s.year - MEMORY) old += STRIDE;
+  if (old === 0) return;
+  strikes.splice(0, old);
+  if (strikes.length === 0) {
+    delete w.s.scourges;
+    return;
+  }
+  const held = new Set<number>();
+  for (let i = 4; i < strikes.length; i += STRIDE) held.add(strikes[i]);
+  for (const id of Object.keys(record.names)) if (!held.has(Number(id))) delete record.names[Number(id)];
+  record.sent = record.sent.filter((id) => held.has(id));
+}
+
 export function plagues(w: World, dt: number): void {
+  forgetStrikes(w);
   emerge(w, dt);
   outbreaks(w, dt);
   const rounds = clamp(Math.round(dt * ROUNDS_PER_YEAR), 1, 12);
@@ -222,7 +255,9 @@ function infect(w: World, wave: Wave, p: number): void {
   }
   // Scattered bands pass a sickness on badly.
   toll *= ramp(w.pPop[p] / geo.pArea[p], 0, 0.6) * 0.7 + 0.3;
+  const people = w.pPop[p];
   const dead = strike(w, p, toll);
+  if (dead > 0.01 * people) note(w, p, dead / people, wave.id, disease.name, disease.act);
   wave.deaths += dead;
   wave.reached++;
   if (!met) {
@@ -237,7 +272,7 @@ function infect(w: World, wave: Wave, p: number): void {
   }
   w.everHit[p] |= bit;
   w.lastHit[slot] = Math.round(s.year);
-  if (toll > 0.01) w.plagueUntil[p] = s.year + 2;
+  if (toll > 0.01) w.plagueUntil[p] = s.year + PLAGUE_YEARS;
   // Two rounds of passing it on.
   wave.frontier.push(p * 2);
 }
@@ -291,8 +326,19 @@ function cap(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** The share of a province that a spell of failed harvests will starve: what the land can no longer feed dies back year by year. */
+function starving(w: World, p: number, yields: number): number {
+  if (w.pK[p] <= 0) return 0;
+  const crowd = w.pPop[p] / (w.pK[p] * yields);
+  const worldCrowd = Math.min(1.5, w.s.worldPop / Math.max(1, w.s.worldK));
+  const fed = crowd + w.integ[p] * (worldCrowd - crowd);
+  return 1 - (1 - Math.min(0.2, DIE_BACK * Math.max(0, fed - 1))) ** SPELL;
+}
+
 /** Years over which one spell of weather lasts. */
-const SPELL = 3;
+const SPELL = FAMINE_YEARS;
+/** More spells of weather than any history has. */
+const SPELLS = 1e6;
 /** Degrees of latitude and longitude that share their weather. */
 const BLOCK = 12;
 const BLOCKS_X = 360 / BLOCK;
@@ -323,9 +369,13 @@ export function harvests(w: World, dt: number): void {
     if (w.uses(p, T.irrigation) && geo.pRiver[p] >= 1) harvest = 1 + (harvest - 1) * 0.6;
     // Food grown indoors does not care about the rain.
     if (w.uses(p, T['vertical-farming'])) harvest = 1;
+    const last = w.harvest[p];
     w.harvest[p] = harvest;
     if (harvest >= 0.8 || !w.uses(p, T.farming) || w.pPop[p] < 2 * geo.pArea[p] || w.integ[p] > 0.6) continue;
     w.famineUntil[p] = s.year + SPELL;
+    const dead = starving(w, p, harvest / last);
+    // Below nought whatever the era, so that no spell is taken for a sickness.
+    if (dead > 0.005) note(w, p, dead, spell - SPELLS);
     hungry[block] += w.pPop[p];
     if (worstIn[block] < 0 || w.pPop[p] > w.pPop[worstIn[block]]) worstIn[block] = p;
   }
