@@ -63,6 +63,15 @@ export function openPage(width = SCREEN.width, height = SCREEN.height) {
     picture(element: HTMLCanvasElement): Buffer {
       return surfaceOf(element).canvas.toBuffer('image/png');
     },
-    close: () => GlobalRegistrator.unregister(),
+    /**
+     * Lets the effects Preact has put off until after a paint run before the page goes. Their
+     * queue belongs to the process, not the page: closing the page drops the timer that was to
+     * empty it, and then no effect of any later page ever runs.
+     */
+    async close(): Promise<void> {
+      // In rounds: the timer that is due sets another, and what runs may mount something more.
+      for (let round = 0; round < 3; round++) await new Promise((resolve) => setTimeout(resolve, 50));
+      await GlobalRegistrator.unregister();
+    },
   };
 }
