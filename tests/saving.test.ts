@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Session, Shell } from '../src/app/session.ts';
+import { inPlace, type Codec } from '../src/app/squeeze.ts';
 import { memoryVault, type SavedWorld, type Vault } from '../src/app/storage.ts';
 import { readEarth } from '../src/earth/node.ts';
 import { connect } from '../src/history/client.ts';
@@ -40,7 +41,10 @@ afterEach(() => {
   for (const session of open.splice(0)) session.close();
 });
 
-const shellOver = (vault: Vault) => new Shell(earth, vault, { createHistoryClient, createRegister });
+const shellOver = (vault: Vault, codec?: Codec) => new Shell(earth, vault, { createHistoryClient, createRegister }, codec);
+
+/** Packing that is still under way when the engine has answered a save. */
+const slowPacking: Codec = { ...inPlace, squeeze: (bytes, quick) => Bun.sleep(500).then(() => inPlace.squeeze(bytes, quick)) };
 
 const until = async (what: () => unknown) => {
   const start = Date.now();
@@ -51,9 +55,19 @@ const until = async (what: () => unknown) => {
 };
 const written = (session: Session, vault: ReturnType<typeof noting>, count: number) => until(() => vault.writes.length >= count && !session.saving);
 
-async function begin(vault: ReturnType<typeof noting>) {
-  const session = (await shellOver(vault).begin('keep'))!;
+/**
+ * Leaves out the writes made by the clock, which come whenever a busy machine takes more than a few
+ * seconds over the history, so that those counted are the ones asked for. The clock is tried further
+ * down, with times of its own.
+ */
+const holdClock = (session: Session) => {
+  session.autosaveIfDue = () => {};
+};
+
+async function begin(vault: ReturnType<typeof noting>, codec?: Codec) {
+  const session = (await shellOver(vault, codec).begin('keep'))!;
   open.push(session);
+  holdClock(session);
   await written(session, vault, 1);
   return session;
 }
@@ -76,7 +90,7 @@ describe('a world run by the engine', () => {
 
   test('keeps an act made just before a reload, and the moment before it', async () => {
     const vault = noting();
-    const session = await begin(vault);
+    const session = await begin(vault, slowPacking);
     await session.history.advanceTo(-9000);
     const cell = await session.history.somewhere(1);
     session.choose('meteor');
@@ -108,6 +122,7 @@ describe('a world run by the engine', () => {
     const vault = noting();
     const shell = shellOver(vault);
     const session = (await shell.begin('keep'))!;
+    holdClock(session);
     await written(session, vault, 1);
     session.setPace('max');
     await until(() => session.status.year > START_YEAR + 300);
