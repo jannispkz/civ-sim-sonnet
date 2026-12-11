@@ -19,7 +19,7 @@ import { reckon } from './knowledge.ts';
 import { cityLand, lowShare, refuge, retreat, seaLevel } from './future.ts';
 import { previewSend, previewTeach, send, sendRefusal, teach, teachRefusal } from './gifts.ts';
 import { SITES } from './geo.ts';
-import { breakup, breakupRefusal, merge, mergeRefusal, sizeOf, stateAt, truce, truceRefusal, war, warRefusal } from './meddling.ts';
+import { breakup, breakupRefusal, merge, mergeRefusal, sizeOf, stateAt, truce, truceRefusal, war, warNotes, warRefusal } from './meddling.ts';
 import { clamp, greatCircleKm, ramp } from './math.ts';
 import { hasten, lengthen, perish, shorten, spare } from './people.ts';
 import { fragment, succeed } from './polity.ts';
@@ -166,6 +166,7 @@ export function previewAct(w: World, act: Act): ActPreview {
         if (pol) preview.states.push(sizeOf(w, pol));
       }
       const first = stateAt(w, act.cell);
+      if (act.kind === 'war' && !preview.reason) preview.notes.push(...warNotes(w, act.cell, act.other));
       if (act.kind === 'truce' && first) preview.notes.push(first.wars.length ? `${first.name} is at war with ${first.wars.map((id) => w.s.polities[id - 1].name).join(', ')}.` : `${first.name} is at peace.`);
       break;
     }

@@ -7,6 +7,8 @@
 import { BREAKUP_PROVINCES } from '../shared/acts.ts';
 import type { PreviewState } from '../shared/world.ts';
 import { fighting, fragment, fragmentSeeds, kin, makePeace, startWar, touch, unify } from './polity.ts';
+import { answered, callAllies, names } from './coalitions.ts';
+import { friendsOf, tieBetween } from './diplomacy.ts';
 import { joined, provinceAt, provincesOf } from './gifts.ts';
 import { round } from './settlements.ts';
 import type { Polity, World } from './world.ts';
@@ -43,9 +45,27 @@ export function war(w: World, act: { cell: number; other: number }): { title: st
   const a = stateAt(w, act.cell)!;
   const b = stateAt(w, act.other)!;
   const big = a.pop >= 0.03 * w.s.worldPop && b.pop >= 0.03 * w.s.worldPop;
-  startWar(w, a, b, 0, big);
+  const bond = tieBetween(w, a.id, b.id);
+  const begun = startWar(w, a, b, 0, big);
   const lasts = touch(w, a, b) ? [`They share a border, so the fighting starts there. It ends when one side tires, in some years.`] : [`They share no border, so little will come of it unless one of them can reach the other.`];
+  if (bond && bond.kind !== 'rivalry') lasts.push(bond.kind === 'alliance' ? `Their alliance is broken, and neither will forget it for a lifetime.` : `The tribute between them stops.`);
+  const help = begun ? answered(callAllies(w, begun, a, b), a, b).trim() : '';
+  if (help) lasts.push(help);
   return { title: `${a.name} set against ${b.name}`, deed: `You set ${a.name} against ${b.name}.`, lasts };
+}
+
+/** What the card says before one state is set against another: who is bound to whom. */
+export function warNotes(w: World, cell: number, other: number): string[] {
+  const a = stateAt(w, cell);
+  const b = stateAt(w, other);
+  if (!a || !b || a === b) return [];
+  const notes: string[] = [];
+  const bond = tieBetween(w, a.id, b.id);
+  if (bond?.kind === 'alliance') notes.push(`${a.name} and ${b.name} are allies: this breaks their alliance.`);
+  if (bond?.kind === 'tribute') notes.push('One pays the other tribute: this ends it.');
+  const friends = friendsOf(w, b.id).filter((pol) => pol !== a);
+  if (friends.length) notes.push(`${names(friends)} may come to the aid of ${b.name}.`);
+  return notes;
 }
 
 export function truceRefusal(w: World, cell: number): string | null {

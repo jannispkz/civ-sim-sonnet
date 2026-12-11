@@ -6,7 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { ActRecord, Battle, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service } from '../shared/world.ts';
+import type { ActRecord, Battle, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service, Tie } from '../shared/world.ts';
 import type { Future } from './future.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
@@ -112,6 +112,8 @@ export interface War {
   gainB: number;
   big: boolean;
   deaths: number;
+  /** An ally's war, begun to help in the war of this number: it ends with that one. */
+  aid?: number;
 }
 
 export interface CultureMeta {
@@ -235,6 +237,11 @@ export interface Named {
   /** The year the last great war began. Absent before the first, and in worlds saved by older versions. */
   greatWarAt?: number;
   truces: Record<string, number>;
+  // How states stand to one another (see diplomacy.ts). All absent until there is something to keep.
+  ties?: Tie[];
+  /** Ruling houses joined by marriage, and broken words not yet forgotten: both by `pairKey`, with the year it fades. */
+  marriages?: Record<string, number>;
+  grudges?: Record<string, number>;
   diseases: Disease[];
   waves: Wave[];
   nextWave: number;

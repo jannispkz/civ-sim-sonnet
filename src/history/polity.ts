@@ -9,7 +9,9 @@ import { personName, placeName } from '../shared/names.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
-import type { Battle, Government, WarRecord } from '../shared/world.ts';
+import { Cause, type Battle, type Government, type WarRecord } from '../shared/world.ts';
+import { answered, callAllies } from './coalitions.ts';
+import { diplomacy, faithless, forgetState, mayBow, submit, tieBetween, tributariesOf } from './diplomacy.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
@@ -38,8 +40,13 @@ const SALT_SACK = 74;
 const SALT_REFORM = 75;
 const SALT_FIELD = 77;
 const SALT_LEAD = 78;
+const SALT_BOW = 79;
+const SALT_DISTRUST = 80;
 
 const worst = new Float32Array(65536);
+// For each state, worked out afresh every step: the strength of those who would stand by it, and of those who are doing so.
+const guard = new Float64Array(65536);
+const backing = new Float64Array(65536);
 let great: number[] = [];
 const heap = new Heap(4096);
 /** Of the attacks that fail, how large a part were armies that came and were driven off. */
@@ -51,6 +58,8 @@ export function politics(w: World, dt: number): void {
   tally(w);
   succession(w);
   found(w, dt);
+  diplomacy(w, dt);
+  muster(w);
   act(w, dt);
   wars(w, dt);
   order(w, dt);
@@ -244,15 +253,38 @@ function tally(w: World): void {
     if (lord && !lord.ended) pol.power += 0.5 * lord.power;
     else if (pol.overlord) pol.overlord = 0;
   }
+  for (const tie of s.ties ?? []) {
+    // Tribute is silver and soldiers for the one it is paid to.
+    if (tie.kind === 'tribute' && !s.polities[tie.a - 1].ended && !s.polities[tie.b - 1].ended) s.polities[tie.a - 1].power += 0.15 * s.polities[tie.b - 1].power;
+  }
   great = s.alive
     .slice()
     .sort((a, b) => s.polities[b - 1].power - s.polities[a - 1].power || a - b)
     .slice(0, 8);
 }
 
+/** Reckons who stands behind whom, before any army moves. */
+function muster(w: World): void {
+  const s = w.s;
+  for (const id of s.alive) guard[id] = backing[id] = 0;
+  for (const tie of s.ties ?? []) {
+    const a = s.polities[tie.a - 1];
+    const b = s.polities[tie.b - 1];
+    if (tie.kind === 'rivalry' || a.ended || b.ended) continue;
+    guard[b.id] += 0.3 * a.power;
+    if (tie.kind === 'alliance') guard[a.id] += 0.3 * b.power;
+  }
+  for (const war of s.wars) {
+    if (war.aid === undefined) continue;
+    const first = s.wars.find((other) => other.id === war.aid);
+    if (first) backing[first.a === war.b ? first.b : first.a] += 0.2 * s.polities[war.a - 1].power;
+  }
+}
+
 function finish(w: World, pol: Polity): void {
   const s = w.s;
   if (!pol.ended) pol.ended = s.year;
+  forgetState(w, pol.id);
   for (const other of pol.wars) {
     const enemy = s.polities[other - 1];
     enemy.wars = enemy.wars.filter((x) => x !== pol.id);
@@ -378,7 +410,8 @@ function act(w: World, dt: number): void {
     const defence = 1.25 + 0.6 * geo.pRugged[q] + (city && city.walled ? 0.4 : 0) + (them.capital === q ? 0.5 : 0);
     const theirs = them.power * arrives(w.days[q], them.reach) * defence;
     if (atWar(pol, them)) {
-      const odds = mine / (mine + theirs + 1e-9);
+      const strength = mine + backing[id] * arrives(w.days[p], pol.reach);
+      const odds = strength / (strength + theirs + backing[other] * arrives(w.days[q], them.reach) + 1e-9);
       const luck = w.roll(SALT_ATTACK, p, q);
       const takes = dt * 1.5 * odds * odds;
       if (luck >= takes) {
@@ -394,7 +427,12 @@ function act(w: World, dt: number): void {
     // Pick a quarrel only when stronger here, rested, and not bound by a truce.
     // A colony makes war only on peoples who never met the like of it; its other quarrels are the mother country's.
     if (pol.wars.length >= 2 || pol.exhaustion > 0.5 || (pol.government === 'colony' && !strangers) || pol.government === 'stewardship') continue;
-    const edge = mine / (theirs + 1e-9);
+    const bond = tieBetween(w, id, other);
+    // Tribute buys peace both ways. Only a hard and careless ruler turns on an ally.
+    if (bond?.kind === 'tribute' || (bond?.kind === 'alliance' && (pol.martial < 0.65 || pol.admin > 0.6))) continue;
+    // Whoever would stand by them is counted too: allies are worth having before a blow is struck.
+    const shield = guard[other] - (bond?.kind === 'alliance' ? 0.3 * pol.power : 0);
+    const edge = mine / (theirs + Math.max(0, shield) * arrives(w.days[q], them.reach) + 1e-9);
     if (edge < 0.8) continue;
     let hazard = dt * 0.012 * (0.3 + 1.4 * pol.martial) * Math.min(1.2, (edge - 0.8) / 1.2 + 0.1);
     hazard /= 1 + pol.provinces / 30;
@@ -408,6 +446,8 @@ function act(w: World, dt: number): void {
     if (uses(w, pol, T.electricity) && great.includes(id) && great.includes(other)) hazard *= 2 * (1 + pol.provinces / 30);
     // A colony wants the whole country.
     if (pol.government === 'colony') hazard *= 6;
+    if (bond?.kind === 'alliance') hazard *= 0.5;
+    if (bond?.kind === 'rivalry' && !(pol.nuclear && them.nuclear)) hazard *= 1.8;
     if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
     const until = s.truces[truceKey(id, other)];
     if (until !== undefined && until > s.year) continue;
@@ -688,14 +728,29 @@ function moveCapital(w: World, pol: Polity): void {
   if (best >= 0) pol.capital = best;
 }
 
-export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean, over?: number): void {
-  if (atWar(a, b) || a === b) return;
+/** Sets two states at war. `aid` is the number of the war an ally begins this one to help in. */
+export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean, over?: number, aid?: number): War | undefined {
+  if (atWar(a, b) || a === b) return undefined;
   const s = w.s;
+  // Whatever was sworn between them is broken, and remembered.
+  const bond = tieBetween(w, a.id, b.id);
+  if (bond && bond.kind !== 'rivalry') faithless(w, a.id, b.id);
   a.wars.push(b.id);
   b.wars.push(a.id);
   const id = s.nextWar++;
-  s.wars.push({ id, a: a.id, b: b.id, start: s.year, conflict, wearA: 0, wearB: 0, gainA: 0, gainB: 0, big, deaths: 0 });
-  (s.warLog ??= []).push({ id, sides: [a.id, b.id], names: [a.name, b.name], hues: [a.hue, b.hue], began: s.year, cell: over ?? w.cellOfProvince(b.capital), ...(conflict ? { great: conflict } : null), taken: [0, 0], held: [0, 0], dead: [0, 0] });
+  const war: War = { id, a: a.id, b: b.id, start: s.year, conflict, wearA: 0, wearB: 0, gainA: 0, gainB: 0, big, deaths: 0, ...(aid === undefined ? null : { aid }) };
+  s.wars.push(war);
+  (s.warLog ??= []).push({ id, sides: [a.id, b.id], names: [a.name, b.name], hues: [a.hue, b.hue], began: s.year, cell: over ?? w.cellOfProvince(b.capital), ...(conflict ? { great: conflict } : null), ...(aid === undefined ? null : { aid }), taken: [0, 0], held: [0, 0], dead: [0, 0] });
+  return war;
+}
+
+/** One state turns on its own ally. Others who trusted it think again. */
+function betrayal(w: World, traitor: Polity): void {
+  for (const tie of (w.s.ties ?? []).slice()) {
+    if (tie.kind !== 'alliance' || (tie.a !== traitor.id && tie.b !== traitor.id)) continue;
+    const other = tie.a === traitor.id ? tie.b : tie.a;
+    if (w.roll(SALT_DISTRUST, traitor.id, other) < 0.35) faithless(w, traitor.id, other);
+  }
 }
 
 /** Notes in the record of wars that one is over. */
@@ -711,8 +766,14 @@ function declare(w: World, pol: Polity, them: Polity, q: number): void {
   // A war of whole nations takes the industry of a late age, and a generation that did not fight the last one.
   const world = uses(w, pol, T.electricity) && uses(w, them, T.factories) && great.includes(pol.id) && great.includes(them.id) && !s.wars.some((war) => war.conflict > 0) && s.year >= (s.greatWarAt ?? -Infinity) + 20;
   if (!world) {
-    startWar(w, pol, them, 0, big, cell);
-    w.log('war', big ? 2 : 1, `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`, cell);
+    const broken = tieBetween(w, pol.id, them.id)?.kind === 'alliance';
+    const war = startWar(w, pol, them, 0, big, cell);
+    if (!war) return;
+    if (broken) betrayal(w, pol);
+    const answer = callAllies(w, war, pol, them);
+    const wide = answer.defenders.length + answer.attackers.length >= 2 && great.includes(them.id);
+    const news = broken ? `${pol.name} breaks its word and falls on ${them.name}, its ally, over ${w.placeName(q)}.` : `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`;
+    w.log('war', big || wide || broken ? 2 : 1, news + answered(answer, pol, them), cell);
     return;
   }
   // Two of the great industrial powers at war drag the others in.
@@ -743,6 +804,8 @@ function endWar(w: World, war: War): void {
   s.wars = s.wars.filter((x) => x !== war);
   closeWar(w, war.id);
   s.truces[truceKey(a.id, b.id)] = s.year + 15 + 20 * w.roll(SALT_DECLARE, war.id);
+  // Those who came to help go home with it.
+  for (const other of s.wars.filter((x) => x.aid === war.id)) if (s.wars.includes(other)) endWar(w, other);
 }
 
 /** Whether two states hold land that meets, by land, river or a short hop along the coast. */
@@ -848,7 +911,11 @@ function wars(w: World, dt: number): void {
       continue;
     }
     endWar(w, war);
-    if (gains >= 1 && loser.government !== 'colony' && loser.provinces <= Math.max(3, 0.4 * winner.provinces)) {
+    const small = loser.provinces <= Math.max(3, 0.4 * winner.provinces);
+    if (war.aid === undefined && gains >= 1 && (small || gains >= 4) && mayBow(w, loser, winner) && tributariesOf(w, loser.id).length === 0 && w.roll(SALT_BOW, war.id) < 0.35) {
+      submit(w, loser, winner, Cause.Beaten | Cause.Might);
+      w.log('treaty', loser.pop >= 0.01 * s.worldPop ? 2 : 1, `Beaten, ${loser.name} keeps its own house and sends tribute to ${winner.name}.`, w.cellOfProvince(loser.capital));
+    } else if (gains >= 1 && loser.government !== 'colony' && small) {
       // A beaten state much smaller than its conqueror is taken whole.
       absorb(w, loser, winner);
       w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} swallows what is left of ${loser.name}.`, w.cellOfProvince(loser.capital));

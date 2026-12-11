@@ -293,6 +293,7 @@ export function snapshot(w: World): WorldSnapshot {
     ...(s.wild && !s.wild.steered ? { wild: wildInfo(w) } : null),
     ...(acted ? { acts: s.acts!.map((record) => ({ ...record, act: { ...record.act } })) } : null),
     ...(s.battles ? { battles: s.battles.slice() } : null),
+    ...(s.ties?.length ? { ties: s.ties.filter((tie) => !s.polities[tie.a - 1].ended && !s.polities[tie.b - 1].ended).map((tie) => ({ ...tie })) } : null),
     ...(s.scourges ? { scourges: { strikes: Float32Array.from(s.scourges.strikes), names: { ...s.scourges.names }, sent: s.scourges.sent.slice() } } : null),
     ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null) }) as typeof war) } : null),
   };
