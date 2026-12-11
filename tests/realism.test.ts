@@ -18,7 +18,17 @@ const inAmericas = (p: number) => geo.pLon[p] < -32 && geo.pLon[p] > -170 && geo
 const seen = {
   /** The share of the people of the Americas who answer to a colony or to a capital across the ocean in 1500. */
   ruledFromAfar: 0,
+  statesAt1500: 0,
+  dictatorsAt1500: 0,
+  /** The years in which a great war broke out. */
+  greatWars: [] as number[],
+  /** The most of mankind any one state held after 1000. */
+  largestState: 0,
 };
+
+function watchStates(): void {
+  for (const id of w.s.alive) seen.largestState = Math.max(seen.largestState, w.s.polities[id - 1].pop / w.s.worldPop);
+}
 
 function lookAbroad(): void {
   let all = 0;
@@ -35,7 +45,15 @@ function lookAbroad(): void {
 beforeAll(() => {
   engine.advanceTo(1500);
   lookAbroad();
-  engine.advanceTo(TODAY);
+  seen.statesAt1500 = w.s.alive.length;
+  seen.dictatorsAt1500 = w.s.alive.filter((id) => ['dictatorship', 'one-party state'].includes(w.s.polities[id - 1].government)).length;
+  let wars = w.s.greatWars;
+  for (let year = 1500; year < TODAY; year += 5) {
+    engine.advanceTo(Math.min(TODAY, year + 5));
+    watchStates();
+    if (w.s.greatWars > wars) seen.greatWars.push(w.s.year);
+    wars = w.s.greatWars;
+  }
 }, 900_000);
 
 describe('the two halves of the world', () => {
@@ -57,6 +75,21 @@ describe('the two halves of the world', () => {
     const news = w.s.events.find((event) => event.text.includes('far side of the ocean'))!;
     expect(news).toBeDefined();
     expect(geo.pGroup[geo.prov[geo.landOf[news.cell]]]).toBeGreaterThan(0);
+  });
+});
+
+describe('states', () => {
+  test('stay few and without strongmen before people follow politics', () => {
+    expect(seen.statesAt1500).toBeLessThan(300);
+    expect(seen.dictatorsAt1500).toBe(0);
+  });
+
+  test('fight no great war before the age of engines is old', () => {
+    for (const year of seen.greatWars) expect(year).toBeGreaterThan(1880);
+  });
+
+  test('never gather most of mankind under one government', () => {
+    expect(seen.largestState).toBeLessThan(0.4);
   });
 });
 

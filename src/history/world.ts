@@ -232,6 +232,8 @@ export interface Named {
   nextWar: number;
   nextConflict: number;
   greatWars: number;
+  /** The year the last great war began. Absent before the first, and in worlds saved by older versions. */
+  greatWarAt?: number;
   truces: Record<string, number>;
   diseases: Disease[];
   waves: Wave[];
