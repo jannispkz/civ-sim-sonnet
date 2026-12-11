@@ -369,15 +369,16 @@ void main() {
   if (uLayer == POLITICAL) {
     vec4 fill = swatch(state);
     float band = 1.0 - smoothstep(0.0, 9.0, toBorder);
-    color = mix(color, fill.rgb * (1.0 + shade * 0.3), fill.a * (0.66 + 0.26 * band * lineFade));
-    float line = (1.0 - smoothstep(0.5, 1.5, toBorder)) * lineFade;
-    color = mix(color, fill.a > 0.0 ? fill.rgb * 0.45 : vec3(0.35, 0.32, 0.3), line * 0.9);
+    color = mix(color, fill.rgb * (1.0 + shade * 0.25), fill.a * (0.78 + 0.16 * band * lineFade));
+    // Borders are what the map is about: they show from further off than elsewhere.
+    float line = (1.0 - smoothstep(0.5, 1.5, toBorder)) * smoothstep(0.5, 2.2, cellPx);
+    color = mix(color, fill.a > 0.0 ? fill.rgb * 0.38 : vec3(0.35, 0.32, 0.3), line * 0.92);
   } else if (uLayer == FAITH || uLayer == CULTURE) {
     float own;
     uint group = majority(uCategory, cellAt, own);
     vec4 fill = swatch(group);
     float edge = 1.0 - smoothstep(0.0, 5.0, own * 0.5 * cellPx);
-    color = mix(color, fill.rgb * (1.0 + shade * 0.3), fill.a * (0.72 + 0.2 * edge * lineFade));
+    color = mix(color, fill.rgb * (1.0 + shade * 0.25), fill.a * (0.78 + 0.16 * edge * lineFade));
     float line = (1.0 - smoothstep(0.3, 1.2, toBorder)) * lineFade;
     color = mix(color, vec3(0.2, 0.18, 0.17), line * 0.45);
   } else if (!night) {
@@ -434,7 +435,8 @@ void main() {
       float dusk = (1.0 - day) * uCurl;
       color *= mix(1.0, 0.86 + 0.22 * max(sun, 0.0), uCurl * day);
       // Maps of states, faiths and numbers keep more of their colour in the dark, to be read.
-      vec3 dim = color * (uLayer == NATURAL ? vec3(0.17, 0.21, 0.34) : vec3(0.27, 0.30, 0.43));
+      bool countries = uLayer == POLITICAL || uLayer == FAITH || uLayer == CULTURE;
+      vec3 dim = color * (uLayer == NATURAL ? vec3(0.17, 0.21, 0.34) : countries ? vec3(0.50, 0.52, 0.62) : vec3(0.27, 0.30, 0.43));
       float grain = mix(middle.a, middle.a * 0.45 + fine.a * 0.55, fineFade);
       vec3 haze;
       vec3 lit = lamps(human.a, textureLod(uHuman, uv, 2.5).a, grain, ahead.g, midFade, haze);

@@ -1,5 +1,6 @@
 /** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
-import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, tint, type Layer } from '../atlas/layers.ts';
+import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, type Layer } from '../atlas/layers.ts';
+import { mapColours } from '../atlas/colours.ts';
 import { TODAY, ageOf, formatYear } from '../shared/time.ts';
 import { Flag } from '../shared/earth.ts';
 import { battlesNow } from '../shared/war.ts';
@@ -263,19 +264,16 @@ function futureMarks(snapshot: WorldSnapshot): [string, string][] {
 
 /** Ranked legends are counted afresh at most this often, however fast snapshots arrive. */
 const RANK_EVERY_MS = 1500;
-const ranks = new WeakMap<Session, { at: number; layer: Layer; rows: { id: number; name: string; color: string }[] }>();
+const ranks = new WeakMap<Session, { at: number; layer: Layer; rows: { id: number; name: string; hue: number }[] }>();
 
-function ranking(session: Session, kind: CardKind): { id: number; name: string; color: string }[] {
+function ranking(session: Session, kind: CardKind): { id: number; name: string; hue: number }[] {
   const now = performance.now();
   const known = ranks.get(session);
   if (known && known.layer === session.layer && now - known.at < RANK_EVERY_MS && !session.replay) return known.rows;
   const rows = tally(session, kind)
     .slice(0, 5)
-    .map(([id]) => {
-      const item = kind === 'state' ? session.polity(id) : kind === 'faith' ? session.faith(id) : session.culture(id);
-      return item ? { id, name: item.name, color: css(tint(item.hue, kind === 'state' ? 'political' : kind)) } : null;
-    })
-    .filter((row) => row !== null);
+    .map(([id]) => (kind === 'state' ? session.polity(id) : kind === 'faith' ? session.faith(id) : session.culture(id)))
+    .filter((item) => item !== undefined);
   ranks.set(session, { at: now, layer: session.layer, rows });
   return rows;
 }
@@ -303,6 +301,9 @@ export function Legend({ session }: { session: Session }) {
   let body: preact.ComponentChildren;
   if (ranked) {
     const rows = ranking(session, ranked);
+    const colourKind = ranked === 'state' ? 'political' : ranked;
+    // The map does the same with the same world, so that the two always agree.
+    mapColours.settle(session.shown, colourKind, session.keyframes.land);
     body =
       rows.length === 0 ? (
         <span class="legend-note">{layer === 'political' ? 'No states yet' : layer === 'faith' ? 'No faiths yet' : 'Nobody here yet'}</span>
@@ -310,7 +311,7 @@ export function Legend({ session }: { session: Session }) {
         <div class="legend-keys">
           {rows.map((row) => (
             <button key={row.id} class="key" onClick={() => session.openCard(ranked, row.id)} title="Show its card">
-              <i style={{ background: row.color }} />
+              <i style={{ background: css(mapColours.rgb(colourKind, row)) }} />
               {row.name}
             </button>
           ))}

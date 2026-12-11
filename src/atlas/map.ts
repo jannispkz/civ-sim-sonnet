@@ -12,11 +12,12 @@ import type { RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { bakeNoise, staticsOf, type StaticLayers } from './bake.ts';
 import { Camera, wrapLon } from './camera.ts';
 import { canalSegments, openCanals } from './canal.ts';
+import { mapColours } from './colours.ts';
 import { QuadBuffer, Shader, Texture, type GL } from './gl.ts';
 import { FLAT, SUN } from './globe.ts';
 import { Labels } from './labels.ts';
 import { LAYERS, RAMPS, type Layer, type Rgb } from './layers.ts';
-import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, lookYear, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
+import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, lookYear, patches, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
 import {
   BLIT_FRAGMENT,
   COVER_FRAGMENT,
@@ -44,6 +45,8 @@ const ATLAS = 2048;
 export const MAX_MARKERS = 30000;
 /** Milliseconds of a frame given to finding the ways armies take. */
 const ROUTE_MILLISECONDS = 3;
+/** While history runs, the names of faiths and cultures are placed afresh this often at most. */
+const RENAME_SECONDS = 1.5;
 /** While more are being found, the art takes up the new ones this often. */
 const REBUILD_SECONDS = 0.15;
 
@@ -149,6 +152,9 @@ export class AtlasMap {
   /** The ways the war art follows, one to a row. */
   private readonly warWays: WebGLTexture;
   private routeMark = -1;
+  /** When the names across the countries were last placed, and whether the world has moved on since. */
+  private namedAt = -Infinity;
+  private namesDue = false;
   private selection: { lon: number; lat: number } | null = null;
   private aim: { spots: readonly { lon: number; lat: number }[]; color: Rgb } = { spots: [], color: [255, 255, 255] };
   private ripples: Ripple[] = [];
@@ -377,7 +383,10 @@ export class AtlasMap {
     if (layer === this.layer) return;
     this.layer = layer;
     this.labels.setTone(layer === 'night' ? 'night' : 'day');
-    if (this.world) this.uploadCategory(this.world);
+    if (this.world) {
+      this.uploadCategory(this.world);
+      this.nameCountries(this.world);
+    }
     this.groundDirty = true;
   }
 
@@ -426,6 +435,19 @@ export class AtlasMap {
       }
     }
     return { lon, lat, cell, land: seen !== null && (this.earth.flags[cell] & Flag.Land) !== 0, city, space: seen === null };
+  }
+
+  /** The square of land under a point of the screen, and any town there; null over water or space. */
+  landUnder(x: number, y: number): { cell: number; city: PlacedCity | null } | null {
+    const pick = this.pick(x, y);
+    if (pick.space || !this.onLand(pick.lon, pick.lat)) return null;
+    let cell = pick.cell;
+    // The drawn coast is finer than the grid: what shows as shore may be a square counted as sea.
+    if (!(this.earth.flags[cell] & Flag.Land)) {
+      const near = [cell - 1, cell + 1, cell - WIDTH, cell + WIDTH, cell - WIDTH - 1, cell - WIDTH + 1, cell + WIDTH - 1, cell + WIDTH + 1];
+      cell = near.find((c) => c >= 0 && c < WIDTH * HEIGHT && this.earth.flags[c] & Flag.Land) ?? cell;
+    }
+    return { cell, city: pick.city };
   }
 
   /** Where a settlement is drawn (not the middle of its cell). */
@@ -496,6 +518,7 @@ export class AtlasMap {
       },
     };
     this.battles = battleMarks(this.warShown, ground);
+    this.labels.setPins(this.mute & 16 ? [] : this.battles);
     for (const war of this.wars) {
       const stops = [at(war.from), at(war.to)];
       war.way = this.router.way(stops, age, false, true) ?? this.router.before(stops, false, true);
@@ -534,7 +557,10 @@ export class AtlasMap {
   };
 
   private uploadCategory(world: WorldSnapshot): void {
+    // The states keep their colours whatever is shown: their armies and names wear them.
+    mapColours.settle(world, 'political', this.statics.land);
     if (this.layer === 'faith' || this.layer === 'culture') {
+      mapColours.settle(world, this.layer, this.statics.land);
       this.packer.packIds(this.layer === 'faith' ? world.cells.faith : world.cells.culture, this.packer.category);
       this.tex.category.set(this.packer.category);
       fillPalette(this.palette, this.layer === 'faith' ? world.faiths : world.cultures, this.layer);
@@ -542,6 +568,30 @@ export class AtlasMap {
       fillPalette(this.palette, world.polities, 'political');
     }
     this.tex.palette.set(this.palette);
+  }
+
+  /** The names written across the map: of states, or on their own layers of faiths and cultures. */
+  private nameCountries(world: WorldSnapshot): void {
+    this.namedAt = this.last;
+    this.namesDue = false;
+    const layer = this.layer;
+    if (layer !== 'faith' && layer !== 'culture') {
+      this.labels.setTerritories(
+        stateShapes(world, this.statics.land).map(({ polity, ...shape }) => ({ ...shape, key: `s${polity.id}`, text: polity.name, kind: 'state' as const, color: mapColours.rgb('political', polity) })),
+      );
+      return;
+    }
+    const entries = new Map<number, { id: number; name: string; hue: number }>((layer === 'faith' ? world.faiths : world.cultures).map((e) => [e.id, e]));
+    const nth = new Map<number, number>();
+    this.labels.setTerritories(
+      patches(layer === 'faith' ? world.cells.faith : world.cells.culture, this.statics.land).flatMap((patch) => {
+        const entry = entries.get(patch.id);
+        if (!entry) return [];
+        const k = nth.get(patch.id) ?? 0;
+        nth.set(patch.id, k + 1);
+        return [{ ...patch, key: `${layer}${patch.id}.${k}`, text: entry.name, kind: 'group' as const, color: mapColours.rgb(layer, entry) }];
+      }),
+    );
   }
 
   /** One slice of the work a new snapshot brings. Returns whether more is left. */
@@ -570,7 +620,9 @@ export class AtlasMap {
         if (this.spriteData.length < this.placed.length * 12) this.spriteData = new Float32Array(this.placed.length * 24);
         this.spriteBuffer.set(this.spriteData, citySprites(this.placed, this.spriteData));
         this.labels.setCities(this.placed);
-        this.labels.setStates(stateShapes(next, this.statics.land));
+        // Finding where faiths and cultures lie takes a little work: in a running world it waits its turn.
+        if (this.layer === 'faith' || this.layer === 'culture') this.namesDue = true;
+        else this.nameCountries(next);
         this.stats.cities = this.placed.length;
         this.redraw = true;
         return true;
@@ -714,6 +766,7 @@ export class AtlasMap {
     const resized = this.resize();
     const moved = this.camera.update(dt) || resized;
     this.absorb();
+    if (this.namesDue && this.world && seconds - this.namedAt > RENAME_SECONDS) this.nameCountries(this.world);
     if (this.router.busy) this.found ||= this.router.work(ROUTE_MILLISECONDS);
     // The art takes up new ways a few at a time, not one by one.
     if (this.found && this.world && (!this.router.busy || seconds - this.builtAt > REBUILD_SECONDS)) {
