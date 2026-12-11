@@ -84,10 +84,11 @@ Looking never changes history: where you point the camera cannot decide who live
 Acting does, and says so (see the next section).
 
 Those you follow, on screen or in the **People** list, are heard of from the map as well as close in:
-a marriage, a child, a flight or a death. Click the line to go to them. When one dies, the line and
-their panel offer to carry on with their children, the eldest first. A household flees when an army
-takes its district, or when the chronicle records war, a sacking or destruction there, your own
-strikes included: some leave for safer land nearby and live on there.
+a marriage, a child, falling ill, a flight or a death. Click the line to go to them. When one dies,
+the line and their panel offer to carry on with their children, the eldest first. A household flees
+when an army takes its district, or when the chronicle records war, a sacking or destruction there,
+your own strikes included: some leave for safer land nearby and live on there. Some leave a bad
+sickness or a starving district in the same way.
 
 War takes people one by one, too. When an army moves, men of 17 to 39 near the fighting or near
 where it set out from may be called up for a year to three, and some never come home: more of them
@@ -115,8 +116,17 @@ off.
 
 Your fire, meteors, supervolcanoes, earthquakes and floods kill ordinary people too, at about the
 odds the history applies to their district: almost everyone in a smitten town, far fewer in an
-earthquake. Their story says what took them, and no child is born to them afterwards. A plague or a
-raised sea does not yet take anyone in particular.
+earthquake. Their story says what took them, and no child is born to them afterwards. A raised sea
+does not yet take anyone in particular.
+
+Plague and famine take people too, the history's own and the sickness you send alike. Where a wave
+or a failed harvest kills a share of a province, each person there has about that chance of dying of
+it, more for the very young and the old, at some time while it lasts. Their story says which
+sickness it was, or that it was hunger, and no child is born to them afterwards. Others catch a
+sickness, lie ill at home for some weeks and come through it. Good health, if you have blessed them
+with it, keeps a sickness off but not hunger. Those whose names history keeps are left to the
+history. A world saved before this has no record of its earlier sicknesses and harvests, so they take
+nobody.
 
 What can be heard can be seen. Carts are drawn by whatever the place keeps for it (or pushed by
 hand) until there are motors, boats are of their age and stay in while the water is frozen, herds

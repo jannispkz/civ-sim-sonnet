@@ -7,7 +7,7 @@ import { ageAt, deadAt, type Life, livesAt, roadOf, serving, whereAt } from './l
 import type { Service } from './muster.ts';
 import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
-import { DIED } from './strikes.ts';
+import { diedOf } from './strikes.ts';
 import { flightWords, heirsOf } from './tidings.ts';
 import { careerChange, occupation } from './work.ts';
 import './street.css';
@@ -74,8 +74,12 @@ export function Person(
   }
   for (const m of p.moves ?? []) {
     if (m.year > year) continue;
-    const words = flightWords(m.why, '', '');
+    const words = flightWords(m.why, '', '', m.name);
     events.push({ date: m.year, text: words[0].toUpperCase() + words.slice(1) + '.' });
+  }
+  for (const b of p.bouts ?? []) {
+    if (b.from > year || (p.struck === 'plague' && b.until === p.death)) continue;
+    events.push({ date: b.from, text: 'Fell ill with ' + b.name + (b.until <= year && !deadAt(p, b.until) ? ', and came through it.' : '.') });
   }
   for (const s of p.led ?? []) {
     if (s.from > year) continue;
@@ -96,7 +100,7 @@ export function Person(
   }
   // What the user did is part of the story, at the moment they did it.
   for (const m of p.fates ?? []) if (m.year <= year) events.push({ date: m.year, text: fateLine(m) });
-  if (dead) events.push({ date: p.death!, text: p.struck ? 'Died ' + DIED[p.struck] + ', aged ' + age + '.' : 'Died aged ' + age + '.' });
+  if (dead) events.push({ date: p.death!, text: p.struck ? 'Died ' + diedOf(p) + ', aged ' + age + '.' : 'Died aged ' + age + '.' });
   events.sort((a, b) => a.date - b.date);
   return (
     <aside class='hs-dossier' aria-label='Person details' data-death={p.death ?? ''} data-children={family.filter((k) => k.relation === 'Son' || k.relation === 'Daughter').length}>
@@ -164,7 +168,7 @@ export function Person(
             <>
               <span class='hs-caption'>{army ? 'Gone to war' : back ? 'Home from the war' : 'Gone from here'}</span>
               <h3>{p.name.split(' ')[0]} {army ? 'is with the army' : back ? 'has gone home' : 'lives elsewhere now'}</h3>
-              <p>{army ? 'They are away from home until the army lets them go.' : back ? 'The army has let them go, and they have gone back to their own people.' : fled ? 'They ' + flightWords(fled.why) + ', and live in another district now.' : 'Their life goes on in another district.'}</p>
+              <p>{army ? 'They are away from home until the army lets them go.' : back ? 'The army has let them go, and they have gone back to their own people.' : fled ? 'They ' + flightWords(fled.why, '', undefined, fled.name) + ', and live in another district now.' : 'Their life goes on in another district.'}</p>
               {army && marching && <button class='hs-main-action' onClick={marching}>March with them</button>}
               {!army && back && returned && <button class='hs-main-action' onClick={returned}>Walk home with them</button>}
               <button class={(army ? marching : back && returned) ? 'hs-quiet-action' : 'hs-main-action'} onClick={() => choose(p)}>Go there</button>
