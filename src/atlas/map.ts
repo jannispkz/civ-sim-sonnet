@@ -188,6 +188,7 @@ export class AtlasMap {
   private ghostly: ReadonlySet<number> = new Set();
   private readonly ghostColours = new Uint8Array(256 * 256 * 4);
   private statesInPalette = false;
+  private bordersKept = false;
   private readonly quiet = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   private readonly seen = { streams: -Infinity, news: -Infinity, taken: -Infinity };
   private routeMark = -1;
@@ -788,8 +789,19 @@ export class AtlasMap {
   /** Lets the land that changed hands go over to its new owners. */
   private moveBorders(next: WorldSnapshot): void {
     const { borders } = this;
-    if (this.lived) borders.update(next.cells.polity, this.statics.land, this.last, new Map(next.polities.map((p) => [p.id, p.capital])));
-    else borders.reset(next.cells.polity);
+    if (this.layer !== 'political') {
+      // No other map shows them. They are taken up again from the world on show when this one does.
+      borders.until = borders.settled = -Infinity;
+      this.ghostly = new Set();
+      this.bordersKept = false;
+      return;
+    }
+    if (!this.lived) borders.reset(next.cells.polity);
+    else {
+      if (!this.bordersKept) borders.reset(this.world!.cells.polity);
+      borders.update(next.cells.polity, this.statics.land, this.last, new Map(next.polities.map((p) => [p.id, p.capital])));
+    }
+    this.bordersKept = true;
     this.ghostly = borders.ghosts();
     if (this.last < borders.until) this.seen.taken = this.last;
   }
