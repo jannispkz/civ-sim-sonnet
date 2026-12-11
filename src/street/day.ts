@@ -65,7 +65,8 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const weekly = place.techniques.includes('writing');
   const restDay = weekly && weather.weekday === 0 && !['Nurse', 'Driver', 'Herder'].includes(work.title);
   const age = ageAt(p, place.year);
-  const sick = illYear(p, place.year) && roll(p.key, weather.day, 6) < (place.strife.plague ? 0.78 : 0.28);
+  const plague = boutOn(p, weather.day);
+  const sick = !!plague || (illYear(p, place.year) && roll(p.key, weather.day, 6) < (place.strife.plague ? 0.78 : 0.28));
   const young = age < 5;
   const sheltered = sick || young;
   const familyTime = restDay || (place.strife.war && roll(salt, 32) < 0.23);
@@ -131,7 +132,9 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
       travel === 'Riding to work' ? 'car' : undefined,
     );
   }
-  const activity = sick
+  const activity = plague
+    ? 'Lying ill at home'
+    : sick
     ? 'Recovering at home'
     : familyTime
     ? 'Visiting with family'
@@ -142,14 +145,16 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     : work.title === 'Herder'
     ? 'Watering the ' + (place.keeps[0] ?? 'herd')
     : work.activity;
-  const reason = sick
+  const reason = plague
+    ? 'They have caught ' + plague.name + '.'
+    : sick
     ? 'Illness has interrupted the usual routine.'
     : familyTime
     ? 'The household has set aside the day together.'
     : wetWork
     ? 'The weather has interrupted work outdoors.'
     : work.why;
-  const thought = sick ? 'A drink of water would help.' : familyTime ? 'It has been a while since we sat together.' : wetWork ? 'At least it is dry in here.' : work.thought;
+  const thought = plague ? 'Do not let the little ones near me.' : sick ? 'A drink of water would help.' : familyTime ? 'It has been a while since we sat together.' : wetWork ? 'At least it is dry in here.' : work.thought;
   add(start, activity, reason, thought, familyTime ? 'social' : sick ? 'rest' : 'work', destination);
   if (!sheltered && !familyTime && !wetWork && start + 95 < lunch && roll(salt, 34) < .70) {
     const round = start + 22 + Math.floor(roll(salt, 35) * (lunch - start - 85));
@@ -227,6 +232,11 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   );
   add(Math.min(1415, finish + (industrial ? 300 : 250)), 'Sleeping', 'Rest restores energy for tomorrow.', 'The house is quiet.', 'sleep', home);
   w.index = 0;
+}
+/** The plague someone lies ill of on a day, counted from 1970 as the weather counts it. */
+export function boutOn(p: Life, day: number) {
+  const date = 1970 + (day + 0.5) / 365.2425;
+  return p.bouts?.find((b) => date >= b.from && date < b.until);
 }
 export function illYear(p: Life, year: number) {
   const day = Math.floor(year);

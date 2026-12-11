@@ -4,9 +4,11 @@ import { familyName, personName } from '../shared/names.ts';
 import { hashString, mix, Rng, roll } from '../shared/rng.ts';
 import { CHILDBEARING_LAST, EARLY_DEATH_SOONEST, EARLY_DEATH_WITHIN, EXTRA_CHILDREN, FATES, LONG_LIFE_CAP, LONG_LIFE_JITTER, LONG_LIFE_YEARS } from '../shared/acts.ts';
 import { ASSAULT_KM, calledTo, fallsAt } from '../shared/war.ts';
-import type { Act, ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
+import type { Scourge } from '../shared/scourge.ts';
+import type { Act, ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, Notable, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 import { Exodus, type Move, RINGS, troublesOf } from './flight.ts';
 import { CAUGHT, Muster, type Service } from './muster.ts';
+import { type Bout, caught, frailty, SETTLED, Sickness } from './sickness.ts';
 import { type Cause, type Strike, strikesOf } from './strikes.ts';
 
 export interface Identity {
@@ -30,10 +32,12 @@ export interface Life extends Identity {
   notable?: Notable;
   /** What the user has laid on this life, in the order they did it. Only the fates that took hold. */
   fates?: FateMark[];
-  /** The times they fled war or destruction (see `flight.ts`), oldest first. Absent if never. */
+  /** The times they fled war, destruction, sickness or hunger (see `flight.ts`), oldest first. Absent if never. */
   moves?: Move[];
-  /** What killed them before their time: the user, or war. Absent if neither did. */
+  /** What killed them before their time: the user, war, sickness or hunger. Absent if none did. */
   struck?: Cause;
+  /** The times they lay ill of a plague on record, oldest first. Absent if never. */
+  bouts?: Bout[];
   /** Their time under arms, if they were ever called up. */
   served?: Service;
   /** A ruler's times in the field. */
@@ -65,6 +69,7 @@ interface Numbers {
   held: (Laid & { until: number })[];
   struck?: Cause;
   served?: Service;
+  bouts?: Bout[];
 }
 
 export type Relation = 'Mother' | 'Father' | 'Partner' | 'Daughter' | 'Son' | 'Sister' | 'Brother';
@@ -116,7 +121,7 @@ export function roadOf(p: Parameters<typeof livesAt>[0], s: Service, home: boole
   return home ? way.reverse() : way;
 }
 /** Where a life has been spent: born, married and fled to. */
-export const dwellings = (p: Life) => [p.birthCell, p.adultCell, ...(p.moves ?? []).map((m) => m.cell)];
+export const dwellings = (p: Pick<Life, 'birthCell' | 'adultCell' | 'moves'>) => [p.birthCell, p.adultCell, ...(p.moves ?? []).map((m) => m.cell)];
 
 /** A reversible pairing lets a child find both parents without keeping a world-sized family tree. */
 export class Families {
@@ -132,7 +137,10 @@ export class Families {
   private exodus: Exodus;
   private couples = new Map<string, Move[]>();
   private troubleMark = '';
-  private recalled: { events: readonly ChronicleEvent[]; count: number; acts: number; fought: string } | null = null;
+  private recalled: { events: readonly ChronicleEvent[]; count: number; acts: number; fought: string; ailed: string } | null = null;
+  /** Where sickness and hunger have killed (see `sickness.ts`), and the year the history has reached. */
+  private sick = new Sickness();
+  private now = -Infinity;
   /** The user's deadly acts, as the record has them. */
   strikes: readonly Strike[] = [];
   /** The history's battles. */
@@ -151,29 +159,33 @@ export class Families {
   }
 
   /**
-   * Takes the history's record (`history.events`, with `snapshot.acts` to read the user's own, and
-   * `snapshot.battles`), from which flight and the deaths by war and by the user's wrath follow.
+   * Takes the history's record (`history.events`, with `snapshot.acts` to read the user's own,
+   * `snapshot.battles`, and the snapshot itself for its sickness, hunger and year), from which flight
+   * and the deaths by war, plague, famine and the user's wrath follow.
    * Gives back whether any lives may have changed.
    */
-  recall(events: readonly ChronicleEvent[], acts: readonly ActRecord[] | undefined, battles: readonly Battle[] = []): boolean {
+  recall(events: readonly ChronicleEvent[], acts: readonly ActRecord[] | undefined, battles: readonly Battle[] = [], world?: Pick<WorldSnapshot, 'year' | 'scourges'>): boolean {
+    this.now = world?.year ?? -Infinity;
+    const ailed = Sickness.mark(world?.scourges);
     const last = this.recalled;
     const first = battles[0], latest = battles[battles.length - 1];
     const fought = latest ? '#' + battles.length + '.' + first.year + '.' + latest.year + '.' + latest.cell + '.' + latest.winner : '';
-    if (last && last.events === events && last.count === events.length && last.acts === (acts?.length ?? 0) && last.fought === fought) return false;
-    this.recalled = { events, count: events.length, acts: acts?.length ?? 0, fought };
+    if (last && last.events === events && last.count === events.length && last.acts === (acts?.length ?? 0) && last.fought === fought && last.ailed === ailed) return false;
+    this.recalled = { events, count: events.length, acts: acts?.length ?? 0, fought, ailed };
     const troubles = troublesOf(events, acts);
     const strikes = strikesOf(this.earth, events, acts);
     const mark = troubles.map((t) => '|' + t.why + t.cell + '.' + t.km + '@' + t.year).join('') +
-      strikes.map((s) => '!' + s.kind + s.order + '.' + s.cell + '@' + s.year).join('') + fought;
+      strikes.map((s) => '!' + s.kind + s.order + '.' + s.cell + '@' + s.year).join('') + fought + ailed;
     if (mark === this.troubleMark) return false;
     this.troubleMark = mark;
     this.strikes = strikes;
     this.muster = new Muster(battles);
+    this.sick = new Sickness(world?.scourges);
     this.reckoned.clear();
     for (const key of this.households.keys()) this.households.set(key, null);
     // Some flee when the armies come, whether or not the chronicle had room to say so.
     const armies = battles.filter((b) => !b.repelled).map((b) => ({ year: b.year, cell: b.cell, km: 0, why: 'war' as const }));
-    this.exodus = new Exodus(this.earth, armies.length ? [...troubles, ...armies].sort((a, b) => a.year - b.year) : troubles);
+    this.exodus = new Exodus(this.earth, armies.length ? [...troubles, ...armies].sort((a, b) => a.year - b.year) : troubles, this.sick);
     this.couples.clear();
     return true;
   }
@@ -226,7 +238,7 @@ export class Families {
     const single = member >= 2;
     let birthCell = this.district(origin, generation - 1, line);
     const adult = single ? birthCell : this.district(origin, generation, this.household(i));
-    if (!this.exodus.troubles.length) return { birthCell, adultCell: adult };
+    if (!this.exodus.troubles.length && !this.sick.any) return { birthCell, adultCell: adult };
     const wed = single ? Infinity : this.wedding(origin, this.household(i), generation);
     const moves: Move[] = [];
     for (const m of this.couple(origin, line, generation - 1)) {
@@ -274,7 +286,11 @@ export class Families {
   }
   /** Whether anything on record can cut a life short. */
   get violent(): boolean {
-    return this.strikes.length > 0 || this.muster.battles.length > 0;
+    return this.strikes.length > 0 || this.muster.battles.length > 0 || this.sick.any;
+  }
+  /** What a known life has from before this year stays as it was, since the record may have let it go. */
+  get settled(): number {
+    return this.now - SETTLED;
   }
 
   /** Whether any fate touches this identity or the children of its household. */
@@ -336,7 +352,7 @@ export class Families {
     const h = this.fatedHousehold(p);
     return (!h || this.born(h, p, p.born)) && !this.orphaned(p);
   }
-  /** Whether war or the user's wrath took a parent before this child could be born. */
+  /** Whether something took a parent before their time, and before this child could be born. */
   private orphaned(i: Identity & { born: number }): boolean {
     if (!this.violent) return false;
     const dad = { origin: i.origin, line: i.line, generation: i.generation - 1, member: 0 };
@@ -384,7 +400,9 @@ export class Families {
     }
     const natural = born + age + roll(key, Math.floor(born) + age, 3);
     const life = { key, born, natural, marriage, ...this.fate(key, born, natural, this.fated.get(lifeId(i)) ?? []) };
-    return this.violent ? this.war(i, this.wrath(i, life)) : life;
+    if (!this.violent) return life;
+    const spared = this.war(i, this.wrath(i, life));
+    return this.sick.any ? this.pestilence(i, spared) : spared;
   }
 
   /** What the history's battles do to a life: caught in the fighting, or called up to it. */
@@ -426,6 +444,63 @@ export class Families {
   }
 
   /**
+   * What plague and hunger do to a life. Each outbreak that reaches them where they live has one throw
+   * of the dice, at about the share the history killed there, likelier for the very young and the old.
+   * Death comes at some time while it lasts; of those a sickness spares, some catch it and come through.
+   */
+  private pestilence(i: Identity, life: Numbers): Numbers {
+    const where = { member: i.member, marriage: life.marriage, death: life.death, ...this.whereabouts(i, life.born, life.death) };
+    const met = new Map<number, Scourge>();
+    for (const cell of new Set(dwellings(where))) {
+      for (const s of this.sick.near(cell)) {
+        if (s.year >= life.death || s.year + s.lasts <= life.born) continue;
+        // Where they were just before it came, or where they were born into it.
+        if (livesAt(where, Math.max(life.born, s.year - 1e-6)) !== cell) continue;
+        const other = met.get(s.outbreak);
+        if (!other || s.year < other.year) met.set(s.outbreak, s);
+      }
+    }
+    if (!met.size) return life;
+    let death = life.death;
+    let killer: Scourge | undefined;
+    const bouts: Bout[] = [];
+    for (const s of [...met.values()].sort((a, b) => a.year - b.year || a.outbreak - b.outbreak)) {
+      const plague = s.kind === 'plague';
+      // Good health keeps a sickness off, though it fills no stomach.
+      if (plague && life.held.some((m) => m.fate === 'good-health' && m.year <= s.year && s.year < m.until)) continue;
+      // Those whose household got away from it have a better chance.
+      const fled = where.moves?.some((m) => m.outbreak === s.outbreak);
+      const odds = Math.min(0.95, s.dead * frailty(s.year - life.born) * (fled ? 0.5 : 1));
+      const dice = roll(life.key, s.outbreak, 92);
+      const when = s.year + roll(life.key, s.outbreak, 93) * s.lasts;
+      if (when <= life.born || when >= life.death) continue;
+      if (dice < odds) {
+        if (when < death) {
+          death = when;
+          killer = s;
+        }
+      } else if (plague && dice < odds + (1 - odds) * caught(s)) {
+        bouts.push({ outbreak: s.outbreak, name: s.name ?? 'the sickness', from: when, until: when + 0.04 + 0.12 * roll(life.key, s.outbreak, 94) });
+      }
+    }
+    // Nothing follows death. One still ill when something else takes them never comes through it.
+    const had = bouts.filter((b) => b.from < death).sort((a, b) => a.from - b.from);
+    if (!killer) return had.length ? { ...life, bouts: had } : life;
+    if (killer.kind === 'plague') {
+      const from = Math.max(life.born, killer.year, death - 0.02 - 0.08 * roll(life.key, killer.outbreak, 94));
+      had.push({ outbreak: killer.outbreak, name: killer.name ?? 'the sickness', from, until: death });
+    }
+    return {
+      ...life,
+      death,
+      struck: killer.kind,
+      held: life.held.filter((m) => m.year < death),
+      served: life.served && life.served.from < death ? life.served : undefined,
+      bouts: had.length ? had : undefined,
+    };
+  }
+
+  /**
    * What the user's fates do to a life, taken in the order they were laid. A fate laid on someone
    * not yet born or already dead takes no hold. What was lived before a fate stays; only what
    * follows changes. A later blessing lifts the earlier one, and a later curse the earlier curse.
@@ -461,7 +536,7 @@ export class Families {
 
   make(i: Identity, culture: CultureInfo): Life {
     const { origin, generation, line, member } = i;
-    const { key, born, death, marriage, held, struck, served } = this.numbers(i);
+    const { key, born, death, marriage, held, struck, served, bouts } = this.numbers(i);
     const female = isFemale(member, key);
     const name = personName(new Rng(mix(key, 4)), culture, female) + ' ' +
       familyName(new Rng(mix(this.seed, origin, line, culture.id)), culture);
@@ -469,6 +544,7 @@ export class Families {
     if (held.length) life.fates = held.map(({ fate, year }) => ({ fate, year }));
     if (struck) life.struck = struck;
     if (served) life.served = served;
+    if (bouts) life.bouts = bouts;
     return life;
   }
 
@@ -493,6 +569,7 @@ export class Families {
     delete life.moves;
     delete life.struck;
     delete life.served;
+    delete life.bouts;
     const led = this.muster.led(n.id);
     if (led.length) life.led = led;
     // Whether they were called to a war, and whether they came home, is the engine's to say too.
@@ -605,6 +682,8 @@ export class Families {
       // A district is at most about 30 km across.
       if (distanceKm(t.cell, cell) <= t.km + RINGS * 30) struck.add(t.cell);
     }
+    // And those a sickness or hunger sent away.
+    for (const origin of this.sick.fledFrom(cell, year, RINGS * 30, 3)) struck.add(origin);
     const found: Life[] = [];
     const most = Math.ceil(count / 4);
     for (const origin of struck) {

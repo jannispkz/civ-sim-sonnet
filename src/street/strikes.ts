@@ -2,16 +2,18 @@
  * The user's wrath on one life. The history kills by the share of a district; the street gives each
  * life it knows one throw of the dice against that share, so the same acts always take the same
  * people. The shares are those of `src/history/gods.ts`, made simple where the street cannot know
- * what the engine knew. A sent sickness and a raised sea take their time and are not counted here.
+ * what the engine knew. A raised sea takes its time and is not counted here, and a sickness the user
+ * sends is on record with all the others (see `sickness.ts`).
  */
 import { EARTHQUAKE, METEOR, SUPERVOLCANO } from '../shared/acts.ts';
 import { type Earth, Flag } from '../shared/earth.ts';
 import { distanceKm } from '../shared/grid.ts';
 import type { Act, ActRecord, ChronicleEvent } from '../shared/world.ts';
+import type { Life } from './lives.ts';
 
 export type Blast = 'smite' | 'meteor' | 'supervolcano' | 'earthquake' | 'deluge';
-/** What cut a life short: one of the user's powers, the fighting where they lived, or battle (see `muster.ts`). */
-export type Cause = Blast | 'war' | 'battle';
+/** What cut a life short: one of the user's powers, the fighting where they lived, battle (see `muster.ts`), sickness or hunger. */
+export type Cause = Blast | 'war' | 'battle' | 'plague' | 'famine';
 
 export interface Strike {
   year: number;
@@ -33,7 +35,16 @@ export const DIED: Record<Cause, string> = {
   deluge: 'in the flood',
   war: 'in the fighting',
   battle: 'in battle',
+  plague: 'of the sickness',
+  famine: 'of hunger',
 };
+
+/** After "died", for one who was cut short: a sickness is called by its name. */
+export function diedOf(p: Pick<Life, 'struck' | 'bouts' | 'death'>): string {
+  if (!p.struck) return '';
+  const name = p.struck === 'plague' ? p.bouts?.find((b) => b.until === p.death)?.name : undefined;
+  return name ? 'of ' + name : DIED[p.struck];
+}
 
 const fade = (d: number, core: number, edge: number, worst: number) => (d <= core ? worst : d >= edge ? 0 : worst * ((edge - d) / (edge - core)) ** 2);
 

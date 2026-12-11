@@ -1,5 +1,5 @@
 /**
- * Heads-ups about the people followed, as time passes: marriage, a child, flight and death. The
+ * Heads-ups about the people followed, as time passes: marriage, a child, sickness, flight and death. The
  * register remembers what has been heard, so nothing is said twice, and what was already past when
  * someone was first followed is never said at all. When years race by, what happened to one person
  * is told in one line, and only a few lines stand at once.
@@ -7,7 +7,7 @@
 import type { Why } from './flight.ts';
 import { ageAt, deadAt, type Families, type Life, type Relative } from './lives.ts';
 import type { StreetRegister } from './register.ts';
-import { DIED } from './strikes.ts';
+import { diedOf } from './strikes.ts';
 
 /** A child to carry on with. */
 export interface Heir {
@@ -33,9 +33,11 @@ export interface Notice {
 export type Moment = { key: string; year: number } & (
   | { kind: 'married'; who: string }
   | { kind: 'child'; who: string; girl: boolean }
-  | { kind: 'fled'; why: Why; of: number; to: number }
+  | { kind: 'fled'; why: Why; of: number; to: number; name?: string }
+  | { kind: 'ill'; name: string; outbreak: number }
   | { kind: 'moved' }
-  | { kind: 'died'; age: number; how?: Life['struck'] }
+  /** `how` says what took them, as in "in battle"; `outbreak` names the sickness that did. */
+  | { kind: 'died'; age: number; how?: string; outbreak?: number }
   | { kind: 'called' }
   | { kind: 'home' }
   | { kind: 'led'; of: number }
@@ -58,7 +60,10 @@ export function momentsOf(p: Life, family: readonly Relative[], year: number): M
     if (person.born <= year) moments.push({ kind: 'child', key: 'c:' + person.id, year: person.born, who: person.name, girl: person.female });
   }
   for (const m of p.moves ?? []) {
-    if (m.year <= year) moments.push({ kind: 'fled', key: 'f:' + m.year + ':' + m.cell, year: m.year, why: m.why, of: m.of, to: m.cell });
+    if (m.year <= year) moments.push({ kind: 'fled', key: 'f:' + m.year + ':' + m.cell, year: m.year, why: m.why, of: m.of, to: m.cell, ...(m.name ? { name: m.name } : null) });
+  }
+  for (const b of p.bouts ?? []) {
+    if (b.from <= year) moments.push({ kind: 'ill', key: 'i:' + b.outbreak, year: b.from, name: b.name, outbreak: b.outbreak });
   }
   if (p.served && p.served.from <= year) {
     moments.push({ kind: 'called', key: 'w', year: p.served.from });
@@ -69,7 +74,10 @@ export function momentsOf(p: Life, family: readonly Relative[], year: number): M
   }
   // Where someone history remembers lives is the history's to say.
   if (p.notable) moments.push({ kind: 'moved', key: 'g:' + p.notable.cell, year });
-  if (deadAt(p, year)) moments.push({ kind: 'died', key: 'd', year: p.death!, age: ageAt(p, year), how: p.struck });
+  if (deadAt(p, year)) {
+    const fatal = p.struck === 'plague' ? p.bouts?.find((b) => b.until === p.death)?.outbreak : undefined;
+    moments.push({ kind: 'died', key: 'd', year: p.death!, age: ageAt(p, year), ...(p.struck ? { how: diedOf(p) } : null), ...(fatal === undefined ? null : { outbreak: fatal }) });
+  }
   return moments.sort((a, b) => a.year - b.year);
 }
 
@@ -79,17 +87,26 @@ export function heirsOf(family: readonly Relative[], year: number): Life[] {
 }
 
 const listed = (words: readonly string[]) => (words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words.at(-1));
-const FLED: Record<Why, [string, string]> = {
+const FLED: Record<Exclude<Why, 'plague' | 'famine'>, [string, string]> = {
   war: ['the war at', 'the war'],
   sack: ['the sacking of', 'a sacking'],
   ruin: ['the destruction of', 'the destruction'],
   flood: ['the flood at', 'the flood'],
 };
 
-/** "fled the sacking of Ur for Eridu", with names where the places have them. Without `to`, only what was fled. */
-export function flightWords(why: Why, of = '', to?: string): string {
-  const from = 'fled ' + (of ? FLED[why][0] + ' ' + of : FLED[why][1]);
-  return to === undefined ? from : from + (to && to !== of ? ' for ' + to : ' into the country nearby');
+/**
+ * "fled the sacking of Ur for Eridu", with names where the places have them, and a sickness's own.
+ * Without `to`, only what was fled.
+ */
+export function flightWords(why: Why, of = '', to?: string, name?: string): string {
+  const from = why === 'plague'
+    ? 'fled ' + (name ?? 'the sickness') + (of ? ' at ' + of : '')
+    : why === 'famine'
+    ? 'left the hunger' + (of ? ' at ' + of : '')
+    : 'fled ' + (of ? FLED[why][0] + ' ' + of : FLED[why][1]);
+  if (to === undefined) return from;
+  if (to && to !== of) return from + ' for ' + to;
+  return from + (why === 'famine' ? ' for' : ' into') + ' the country nearby';
 }
 
 /** One line for everything that has happened to someone. `town` names the town of a cell, or gives ''. */
@@ -106,14 +123,18 @@ export function tell(name: string, moments: readonly Moment[], town: (cell: numb
       const names = children.map((c) => c.who.split(' ')[0]);
       parts.push(children.length > 1 ? `had ${children.length} children, ${listed(names)}` : `had a ${m.girl ? 'daughter' : 'son'} called ${names[0]}`);
     } else if (m.kind === 'fled') {
-      if (m === flight) parts.push(flightWords(m.why, town(m.of), town(m.to)));
+      if (m === flight) parts.push(flightWords(m.why, town(m.of), town(m.to), m.name));
+    } else if (m.kind === 'ill') {
+      // What they died of says that they had it.
+      if (!moments.some((d) => d.kind === 'died' && d.outbreak === m.outbreak)) parts.push('fell ill with ' + m.name);
     } else if (m.kind === 'moved') parts.push('moved away');
     else if (m.kind === 'called') parts.push('was called up to fight');
     else if (m.kind === 'home') parts.push('came home from the war');
     else if (m.kind === 'led') parts.push(town(m.of) ? 'led an army against ' + town(m.of) : 'led an army to war');
     else {
-      const how = m.how ? ' ' + DIED[m.how] : '';
-      parts.push(moments.length > 1 ? `died${how} aged ${m.age}` : `has died${how}, aged ${m.age}`);
+      const how = m.how ? ' ' + m.how : '';
+      const alone = moments.every((other) => other.kind === 'died' || (other.kind === 'ill' && other.outbreak === m.outbreak));
+      parts.push(alone ? `has died${how}, aged ${m.age}` : `died${how} aged ${m.age}`);
     }
   }
   return `${name} ${listed(parts)}.`;

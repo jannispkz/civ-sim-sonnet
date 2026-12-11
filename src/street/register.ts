@@ -2,7 +2,7 @@ import type { Earth } from '../shared/earth.ts';
 import type { CreateRegister, FollowedPerson, Register } from '../shared/street.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { formatYear } from '../shared/time.ts';
-import type { ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, HistoryClient, Notable, PlaceContext } from '../shared/world.ts';
+import type { ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, HistoryClient, Notable, PlaceContext, WorldSnapshot } from '../shared/world.ts';
 import { ageAt, deadAt, dwellings, Families, isFemale, type Life, lifeId, lifeKey, livesAt, serving, whereAt } from './lives.ts';
 import { occupation } from './work.ts';
 
@@ -35,6 +35,9 @@ type Row = [
   struck?: Life['struck'] | null,
   served?: Life['served'] | null,
   led?: Life['led'],
+  bouts?: Life['bouts'] | null,
+  /** Kept since the record of sickness and hunger forgets. */
+  moves?: Life['moves'],
 ];
 /**
  * Version 1 had no fates. It is still read, as a register of lives nobody has touched; the
@@ -52,6 +55,12 @@ interface Save {
   /** For each followed life, what of it the user has already been told or was past when they followed. */
   told?: [id: string, moments: [key: string, year: number][]][];
 }
+/** What was already reckoned from before a year, and what the record says from that year on. */
+const remembered = <T>(kept: readonly T[] = [], fresh: readonly T[] = [], year: (one: T) => number, settled: number): T[] => [
+  ...kept.filter((one) => year(one) < settled),
+  ...fresh.filter((one) => year(one) >= settled),
+];
+
 export class StreetRegister implements Register {
   private people = new Map<string, Entry>();
   private aliases = new Map<string, string>();
@@ -71,7 +80,7 @@ export class StreetRegister implements Register {
     this.year = data.year;
     const worldKey = hashString(seed);
     for (
-      const [origin, line, generation, member, name, born, death, birthCell, adultCell, marriage, culture, work, place, namedCell, notable, fates, struck, served, led] of data.people
+      const [origin, line, generation, member, name, born, death, birthCell, adultCell, marriage, culture, work, place, namedCell, notable, fates, struck, served, led, bouts, moves] of data.people
     ) {
       const identity = { origin, line, generation, member };
       const key = notable ? mix(worldKey, notable.id) : lifeKey(worldKey, identity);
@@ -85,6 +94,8 @@ export class StreetRegister implements Register {
       if (struck) p.struck = struck;
       if (served) p.served = served;
       if (led) p.led = led;
+      if (bouts) p.bouts = bouts;
+      if (moves) p.moves = moves;
       const entry = { p, culture, work: data.names[work], place: data.names[place], namedCell };
       this.people.set(id, entry);
       this.index(entry);
@@ -199,12 +210,10 @@ export class StreetRegister implements Register {
         intern(place),
         namedCell,
       ];
-      const marked = p.struck || p.served || p.led;
-      if (p.notable || p.fates || marked) row.push(p.notable ?? null);
-      if (p.fates || marked) row.push(p.fates ?? []);
-      if (marked) row.push(p.struck ?? null);
-      if (p.served || p.led) row.push(p.served ?? null);
-      if (p.led) row.push(p.led);
+      // The columns after the name of the place are only as many as the last one in use.
+      const more = [p.notable ?? null, p.fates ?? [], p.struck ?? null, p.served ?? null, p.led, p.bouts ?? null, p.moves] as const;
+      const used = [p.notable, p.fates, p.struck, p.served, p.led, p.bouts, p.moves].findLastIndex(Boolean);
+      (row as unknown[]).push(...more.slice(0, used + 1));
       people.push(row);
     }
     return JSON.stringify(
@@ -250,8 +259,11 @@ export class StreetRegister implements Register {
       }
       const culture = this.cultures.get(entry.culture);
       if (!culture) continue;
+      // Longer ago than the record of sickness and hunger can be counted on, what is known of a life stands.
+      const settled = families.settled;
+      if (p.death !== null && p.death < settled) continue;
       // A child the acts of this world never gave the household, or kept from being born, has no place in it.
-      if (!families.exists(p)) {
+      if (!(p.born < settled) && !families.exists(p)) {
         this.people.delete(id);
         this.marks.delete(id);
         this.told.delete(id);
@@ -261,9 +273,10 @@ export class StreetRegister implements Register {
       }
       // The history forgets its battles after a lifetime and more; what they did stays done.
       const forgotten = (p.struck === 'war' || p.struck === 'battle') && p.death! < families.recorded;
-      if (!forgotten && (p.fates || p.struck || p.served || families.violent || families.touches(p))) {
+      if (!forgotten && (p.fates || p.struck || p.served || p.bouts || families.violent || families.touches(p))) {
         const fresh = families.make(p, culture);
-        if (fresh.death !== p.death || fresh.born !== p.born || fresh.struck !== p.struck || JSON.stringify(fresh.served) !== JSON.stringify(p.served) || JSON.stringify(fresh.fates ?? []) !== JSON.stringify(p.fates ?? [])) {
+        const bouts = remembered(p.bouts, fresh.bouts, (b) => b.from, settled).filter((b) => b.from < (fresh.death ?? Infinity));
+        if (fresh.death !== p.death || fresh.born !== p.born || fresh.struck !== p.struck || JSON.stringify(fresh.served) !== JSON.stringify(p.served) || JSON.stringify(fresh.fates ?? []) !== JSON.stringify(p.fates ?? []) || JSON.stringify(bouts) !== JSON.stringify(p.bouts ?? [])) {
           p.death = fresh.death;
           p.born = fresh.born;
           if (fresh.fates) p.fates = fresh.fates;
@@ -272,16 +285,24 @@ export class StreetRegister implements Register {
           else delete p.struck;
           if (fresh.served) p.served = fresh.served;
           else delete p.served;
+          if (bouts.length) p.bouts = bouts;
+          else delete p.bouts;
           changed = true;
         }
       }
       // And where it was spent, which follows from the troubles the world has recorded.
       const where = families.whereabouts(p, p.born, p.death ?? Infinity);
-      if (where.birthCell !== p.birthCell || where.adultCell !== p.adultCell || JSON.stringify(where.moves ?? []) !== JSON.stringify(p.moves ?? [])) {
+      // A flight from sickness or hunger long ago may be gone from the record; where it took them is not.
+      const old = p.born < settled;
+      const moves = p.moves?.some((m) => m.outbreak !== undefined && m.year < settled)
+        ? remembered(p.moves, where.moves, (m) => m.year, settled)
+        : (where.moves ?? []);
+      const birthCell = old ? p.birthCell : where.birthCell, adultCell = old ? p.adultCell : where.adultCell;
+      if (birthCell !== p.birthCell || adultCell !== p.adultCell || JSON.stringify(moves) !== JSON.stringify(p.moves ?? [])) {
         for (const cell of dwellings(p)) this.districts.get(cell)?.delete(entry);
-        p.birthCell = where.birthCell;
-        p.adultCell = where.adultCell;
-        if (where.moves) p.moves = where.moves;
+        p.birthCell = birthCell;
+        p.adultCell = adultCell;
+        if (moves.length) p.moves = moves;
         else delete p.moves;
         this.index(entry);
         changed = true;
@@ -378,11 +399,11 @@ export const createRegister: CreateRegister = (seed, saved) => new StreetRegiste
  * followed people shows what that world holds: a branch from before a fate or a war has the life as
  * it was, and one from after has it changed. Cheap when nothing has changed since the last time.
  */
-export function alignRegister(register: Register, earth: Earth, acts: readonly ActRecord[] | undefined, events: readonly ChronicleEvent[] = [], battles: readonly Battle[] = []) {
+export function alignRegister(register: Register, earth: Earth, acts: readonly ActRecord[] | undefined, events: readonly ChronicleEvent[] = [], battles: readonly Battle[] = [], world?: Pick<WorldSnapshot, 'year' | 'scourges'>) {
   if (!(register instanceof StreetRegister)) return;
   const families = new Families(register.seed, earth);
   families.use(acts);
-  families.recall(events, acts, battles);
+  families.recall(events, acts, battles, world);
   register.reconcile(families);
 }
 
