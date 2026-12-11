@@ -11,8 +11,9 @@ import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { FATES, reachKm } from '../shared/acts.ts';
 import { TODAY } from '../shared/time.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
-import type { ActPreview, ActRecord, ActResult, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, FateKind, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import type { ActPreview, ActRecord, ActResult, Body, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, FateKind, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
 import { Sound } from '../sound/sound.ts';
+import type { Focus, SpaceScene } from '../space/scene.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
@@ -41,6 +42,13 @@ export class Store {
 export type CardKind = 'state' | 'faith' | 'culture';
 export type Sheet = 'wars' | 'stats' | 'people' | 'help' | 'menu' | 'compare' | 'otherwise';
 export type Importance = 1 | 2 | 3;
+
+/** Gone from the Earth: which world, which settlement the view is down at, and what was pointed out there. */
+export interface Away {
+  body: Body;
+  settlement: string | null;
+  focus: Focus | null;
+}
 
 export interface Selection {
   cell: number;
@@ -110,6 +118,12 @@ export class Session {
   card: { kind: CardKind; id: number } | null = null;
   /** The piece of news being followed up. */
   story: { event: ChronicleEvent; moment?: boolean } | null = null;
+  /** Another world on screen, in place of the map. */
+  away: Away | null = null;
+  /** The picture of it, while there is one. */
+  spaceView: SpaceScene | null = null;
+  /** The Earth is far enough off to be a globe, from where one can set out. */
+  outThere = false;
   /** Set while the past is on show. */
   replay: { year: number } | null = null;
   /** The houses and people that show as the map comes close. */
@@ -472,6 +486,7 @@ export class Session {
     this.finding = false;
     this.sheet = null;
     this.endJourney(false);
+    if (hit.kind !== 'year') this.comeHome();
     if (hit.kind === 'year') this.goToYear(hit.year);
     else if (hit.kind === 'town') {
       const city = this.city(hit.id);
@@ -615,7 +630,7 @@ export class Session {
   }
 
   private release(): void {
-    if (!this.held || this.journey) return;
+    if (!this.held || this.journey || this.away?.settlement) return;
     this.held = false;
     // Time may have passed down there; the present is whatever the history says now.
     this.live = this.history.snapshot;
@@ -726,7 +741,61 @@ export class Session {
     return { people, cells: count, lon, lat, span };
   }
 
+  // ---------------------------------------------------------------- other worlds
+
+  /** To the Moon, to Mars, or home to the Earth. */
+  travel(body: Body | null): void {
+    if (body === (this.away?.body ?? null)) return;
+    this.land(null);
+    if (body) {
+      this.endJourney(false);
+      this.near.unfollow();
+      this.clearPower();
+      this.powersOpen = false;
+      this.finding = false;
+      this.sheet = null;
+      this.today = false;
+      this.clearSelection();
+      // The Earth is left as a globe, and is found that way on coming back.
+      const camera = this.shell.camera;
+      if (!camera.planet) camera.flyTo(camera.lon, camera.lat, camera.globeScale, 0);
+      this.away = { body, settlement: null, focus: null };
+    } else {
+      this.away = null;
+      this.story = null;
+      this.map?.invalidate();
+    }
+    this.applyInsets();
+    this.ui.emit();
+  }
+
+  private comeHome(): void {
+    if (this.away) this.travel(null);
+  }
+
+  /** Down to a settlement, where time stands still as it does among people on Earth, or back up. */
+  land(settlement: string | null): void {
+    const away = this.away;
+    if (!away || away.settlement === settlement) return;
+    const was = away.settlement;
+    away.settlement = settlement;
+    away.focus = null;
+    this.story = null;
+    if (settlement && !was) this.hold();
+    else if (!settlement) this.release();
+    this.clock.emit();
+    this.ui.emit();
+  }
+
+  focusOn(focus: Focus | null): void {
+    if (!this.away) return;
+    this.away.focus = focus;
+    if (focus) this.story = null;
+    this.ui.emit();
+  }
+
   flyTo(lon: number, lat: number, scale?: number): void {
+    this.comeHome();
     const camera = this.shell.camera;
     camera.flyTo(lon, lat, scale ?? Math.max(camera.scale, 26));
   }
@@ -738,6 +807,8 @@ export class Session {
 
   /** Opens the card of something in the chronicle, and flies to where it happened and marks the spot. */
   visit(event: ChronicleEvent): void {
+    if (event.body) this.travel(event.body);
+    else if (event.cell >= 0) this.comeHome();
     this.near.unfollow();
     this.story = { event };
     this.selection = null;
@@ -783,6 +854,7 @@ export class Session {
 
   /** Shows the whole of a state, faith or culture on its own layer. */
   showOnMap(kind: CardKind, id: number): void {
+    this.comeHome();
     const extent = this.extent(kind, id);
     this.setLayer(kind === 'state' ? 'political' : kind);
     const camera = this.shell.camera;
@@ -794,6 +866,7 @@ export class Session {
   // ---------------------------------------------------------------- places and cards
 
   select(cell: number, lon = cellLon(cell), lat = cellLat(cell)): void {
+    this.comeHome();
     this.near.unfollow();
     this.selection = { cell, lon, lat, place: null };
     this.card = null;
@@ -836,6 +909,7 @@ export class Session {
 
   openCard(kind: CardKind, id: number): void {
     if (id <= 0) return;
+    this.comeHome();
     this.near.unfollow();
     this.card = { kind, id };
     this.story = null;
@@ -907,7 +981,11 @@ export class Session {
     else if (this.race) return this.stopRace(), true;
     else if (this.card) this.card = null;
     else if (this.story) return this.closeStory(), true;
-    else if (this.selection) return this.clearSelection(), true;
+    else if (this.away) {
+      if (this.away.focus) this.away.focus = null;
+      else if (this.away.settlement) return this.land(null), true;
+      else return this.travel(null), true;
+    } else if (this.selection) return this.clearSelection(), true;
     else if (this.near.following) return this.near.unfollow(), true;
     else if (this.replay) return this.leaveReplay(true), true;
     else if (this.powersOpen) this.powersOpen = false;
@@ -931,6 +1009,7 @@ export class Session {
   }
 
   togglePowers(): void {
+    this.comeHome();
     this.powersOpen = !this.powersOpen;
     if (!this.powersOpen) this.clearPower();
     this.ui.emit();
@@ -1264,6 +1343,7 @@ export class Session {
 
   /** Gets ready to go and meet people: out of the past, and nothing else in the way. */
   private setOut(): void {
+    this.comeHome();
     this.journey = null;
     this.leaveReplay(false);
     this.hold();
@@ -1327,6 +1407,11 @@ export class Session {
 
   /** Called once a frame, after the view has moved. */
   tick(): void {
+    const outThere = this.shell.camera.planet;
+    if (outThere !== this.outThere) {
+      this.outThere = outThere;
+      this.ui.emit();
+    }
     if (!this.watching || this.shell.camera.flying) return;
     this.watching = false;
     // A wheel or a drag on the way down calls the visit off, and time goes on.

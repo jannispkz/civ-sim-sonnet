@@ -101,11 +101,11 @@ export function faithless(w: World, a: number, b: number): void {
   (w.s.grudges ??= {})[pairKey(a, b)] = w.s.year + REMEMBERED;
 }
 
-/** Takes a state that is gone out of every treaty and body. */
+/** Takes a state that is gone out of every treaty and league. */
 export function forgetState(w: World, id: number): void {
   const s = w.s;
   if (s.ties?.some((tie) => tie.a === id || tie.b === id)) s.ties = s.ties.filter((tie) => tie.a !== id && tie.b !== id);
-  for (const body of s.bodies ?? []) if (body.ended === undefined && body.members.includes(id)) body.members = body.members.filter((member) => member !== id);
+  for (const league of s.leagues ?? []) if (league.ended === undefined && league.members.includes(id)) league.members = league.members.filter((member) => member !== id);
 }
 
 /** The strongest sovereign states, strongest first. Reckoned from what the world holds, so it is the same after a load. */

@@ -7,7 +7,7 @@ import { stepLength } from '../shared/time.ts';
 import { CELLS, cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { roll } from '../shared/rng.ts';
 import { Strife, TECHNIQUES, type CellLayers, type CityInfo, type FaithInfo, type Notable, type PlaceContext, type PolityInfo, type Route, type SettlementKind, type Technique, type WorldSnapshot, type WorldStats } from '../shared/world.ts';
-import { standingBody } from './coalitions.ts';
+import { standingLeague } from './coalitions.ts';
 import { blocsOf } from './diplomacy.ts';
 import { advanced, cityLand, futureInfo, seaLevel, spaceports } from './future.ts';
 import { EdgeKind, SITES } from './geo.ts';
@@ -198,7 +198,7 @@ export function worldStats(w: World): WorldStats {
 
 export function snapshot(w: World): WorldSnapshot {
   const camps = blocsOf(w);
-  const body = standingBody(w);
+  const league = standingLeague(w);
   const geo = w.geo;
   const s = w.s;
   const year = s.year;
@@ -305,7 +305,7 @@ export function snapshot(w: World): WorldSnapshot {
     ...(s.battles ? { battles: s.battles.slice() } : null),
     ...(s.ties?.length ? { ties: s.ties.filter((tie) => !s.polities[tie.a - 1].ended && !s.polities[tie.b - 1].ended).map((tie) => ({ ...tie })) } : null),
     ...(s.scourges ? { scourges: { strikes: Float32Array.from(s.scourges.strikes), names: { ...s.scourges.names }, sent: s.scourges.sent.slice() } } : null),
-    ...(body ? { bodies: [{ ...body, members: body.members.filter((id) => !s.polities[id - 1].ended) }] } : null),
+    ...(league ? { leagues: [{ ...league, members: league.members.filter((id) => !s.polities[id - 1].ended) }] } : null),
     ...(s.warLog ? { warLog: s.warLog.map((war) => ({ ...war, taken: [...war.taken], held: [...war.held], dead: [...war.dead], ...(war.lost ? { lost: [...war.lost] } : null) }) as typeof war) } : null),
   };
 }

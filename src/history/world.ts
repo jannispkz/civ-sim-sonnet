@@ -6,7 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { ActRecord, Battle, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service, Tie, Body } from '../shared/world.ts';
+import type { ActRecord, Battle, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service, Tie, League } from '../shared/world.ts';
 import type { Future } from './future.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
@@ -242,8 +242,8 @@ export interface Named {
   /** Ruling houses joined by marriage, and broken words not yet forgotten: both by `pairKey`, with the year it fades. */
   marriages?: Record<string, number>;
   grudges?: Record<string, number>;
-  /** The bodies of nations there have been, oldest first; at most the last one still stands. */
-  bodies?: Body[];
+  /** The leagues of nations there have been, oldest first; at most the last one still stands. */
+  leagues?: League[];
   diseases: Disease[];
   waves: Wave[];
   nextWave: number;

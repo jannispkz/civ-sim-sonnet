@@ -10,7 +10,7 @@ import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
 import { Cause, type Battle, type Government, type WarRecord } from '../shared/world.ts';
-import { answered, breakBody, callAllies, congress, councils, greatCamps, names, openGreatWar, sameBody, settle } from './coalitions.ts';
+import { answered, breakLeague, callAllies, congress, councils, greatCamps, names, openGreatWar, sameLeague, settle } from './coalitions.ts';
 import { blocsOf, diplomacy, faithless, forgetState, mayBow, patronsOf, submit, tieBetween, tributariesOf } from './diplomacy.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
@@ -457,7 +457,7 @@ function act(w: World, dt: number): void {
     if (pol.government === 'colony') hazard *= 6;
     if (bond?.kind === 'alliance') hazard *= 0.5;
     if (bond?.kind === 'rivalry' && !(pol.nuclear && them.nuclear)) hazard *= 1.8;
-    if (sameBody(w, id, other)) hazard *= 0.4;
+    if (sameLeague(w, id, other)) hazard *= 0.4;
     // The camps of a cold war fight each other where their patrons are not.
     if (camps && patronsOf(w, camps, id, other)) hazard *= 3;
     if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
@@ -802,7 +802,7 @@ function declare(w: World, pol: Polity, them: Polity, q: number): void {
   const [ours, theirs] = sides.map((side) => side.slice(1));
   const beside = (list: Polity[], leader: Polity) => (list.length ? `With ${leader.name} ${list.length === 1 ? 'stands' : 'stand'} ${names(list, 4)}.` : `${leader.name} stands alone.`);
   w.log('war', 3, `${title} begins: ${pol.name} attacks ${them.name}. ${beside(ours, pol)} ${beside(theirs, them)}`, cell);
-  breakBody(w, sides);
+  breakLeague(w, sides);
 }
 
 function endWar(w: World, war: War): void {
@@ -896,7 +896,7 @@ function wars(w: World, dt: number): void {
       continue;
     }
     // Members of one body are pressed by the others to stop.
-    const tired = dt * 0.04 * (1 + (s.year - war.start) / 20) * (sameBody(w, war.a, war.b) ? 1.6 : 1);
+    const tired = dt * 0.04 * (1 + (s.year - war.start) / 20) * (sameLeague(w, war.a, war.b) ? 1.6 : 1);
     war.wearA += tired;
     war.wearB += tired;
     a.exhaustion = Math.max(a.exhaustion, Math.min(1, war.wearA * 0.8));

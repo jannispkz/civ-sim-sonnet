@@ -1,8 +1,8 @@
 /**
  * Wars between more than two: whom a war draws in and on which side, how the great ones are
- * settled, and the body of nations that may come of it.
+ * settled, and the league of nations that may come of it.
  */
-import { Cause, type Body } from '../shared/world.ts';
+import { Cause, type League } from '../shared/world.ts';
 import { Court, allied, blocsOf, faithless, friendsOf, greatPowers, neighbours, pairKey, protectorOf, sovereign, tieBetween, untie } from './diplomacy.ts';
 import { fighting, kin, secede, startWar } from './polity.ts';
 import { T } from './techs.ts';
@@ -85,7 +85,7 @@ export function answered(answer: Answer, a: Polity, b: Polity): string {
 
 const SALT_JOIN = 96;
 const SALT_PEACE = 97;
-const SALT_BODY = 98;
+const SALT_LEAGUE = 98;
 
 /** The most states on one side of a great war. */
 const SIDE = 14;
@@ -152,7 +152,7 @@ function swearPeace(w: World, a: readonly Polity[], b: readonly Polity[], years:
 /**
  * The victors of a great war sit down and redraw the map: the colonies of the beaten change
  * masters, peoples they held under them go free, their alliances are dissolved, and a long truce
- * is sworn. Once the wires carry the news round the world, a lasting body of nations comes of it.
+ * is sworn. Once the wires carry the news round the world, a lasting league of nations comes of it.
  */
 export function congress(w: World, winner: Polity, loser: Polity, winners: Polity[], losers: Polity[]): void {
   const s = w.s;
@@ -201,58 +201,58 @@ export function settle(w: World, winner: Polity, loser: Polity, parties: Polity[
 
 // ---------------------------------------------------------------- bodies of nations
 
-/** The body of nations that stands now, if one does. */
-export const standingBody = (w: World): Body | undefined => w.s.bodies?.find((body) => body.ended === undefined);
+/** The league of nations that stands now, if one does. */
+export const standingLeague = (w: World): League | undefined => w.s.leagues?.find((league) => league.ended === undefined);
 
-export function sameBody(w: World, a: number, b: number): boolean {
-  const body = standingBody(w);
-  return body !== undefined && body.members.includes(a) && body.members.includes(b);
+export function sameLeague(w: World, a: number, b: number): boolean {
+  const league = standingLeague(w);
+  return league !== undefined && league.members.includes(a) && league.members.includes(b);
 }
 
-const BODY_NAMES: ((seat: string) => string)[] = [(seat) => `League of ${seat}`, () => 'Assembly of Nations', (seat) => `Council of ${seat}`, () => 'Concert of Nations'];
+const LEAGUE_NAMES: ((seat: string) => string)[] = [(seat) => `League of ${seat}`, () => 'Assembly of Nations', (seat) => `Council of ${seat}`, () => 'Concert of Nations'];
 
 function found(w: World, host: Polity, aside: Polity[]): void {
   const s = w.s;
-  const old = standingBody(w);
+  const old = standingLeague(w);
   if (old) old.ended = s.year;
   const members = s.alive.filter((id) => {
     const pol = s.polities[id - 1];
-    return sovereign(pol) && pol.provinces > 0 && !aside.includes(pol) && (pol === host || w.roll(SALT_BODY, id) < 0.85);
+    return sovereign(pol) && pol.provinces > 0 && !aside.includes(pol) && (pol === host || w.roll(SALT_LEAGUE, id) < 0.85);
   });
   if (members.length < 3) return;
   const seat = townOf(w, host);
-  const bodies = (s.bodies ??= []);
-  const name = BODY_NAMES[bodies.length % BODY_NAMES.length](seat);
-  bodies.push({ id: bodies.length + 1, name, founded: s.year, cell: w.cellOfProvince(host.capital), members });
+  const leagues = (s.leagues ??= []);
+  const name = LEAGUE_NAMES[leagues.length % LEAGUE_NAMES.length](seat);
+  leagues.push({ id: leagues.length + 1, name, founded: s.year, cell: w.cellOfProvince(host.capital), members });
   w.log('treaty', 3, `The nations meet at ${seat} and found the ${name}: ${members.length} states promise to bring their quarrels there before they take up arms.`, w.cellOfProvince(host.capital));
 }
 
-/** Members at war on both sides of a great war: the body has failed. */
-export function breakBody(w: World, camps: [Polity[], Polity[]]): void {
-  const body = standingBody(w);
-  if (!body || !camps.every((camp) => camp.some((pol) => body.members.includes(pol.id)))) return;
-  body.ended = w.s.year;
-  w.log('treaty', 2, `The ${body.name} falls apart: its own members are at war with one another.`, body.cell);
+/** Members at war on both sides of a great war: the league has failed. */
+export function breakLeague(w: World, camps: [Polity[], Polity[]]): void {
+  const league = standingLeague(w);
+  if (!league || !camps.every((camp) => camp.some((pol) => league.members.includes(pol.id)))) return;
+  league.ended = w.s.year;
+  w.log('treaty', 2, `The ${league.name} falls apart: its own members are at war with one another.`, league.cell);
 }
 
-/** Keeps the body of nations: who joins, whether it still stands, and, where none does, whether the age now brings one forth. */
+/** Keeps the league of nations: who joins, whether it still stands, and, where none does, whether the age now brings one forth. */
 export function councils(w: World, span: number): void {
   const s = w.s;
-  const body = standingBody(w);
-  if (body) {
-    body.members = body.members.filter((id) => sovereign(s.polities[id - 1]));
+  const league = standingLeague(w);
+  if (league) {
+    league.members = league.members.filter((id) => sovereign(s.polities[id - 1]));
     for (const id of s.alive) {
       const pol = s.polities[id - 1];
-      if (!sovereign(pol) || pol.provinces <= 0 || body.members.includes(id) || !w.uses(pol.capital, T.radio)) continue;
-      if (!pol.wars.some((foe) => body.members.includes(foe)) && w.roll(SALT_BODY, id) < span / 6) body.members.push(id);
+      if (!sovereign(pol) || pol.provinces <= 0 || league.members.includes(id) || !w.uses(pol.capital, T.radio)) continue;
+      if (!pol.wars.some((foe) => league.members.includes(foe)) && w.roll(SALT_LEAGUE, id) < span / 6) league.members.push(id);
     }
-    if (body.members.length < 3) body.ended = s.year;
+    if (league.members.length < 3) league.ended = s.year;
     return;
   }
   if (s.techFirst[T.radio] === null) return;
-  const last = s.bodies?.[s.bodies.length - 1];
+  const last = s.leagues?.[s.leagues.length - 1];
   if (last && s.year - last.ended! < 20) return;
-  if (s.wars.some((war) => war.conflict > 0) || w.roll(SALT_BODY, 0) >= span / 40) return;
+  if (s.wars.some((war) => war.conflict > 0) || w.roll(SALT_LEAGUE, 0) >= span / 40) return;
   const host = greatPowers(w).find((pol) => w.uses(pol.capital, T.radio) && pol.wars.length === 0);
   if (host) found(w, host, []);
 }

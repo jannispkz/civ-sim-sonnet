@@ -1,7 +1,7 @@
 /** How states stand to one another: alliances, tribute and rivalries, and what comes of them in war. */
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
-import { callAllies, greatCamps, openGreatWar, sameBody, standingBody } from '../src/history/coalitions.ts';
+import { callAllies, greatCamps, openGreatWar, sameLeague, standingLeague } from '../src/history/coalitions.ts';
 import { Court, allied, bind, blocsOf, faithless, neighbours, pairKey, patronsOf, sovereign, submit, tieBetween } from '../src/history/diplomacy.ts';
 import { createEngine, type Engine } from '../src/history/engine.ts';
 import { fighting, kin, makePeace, startWar } from '../src/history/polity.ts';
@@ -205,18 +205,18 @@ describe('the late age', () => {
 
   test('goes on the same from a save made in the middle of a great war', () => {
     expect(reloaded.hash()).toBe(engine.hash());
-    expect(reloaded.world.s.bodies).toEqual(engine.world.s.bodies!);
+    expect(reloaded.world.s.leagues).toEqual(engine.world.s.leagues!);
     expect(reloaded.world.s.ties).toEqual(engine.world.s.ties!);
   });
 
-  test('has fought great wars, sat in congress and founded a body of nations', () => {
+  test('has fought great wars, sat in congress and founded a league of nations', () => {
     const s = engine.world.s;
     expect(s.greatWars).toBeGreaterThan(0);
     expect(s.events.some((event) => event.kind === 'peace' && event.text.startsWith('The Congress of'))).toBe(true);
-    const body = standingBody(engine.world)!;
-    expect(body.members.length).toBeGreaterThan(10);
-    expect(sameBody(engine.world, body.members[0], body.members[1])).toBe(true);
-    expect(engine.snapshot().bodies![0].name).toBe(body.name);
+    const league = standingLeague(engine.world)!;
+    expect(league.members.length).toBeGreaterThan(10);
+    expect(sameLeague(engine.world, league.members[0], league.members[1])).toBe(true);
+    expect(engine.snapshot().leagues![0].name).toBe(league.name);
   });
 
   test('holds cold wars between powers with the bomb, who do not fight each other', () => {
