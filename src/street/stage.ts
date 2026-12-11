@@ -7,6 +7,7 @@ import { household } from './family.ts';
 import { deadAt, Families, type Life, livesAt, whereAt } from './lives.ts';
 import { gatherings } from './occasions.ts';
 import type { Ordeal } from './ordeal.ts';
+import type { Revolt } from './revolt.ts';
 import { conditions, Ground, type Past, type Weather, yearDays } from './place.ts';
 import type { StreetRegister } from './register.ts';
 import type { Siege } from './siege.ts';
@@ -27,6 +28,8 @@ export class Stage {
   war: Siege | null = null;
   /** The sickness or famine the town is living through, as it is seen and heard (see `ordeal.ts`). */
   ordeal: Ordeal | null = null;
+  /** The rising the town is going through, as it is seen and heard (see `revolt.ts`). */
+  revolt: Revolt | null = null;
   private choice = 0;
   /** The day everyone's plans are for, counted from the town's own. */
   private planned = 0;

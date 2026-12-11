@@ -1,5 +1,6 @@
 import { FATES, SICK_SHARE } from '../shared/acts.ts';
 import { mix, roll } from '../shared/rng.ts';
+import { rising } from './civic.ts';
 import { Clan, household, seatAt } from './family.ts';
 import { ageAt, type Families, type Life } from './lives.ts';
 import { dryLine } from './layout.ts';
@@ -310,6 +311,8 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     home,
   );
   add(Math.min(1415, finish + (industrial ? 300 : 250)), 'Sleeping', 'Rest restores energy for tomorrow.', 'The house is quiet.', 'sleep', home);
+  rising(w, ground, date, sheltered);
+  // What befalls their own family comes before what befalls the town.
   occasions(w, ground, date);
   // The smallest have no thoughts of chores, trains or old stories.
   if (young) for (const h of w.plan) h.thought = sick && h.kind !== 'sleep' ? 'I want to be held.' : INFANT[h.kind];

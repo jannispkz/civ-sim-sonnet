@@ -17,6 +17,7 @@ import { clamp, pow, ramp } from './math.ts';
 import { addNotable } from './people.ts';
 import { round, sack } from './settlements.ts';
 import { T } from './techs.ts';
+import { rose } from './uprisings.ts';
 import { forget, ruinOfStates, unsteered } from './wild.ts';
 import type { Polity, War, World } from './world.ts';
 
@@ -1001,7 +1002,8 @@ function revolution(w: World, pol: Polity): void {
   pol.span = 90 + 200 * w.roll(SALT_REVOLT, pol.id, 3);
   pol.stability = 0.5;
   crown(w, pol);
-  w.log('revolution', pol.pop > 0.01 * s.worldPop ? 2 : 1, `Revolution in ${pol.name}: the ${before} is overthrown and ${pol.ruler} proclaims a ${pol.government}.`, w.cellOfProvince(pol.capital));
+  const told = w.log('revolution', pol.pop > 0.01 * s.worldPop ? 2 : 1, `Revolution in ${pol.name}: the ${before} is overthrown and ${pol.ruler} proclaims a ${pol.government}.`, w.cellOfProvince(pol.capital));
+  rose(w, 'overthrow', pol, { name: pol.name, hue: pol.hue, government: before }, told);
 }
 
 function free(w: World, colony: Polity, lord: Polity | undefined): void {
@@ -1020,7 +1022,9 @@ function free(w: World, colony: Polity, lord: Polity | undefined): void {
   crown(w, colony);
   const first = s.firsts.independence === undefined;
   if (first) s.firsts.independence = s.year;
-  w.log('revolution', first ? 3 : 2, lord ? `The colonists and subjects of ${lord.name}${w.whereabouts(colony.capital)} declare themselves free: ${colony.name} is a ${colony.government} under ${colony.ruler}.` : `With its motherland gone, the colony${w.whereabouts(colony.capital)} becomes the ${colony.government} of ${colony.name}.`, w.cellOfProvince(colony.capital));
+  const told = w.log('revolution', first ? 3 : 2, lord ? `The colonists and subjects of ${lord.name}${w.whereabouts(colony.capital)} declare themselves free: ${colony.name} is a ${colony.government} under ${colony.ruler}.` : `With its motherland gone, the colony${w.whereabouts(colony.capital)} becomes the ${colony.government} of ${colony.name}.`, w.cellOfProvince(colony.capital));
+  // A motherland that is simply gone is not risen against.
+  if (lord) rose(w, 'independence', colony, { name: lord.name, hue: lord.hue, government: 'colony' }, told);
 }
 
 /** A far or foreign corner of a state breaks away, taking its own people with it. */
@@ -1052,7 +1056,8 @@ function secede(w: World, pol: Polity, seed: number): void {
   pol.stability = Math.max(0.02, pol.stability - 0.05);
   s.truces[truceKey(pol.id, born.id)] = s.year + 10;
   const folk = s.cultures[born.culture - 1].name;
-  w.log('state', born.pop >= 0.01 * s.worldPop ? 2 : 1, `The ${folk} of ${w.placeName(capital)} throw off the rule of ${pol.name}; ${born.ruler} founds ${born.name}.`, w.cellOfProvince(capital));
+  const told = w.log('state', born.pop >= 0.01 * s.worldPop ? 2 : 1, `The ${folk} of ${w.placeName(capital)} throw off the rule of ${pol.name}; ${born.ruler} founds ${born.name}.`, w.cellOfProvince(capital));
+  rose(w, 'secession', born, { name: pol.name, hue: pol.hue, government: pol.government }, told);
 }
 
 /** The towns a state would fall apart around: its capital first, then the largest far enough from the others. */

@@ -176,6 +176,16 @@ A town that is being fought over shows the fight instead, and a plague you have 
 arriving first. The figures in these scenes are nobody in particular, and watching them changes
 nothing.
 
+A rising can be watched too, when history has overthrown a government, or a people or a colony has
+thrown off another's rule, in the last few years. In the town it happened in, a crowd comes out to the
+square and marches on the palace or hall, guards stand in the way and then give it up, one flag comes
+down and another goes up, and the new ruler proclaims what comes after. A revolution blocks the
+streets and burns the old standard; a breakaway sends the old rulers off down the road with what they
+can load. It looks and sounds of its age: spears, torches and drums, then barricades and muskets, then
+placards, sirens and gas. The one you follow goes with the crowd or sits behind closed shutters, and
+thinks of it for days. The news of it has **Watch it there**. Nobody dies in these scenes, because
+history killed nobody, and a reform or a vote is not shown as a revolt.
+
 ### What you hear
 
 Sound starts with your first click or key. `M` or the speaker button turns it off, the slider beside
