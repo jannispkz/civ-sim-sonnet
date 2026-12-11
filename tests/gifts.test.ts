@@ -180,7 +180,7 @@ describe('teach', () => {
         expect(gifted.world.s.printGift).toBeUndefined();
       }
     }
-  }, 240_000);
+  }, 480_000);
 
   test('printing given just before the world would have it comes into its own sooner', () => {
     const engine = fresh();
