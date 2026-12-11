@@ -101,7 +101,7 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
   const lunch = Math.max(start + 100, 715 + shift);
   const finish = Math.max(lunch + 130, Math.round((industrial ? 985 : Math.min(weather.dusk - 110, 985)) + shift));
   const weekly = place.techniques.includes('writing');
-  const restDay = weekly && weather.weekday === 0 && !['Nurse', 'Driver', 'Herder'].includes(work.title);
+  const restDay = weekly && weather.weekday === 0 && !['Nurse', 'Driver', 'Herder', 'Innkeeper', 'Care worker'].includes(work.title);
   const age = ageAt(p, place.year);
   const plague = boutOn(p, weather.day);
   const sick = !!plague || (illYear(p, place.year) && roll(p.key, weather.day, 6) < (place.strife.plague ? 0.78 : 0.28));

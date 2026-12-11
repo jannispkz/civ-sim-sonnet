@@ -539,7 +539,7 @@ export function room(c: Brush, ground: Ground, home: boolean, work: Work) {
     top(c, work.site === 'hospital' ? '#b3c9c1' : '#bb885f', -8, -9, 9, 7);
     top(c, '#e1d7b6', -2, -12, 7, 3);
   }
-  if (!home && (work.site === 'mill' || work.title === 'Weaver')) {
+  if (!home && (work.title === 'Mill hand' || work.title === 'Weaver')) {
     block(c, -5, -5, 9, 13, 3, '#816c52', '#625f50', '#a3946e');
     line(c, '#696a59', 1.8, -13, -10, -13, -18, 0, -24, 0, -16);
     for (let i = 0; i < 6; i++) {

@@ -44,6 +44,8 @@ type Row = [
  * acts of the world then bring any that were touched into line (see `reconcile`).
  */
 const VERSION = 2;
+/** Raised when trades are added to the list. */
+const TRADES = 2;
 interface Save {
   version: 1 | 2;
   seed: string;
@@ -56,6 +58,8 @@ interface Save {
   told?: [id: string, moments: [key: string, year: number][]][];
   /** See `Life.trade`. A save without the list is from before trades were weighed by era. */
   trades?: [id: string, title: string, period: number][];
+  /** Which list of trades the save was made with. A save without it is from a shorter one. */
+  works?: number;
 }
 /** What was already reckoned from before a year, and what the record says from that year on. */
 const remembered = <T>(kept: readonly T[] = [], fresh: readonly T[] = [], year: (one: T) => number, settled: number): T[] => [
@@ -105,7 +109,9 @@ export class StreetRegister implements Register {
     for (const c of data.cultures) this.cultures.set(c.id, c);
     this.marks = new Set(data.following);
     this.told = new Map((data.told ?? []).map(([id, moments]) => [id, new Map(moments)]));
-    for (const [id, title, period] of data.trades ?? this.tradesOf(data.year)) {
+    // New trades change who would take up what, so the followed of an older save are held to theirs.
+    const older = data.works === TRADES ? [] : this.tradesOf(data.year);
+    for (const [id, title, period] of [...(data.trades ?? []), ...older]) {
       const p = this.people.get(id)?.p;
       if (p) p.trade = { title, period };
     }
@@ -241,6 +247,7 @@ export class StreetRegister implements Register {
         people,
         cultures: [...this.cultures.values()],
         ...(this.told.size ? { told: Array.from(this.told, ([id, moments]) => [id, [...moments]]) as Save['told'] } : null),
+        works: TRADES,
         trades: [...this.people].flatMap(([id, { p }]) => (p.trade ? [[id, p.trade.title, p.trade.period] as [string, string, number]] : [])),
       } satisfies Save,
     );

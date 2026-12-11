@@ -285,6 +285,36 @@ describe('work and days that fit the era and the age', () => {
     expect(share(modern, 'Mill hand')).toBeGreaterThan(share(later, 'Mill hand'));
   });
 
+  test('no one trade takes over a town, and each age has trades of its own', () => {
+    for (const stage of [medieval, modern]) {
+      expect(share(stage, 'Merchant')).toBeLessThan(.15);
+      expect(share(stage, 'Mill hand')).toBeLessThan(.08);
+    }
+    for (const title of ['Baker', 'Innkeeper', 'Carter', 'Washer', 'Servant']) expect(count(medieval, title)).toBeGreaterThan(0);
+    for (const title of ['Shop assistant', 'Cook', 'Care worker', 'Assembler', 'Mechanic', 'Electrician']) {
+      expect(count(modern, title)).toBeGreaterThan(0);
+      expect(count(medieval, title) + count(camp, title)).toBe(0);
+    }
+    expect(count(camp, 'Baker') + count(camp, 'Servant') + count(modern, 'Carter') + count(modern, 'Washer')).toBe(0);
+  });
+
+  test('someone followed before there were as many trades keeps their own', () => {
+    const place = modern.place;
+    const hand = modern.walkers.find((w) => !w.p.notable && !w.p.served && w.work.title === 'Mill hand' && ageAt(w.p, place.year) >= 20 && ageAt(w.p, place.year) < 30)!.p;
+    const other = modern.walkers.find((w) => !w.p.notable && !w.p.served && w.work.title === 'Cook' && ageAt(w.p, place.year) >= 20 && ageAt(w.p, place.year) < 30)!.p;
+    const book = new StreetRegister(place.seed);
+    book.remember(hand, modern.families, place);
+    book.remember(other, modern.families, place);
+    const old = JSON.parse(book.serialize());
+    delete old.works;
+    // The shorter list had them at something that today's pick would not give them.
+    old.people.find((row: number[]) => row.slice(0, 4).join('.') === other.id)[11] = old.names.push('Merchant') - 1;
+    const loaded = new StreetRegister(place.seed, JSON.stringify(old));
+    expect(occupation(loaded.get(hand.id)!, place).title).toBe('Mill hand');
+    expect(occupation(loaded.get(other.id)!, place).title).toBe('Merchant');
+    expect(occupation(new StreetRegister(place.seed, loaded.serialize()).get(other.id)!, place).title).toBe('Merchant');
+  });
+
   test('captions and thoughts fit the age, and nobody is at a market that is not there', () => {
     expect(camp.ground.market).toBe(false);
     expect(ancient.ground.market).toBe(true);
@@ -326,12 +356,14 @@ describe('work and days that fit the era and the age', () => {
     const place = ancient.place;
     const grown = ancient.walkers.filter((w) => !w.p.notable && !w.p.served && ageAt(w.p, place.year) >= 18 && ageAt(w.p, place.year) < 30);
     const trader = grown.find((w) => w.work.title === 'Merchant')!.p;
-    const woman = grown.find((w) => w.p.female && w.work.title === 'Merchant' && w.p.id !== trader.id)!.p;
+    const serving = ['Merchant', 'Baker', 'Innkeeper', 'Carter', 'Washer', 'Servant'];
+    const woman = grown.find((w) => w.p.female && serving.includes(w.work.title) && w.p.id !== trader.id)!.p;
     const book = new StreetRegister(place.seed);
     book.remember(trader, ancient.families, place);
     book.remember(woman, ancient.families, place);
     const old = JSON.parse(book.serialize());
     delete old.trades;
+    delete old.works;
     const work = (id: string, title: string) => {
       old.people.find((row: number[]) => row.slice(0, 4).join('.') === id)[11] = old.names.push(title) - 1;
     };
