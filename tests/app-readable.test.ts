@@ -4,7 +4,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { heightOf, nearestSample, valueAxis } from '../src/app/chart.ts';
 import { Camera } from '../src/atlas/camera.ts';
 import { ColourBook, SWATCHES, swatchDistance } from '../src/atlas/colours.ts';
-import { Labels } from '../src/atlas/labels.ts';
+import { LABEL_STRIDE, Labels } from '../src/atlas/labels.ts';
 import { patches } from '../src/atlas/scene.ts';
 import { MARK_LIFT, MARK_RADIUS, warSize, type BattleMark } from '../src/atlas/war.ts';
 import { whatIsThere } from '../src/app/hover.ts';
@@ -109,7 +109,7 @@ describe('marks of battle', () => {
     const place = (at: number): { top: number; bottom: number; left: number; right: number } => {
       for (let i = 0; i < 60; i++) labels.update(camera, at + i * 100, 0.1, true);
       for (let i = 0; i < labels.count; i++) {
-        const d = labels.data.subarray(i * 10, i * 10 + 10);
+        const d = labels.data.subarray(i * LABEL_STRIDE, (i + 1) * LABEL_STRIDE);
         if (d[0] !== 20 || d[1] !== 15) continue;
         const [x, y] = camera.toScreen(d[0], d[1]);
         return { left: x + d[2] - d[6] / 2, right: x + d[2] + d[6] / 2, top: y - d[3] - d[7] / 2, bottom: y - d[3] + d[7] / 2 };

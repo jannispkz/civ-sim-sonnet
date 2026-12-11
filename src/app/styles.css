@@ -1065,6 +1065,27 @@ button.key {
   width: 10px;
   height: 10px;
 }
+/* What the map shows as it happens: new fields, fresh conquests, settlers and news. */
+.key i.mark-fields {
+  background: linear-gradient(90deg, #dcb04a, #cdbf78);
+}
+.key i.mark-cleared {
+  background: #ffe9a0;
+  box-shadow: 0 0 5px 1px rgba(255, 226, 138, 0.75);
+}
+.key i.mark-taken {
+  background: linear-gradient(135deg, #fff6dc 45%, #4f9d8f);
+}
+.key i.mark-settlers {
+  width: 18px;
+  height: 4px;
+  background: radial-gradient(circle, #ecce8c 1.6px, transparent 2px) 0 0 / 6px 4px;
+}
+.key i.mark-news {
+  background: #f2e6c7;
+  border: 2px solid #ce9e22;
+  border-radius: 50%;
+}
 .key i.mark-bombed {
   background: #1a1412;
   border: 2px solid #ed7324;
