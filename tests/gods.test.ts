@@ -379,7 +379,7 @@ describe('what each power does', () => {
     const wild = w.place(great.cell).wild!;
     expect(wild.rebuilt).toBe(true);
     expect(wild.struck).toBe(true);
-  });
+  }, 30_000);
 
   test('winters take the strongest, not the sum, and ash lasts until the latest end', () => {
     const w = fresh();

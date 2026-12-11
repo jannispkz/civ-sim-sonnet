@@ -29,12 +29,12 @@ describe('a branch of a world with fates', () => {
       parent.checkpoints((checkpoint) => taken.push(checkpoint));
       await parent.advanceTo(-1500);
 
-      // A notable alive now: the last one history has named.
+      // A notable alive now: the youngest history has named, with the most years still ahead.
       let notable: Notable | null = null;
       for (let id = 1; ; id++) {
         const n = await parent.notable!(id);
         if (!n) break;
-        if (n.died === -1) notable = n;
+        if (n.died === -1 && (!notable || n.born >= notable.born)) notable = n;
       }
       expect(notable).not.toBeNull();
       const n = notable!;

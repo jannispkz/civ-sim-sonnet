@@ -355,14 +355,15 @@ describe('meddling', () => {
 });
 
 describe('the same acts are the same history', () => {
-  const plan = (w: World): [number, Act][] => [
+  const plan = (w: World): [number, Act | ((now: World) => Act)][] => [
     [0, { kind: 'teach', cell: town.cell, tech: fresh().teachable(town.cell).find((o) => !o.reason)!.tech }],
     [0, { kind: 'send', cell: town.cell, role: 'genius' }],
     [3, { kind: 'send', cell: town.cell, role: 'prophet' }],
     [6, { kind: 'war', cell: capitalCell(w, big), other: capitalCell(w, next) }],
     [6.5, { kind: 'truce', cell: capitalCell(w, big) }],
     [12, { kind: 'send', cell: capitalCell(w, next), role: 'conqueror' }],
-    [15, { kind: 'merge', cell: capitalCell(w, big), other: capitalCell(w, next) }],
+    // With whoever borders the largest state by then: the wars may have moved the line.
+    [15, (now) => ({ kind: 'merge', cell: capitalCell(now, now.s.polities[big.id - 1]), other: capitalCell(now, neighbourOf(now, now.s.polities[big.id - 1])) })],
     [18, { kind: 'breakup', cell: capitalCell(w, big) }],
   ];
   const refusals: string[] = [];
@@ -374,8 +375,9 @@ describe('the same acts are the same history', () => {
       engine.snapshot();
       engine.place(engine.somewhere(after));
       // A later act may find its target changed by what came before; then it is simply not done.
-      const result = engine.act(act);
-      if (!result.ok) refusals.push(`${act.kind}: ${result.reason}`);
+      const doing = typeof act === 'function' ? act(engine.world) : act;
+      const result = engine.act(doing);
+      if (!result.ok) refusals.push(`${doing.kind}: ${result.reason}`);
     }
     engine.advanceTo(start + 40);
     return engine;
