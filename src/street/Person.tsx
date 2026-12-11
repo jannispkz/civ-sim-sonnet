@@ -53,7 +53,14 @@ export function Person(
     const culture = stage.register.culture(p, place.culture);
     const soon = (moment: number) => moment > year && moment - year <= 60 * DAY;
     const found: { when: number; minute: number; text: string }[] = [];
-    if (dead || p.notable) return found;
+    if (dead) return found;
+    // The next day the town keeps, however far off it is.
+    const next = stage.feasts().next;
+    if (next && livesAt(p, year) === place.cell) {
+      const name = next.feast.name;
+      found.push({ when: year + (next.offset - stage.feasts().day - 0.45) * DAY, minute: 640, text: name[0].toUpperCase() + name.slice(1) });
+    }
+    if (p.notable) return found;
     const wed = (q: Life, text: (partner: string) => string) => {
       const partner = soon(q.marriage) && !deadAt(q, q.marriage) && stage.families.partnerOf(q, culture);
       if (partner && livesAt(q, q.marriage) === place.cell) found.push({ when: q.marriage, minute: 640, text: text(firstName(partner)) });

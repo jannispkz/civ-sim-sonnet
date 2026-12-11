@@ -6,7 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { ActRecord, Battle, Breakup, Fall, Jolt, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service } from '../shared/world.ts';
+import type { ActRecord, Battle, Breakup, Fall, Jolt, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service, Uprising } from '../shared/world.ts';
 import type { Future } from './future.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
@@ -44,6 +44,8 @@ export interface Polity {
   span: number;
   /** Renewed whenever the state is refounded by a revolution. */
   renewed: number;
+  /** The year the present ruler came to power, for those who look on. Absent in older saves. */
+  crowned?: number;
   peakArea: number;
   /** 0 none, 1 called an empire, 2 called a great empire. */
   hailed: number;
@@ -231,6 +233,8 @@ export interface Named {
   battles?: Battle[];
   /** How each war has gone. Like `battles`, only a record: nothing in the history reads it. */
   warLog?: WarRecord[];
+  /** Revolts of the last few years (see uprisings.ts). Only a record too. */
+  uprisings?: Uprising[];
   /** Where sickness and hunger have killed, packed as in shared/scourge.ts. Only a record too. */
   scourges?: { strikes: number[]; names: Record<number, string>; sent: number[] };
   nextWar: number;

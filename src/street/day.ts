@@ -1,10 +1,11 @@
 import { FATES, SICK_SHARE } from '../shared/acts.ts';
 import { mix, roll } from '../shared/rng.ts';
+import { feasting, rising } from './civic.ts';
 import { Clan, household, seatAt } from './family.ts';
 import { ageAt, type Families, type Life } from './lives.ts';
 import { dryLine } from './layout.ts';
 import { door, doorstep, occasions, type Rite } from './occasions.ts';
-import type { Ground, Point, Weather } from './place.ts';
+import { type Ground, type Point, type Weather, yearDays } from './place.ts';
 import type { CultureInfo } from '../shared/world.ts';
 import { occupation, type Work } from './work.ts';
 
@@ -50,7 +51,7 @@ export interface Walker {
   /** Their place at the table while their household is the one on show. */
   seat?: number;
   /** What they have put on for the day, and whether age or sickness has them stooped over a stick. */
-  dress?: 'mourning' | 'bride' | 'groom' | 'guest';
+  dress?: 'mourning' | 'bride' | 'groom' | 'guest' | 'festive';
   frail?: boolean;
   /** Dead by the date on show, and so no longer in the streets. */
   gone?: boolean;
@@ -310,7 +311,11 @@ export function planDay(w: Walker, ground: Ground, weather: Weather) {
     home,
   );
   add(Math.min(1415, finish + (industrial ? 300 : 250)), 'Sleeping', 'Rest restores energy for tomorrow.', 'The house is quiet.', 'sleep', home);
+  rising(w, ground, date, sheltered);
+  // What befalls their own family comes before what befalls the town, and before any holiday.
+  const usual = w.plan;
   occasions(w, ground, date);
+  if (w.plan === usual) feasting(w, ground, Math.round((date - place.year) * yearDays(place.year)), sheltered);
   // The smallest have no thoughts of chores, trains or old stories.
   if (young) for (const h of w.plan) h.thought = sick && h.kind !== 'sleep' ? 'I want to be held.' : INFANT[h.kind];
   w.index = 0;
@@ -384,9 +389,12 @@ function face(w: Walker, from: Point, to: Point) {
  */
 function inProcession(w: Walker, ground: Ground, hour: Hour, from: Point, share: number): Point {
   const points = processionOf(ground, hour.rite!), long = points[points.length - 1] || 1;
-  const leads = w.dress === 'bride' || w.dress === 'groom';
-  const back = leads ? 0 : 0.5 + roll(w.p.key, 331) * 2.2;
-  const side = leads ? (w.dress === 'bride' ? 0.18 : -0.18) : (roll(w.p.key, 332) - 0.5) * 0.5;
+  // A new ruler rides at the head of their own procession.
+  const crowned = hour.rite!.kind === 'festival' && hour.rite!.of.includes(w.p.notable?.name ?? '');
+  const leads = crowned || w.dress === 'bride' || w.dress === 'groom';
+  // A festival's procession is the whole town's, and long.
+  const back = leads ? 0 : hour.rite!.kind === 'festival' ? 1 + roll(w.p.key, 331) * 5 : 0.5 + roll(w.p.key, 331) * 2.2;
+  const side = leads ? (crowned ? 0 : w.dress === 'bride' ? 0.18 : -0.18) : (roll(w.p.key, 332) - 0.5) * 0.5;
   const line = along(points, Math.max(0, share * long - back * Math.min(1, (1 - share) * 5)) / long);
   const joining = Math.max(0, 1 - share / 0.08), leaving = Math.max(0, (share - 0.9) / 0.1);
   const mix = (a: number, b: number, c: number) => a + (b - a) * joining + (c - a) * leaving;

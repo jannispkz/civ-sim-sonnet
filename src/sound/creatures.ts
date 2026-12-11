@@ -150,6 +150,15 @@ export function cheer(r: Rand): Float32Array {
   return out;
 }
 
+/** A crowd taking up the same words: two short and one long, and again. */
+export function rally(r: Rand): Float32Array {
+  const out = silence(3.4);
+  for (const [beat, force] of [[0, 0.8], [0.4, 0.8], [0.8, 1], [1.55, 0.8], [1.95, 0.8], [2.35, 1]]) {
+    for (let i = 0; i < 6; i++) add(out, shout(r), beat + r() * 0.07, force * between(r, 0.12, 0.3));
+  }
+  return out;
+}
+
 export function cough(r: Rand): Float32Array {
   const out = silence(1.1);
   const n = 1 + Math.floor(r() * 3);

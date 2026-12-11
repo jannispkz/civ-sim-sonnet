@@ -9,7 +9,8 @@ import type { Earth } from '../shared/earth.ts';
 import { geographyOf } from '../shared/geography.ts';
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { FATES, reachKm } from '../shared/acts.ts';
-import { TODAY } from '../shared/time.ts';
+import { stepLength, TODAY } from '../shared/time.ts';
+import { FRESH_YEARS } from '../shared/war.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
 import type { ActPreview, ActRecord, ActResult, Body, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, FateKind, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Obituary, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
 import { Sound } from '../sound/sound.ts';
@@ -432,7 +433,12 @@ export class Session {
   private spot(cell: number): { lon: number; lat: number } {
     const city = this.cityAt(cell);
     if (!city && this.shell.camera.px < APPEAR) return { lon: cellLon(cell), lat: cellLat(cell) };
-    return geographyOf(this.shell.earth).townSpot(cell, city?.id ?? cell + 1_000_000);
+    return this.townSpot(cell);
+  }
+
+  /** Where the town or hamlet of a cell stands in the streets, however far off the view is now. */
+  private townSpot(cell: number): { lon: number; lat: number } {
+    return geographyOf(this.shell.earth).townSpot(cell, this.cityAt(cell)?.id ?? cell + 1_000_000);
   }
 
   setPace(pace: Pace): void {
@@ -837,7 +843,10 @@ export class Session {
   /** Goes down to where something is still going on, with time standing still. */
   watchEvent(event: ChronicleEvent): void {
     const battle = event.kind === 'war' || this.live.battles?.some((b) => b.cell === event.cell && this.live.year - b.year <= 1);
-    if (battle) this.watchBattle(this.spot(event.cell));
+    // A rising is watched in the town it happened in, which the news may not have named.
+    const revolt = this.live.uprisings?.find((u) => u.event === event.id);
+    if (revolt && this.live.year - revolt.year <= Math.max(FRESH_YEARS, stepLength(revolt.year))) this.watchBattle(this.townSpot(revolt.cell));
+    else if (battle) this.watchBattle(this.spot(event.cell));
     else {
       this.setOut();
       this.near.go(event.cell);

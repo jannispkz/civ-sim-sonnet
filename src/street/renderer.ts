@@ -49,6 +49,8 @@ function wearOf(ground: Ground, w: Walker): Wear | undefined {
     return { coat, stoop };
   }
   if (w.dress === 'bride') return formal || era === 'future' ? { coat: '#f6f1e4', veil: true, stoop } : { coat: '#b3362e', flowers: true, stoop };
+  // A holiday coat, in the brightest cloth the house has.
+  if (w.dress === 'festive') return { coat: [ground.style.accent, '#c9483c', ground.style.second, '#e8b840', '#3f8f8a', '#8a4a9a'][w.p.key % 6], flowers: w.p.female, stoop };
   if (w.dress === 'groom') return formal ? { coat: '#2f333c', flowers: true, stoop } : { coat: '#23707a', flowers: true, stoop };
   return w.dress === 'guest' ? { flowers: w.p.female, stoop } : { stoop };
 }

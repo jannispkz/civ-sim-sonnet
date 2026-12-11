@@ -5,6 +5,7 @@
  */
 import * as creature from './creatures.ts';
 import * as cue from './cues.ts';
+import * as music from './music.ts';
 import { peakAt, type Rand, seeded, strengthAt } from './dsp.ts';
 import * as nature from './nature.ts';
 import * as thing from './things.ts';
@@ -58,6 +59,14 @@ export const SOUNDS = {
   murmur: loop(thing.murmur, 0.42, 0.2),
   market: loop(thing.market, 0.5, 0.2),
   unrest: loop(thing.unrest, 0.4, 0.4),
+  // A feast.
+  feastDrums: loop(music.feastDrums, 0.4, 0.3),
+  feastPipes: loop(music.feastPipes, 0.34, 0.3),
+  feastStrings: loop(music.feastStrings, 0.36, 0.25),
+  feastBrass: loop(music.feastBrass, 0.34, 0.3),
+  feastSong: loop(music.feastSong, 0.38, 0.35),
+  firework: shot(music.firework, 0.45, 4, 0.1, 0.45),
+  rally: shot(creature.rally, 0.34, 3, 0.04, 0.3),
   talk: shot(creature.talk, 0.3, 10, 0.07, 0.2),
   childTalk: shot(creature.childTalk, 0.24, 5, 0.07, 0.2),
   laugh: shot(creature.laugh, 0.24, 5, 0.1, 0.25),
