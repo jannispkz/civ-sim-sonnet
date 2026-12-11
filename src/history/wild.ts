@@ -804,7 +804,7 @@ function ageFor(w: World): (typeof AGES)[number] {
  */
 export function wildPace(w: World): number {
   if (w.s.year < -1199) return watchYearsPerSecond(w.s.year);
-  return Math.min(Math.max(watchYearsPerSecond(ageFor(w).like), 1), w.s.year < 1 ? 3.2 : 1.8);
+  return Math.min(Math.max(watchYearsPerSecond(ageFor(w).like), 1), w.s.year < 1 ? 3.2 : 1.3);
 }
 
 /** The age that what a world can make puts it in, and the year of real history it looks like. */
