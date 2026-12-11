@@ -113,7 +113,7 @@ export class StreetRegister implements Register {
       const fled = p.moves?.some((m) => m.cell === cell && m.year <= this.year);
       const where = cell === namedCell ? place : army ? 'with the army' : fled ? 'fled' : namedCell < 0 ? '' : 'moved away';
       // Being called up and coming home change what someone does without the user having seen them.
-      const trade = army && !p.notable ? 'Soldier' : p.served && work === 'Soldier' ? '' : work;
+      const trade = army && army === p.served ? 'Soldier' : p.served && work === 'Soldier' ? '' : work;
       const note = deadAt(p, this.year)
         ? 'Died in ' + formatYear(p.death!)
         : [trade, ageAt(p, this.year), where].filter((v) => v !== '').join(', ');
@@ -239,7 +239,13 @@ export class StreetRegister implements Register {
           else delete p.fates;
           changed = true;
         }
-        // The history forgets old battles; a ruler who was there stays having been there.
+        // The history forgets old battles; whoever was there stays having been there.
+        const served = p.served && p.served.from < families.recorded ? p.served : families.calledUp(p.notable);
+        if (JSON.stringify(served) !== JSON.stringify(p.served)) {
+          if (served) p.served = served;
+          else delete p.served;
+          changed = true;
+        }
         const led = [...(p.led ?? []).filter((s) => s.from < families.recorded), ...families.led(p.notable.id)];
         if (JSON.stringify(led) !== JSON.stringify(p.led ?? [])) {
           if (led.length) p.led = led;

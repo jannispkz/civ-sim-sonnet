@@ -26,6 +26,16 @@ export function meetingAt(battles: readonly Battle[] | undefined, cell: number, 
   return null;
 }
 
+/** The share of an army that does not come home: of the side that was beaten, and of the side that was not. */
+export const FELL = 0.35;
+export const FELL_WON = 0.2;
+
+/** The soldiers of a battle who fell: of those who attacked, and of those who stood against them. */
+export const fallenOf = (b: Pick<Battle, 'men' | 'foes' | 'repelled'>): [attackers: number, defenders: number] => [
+  Math.round((b.men ?? 0) * (b.repelled ? FELL : FELL_WON)),
+  Math.round((b.foes ?? 0) * (b.repelled ? FELL_WON : FELL)),
+];
+
 /** The skills that decide what an army looks like. */
 export const ARMS_TECHNIQUES = ['iron', 'gunpowder', 'factories', 'automobile', 'robotics'] as const satisfies readonly Technique[];
 

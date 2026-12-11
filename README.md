@@ -42,7 +42,8 @@ wander, and chimneys smoke harder on a cold morning.
 
 Stay with them for years. Wherever you are, Hearth tells you when someone you follow marries, has a
 child, flees a war or a disaster, or dies, and then you can carry on with their child. Called up,
-they march off with their army: go with them, find them in the ranks, and see whether they come home.
+they march off with their army: walk the road with them, find them in the ranks, and see whether they
+come home.
 
 <table>
   <tr>

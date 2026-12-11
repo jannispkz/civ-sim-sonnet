@@ -19,6 +19,7 @@ import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type Bar
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
+import type { Journey } from './journey.ts';
 import { APPEAR, CLOSE, NearView, alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A greater rock sounds larger and lower. */
@@ -436,6 +437,32 @@ export class Session {
     this.ui.emit();
   }
 
+  /** Someone on the road to a war or home from it, shown on the map before the view goes to them. */
+  journey: Journey | null = null;
+
+  /** Shows someone's road to a war, or home from it, with time standing still, and then goes to them. */
+  march(p: Parameters<NearView['roadOf']>[0], service: Parameters<NearView['roadOf']>[1], home: boolean): void {
+    const stops = this.replay ? null : this.near.roadOf(p, service, home);
+    if (!stops) return;
+    this.setOut();
+    const named = (cell: number): string => this.cityAt(cell)?.name ?? '';
+    const fought = this.shown.battles?.find((b) => b.year === service.from && b.cell === service.cell);
+    const arms = fought?.arms ?? (service.from >= 1920 ? 'motor' : service.from >= 1840 ? 'rifle' : 'iron');
+    this.journey = { serial: ++this.salt, id: p.id, name: p.name.split(' ')[0], home, stops, arms, from: named(stops[0].cell), to: named(stops[stops.length - 1].cell) };
+    this.near.leave(p);
+    this.ui.emit();
+  }
+
+  /** The journey is over: seen to its end or skipped, and the view goes to them, or called off. */
+  endJourney(arrive: boolean): void {
+    const journey = this.journey;
+    if (!journey) return;
+    this.journey = null;
+    if (arrive) void this.near.seek(journey.id);
+    else if (!this.near.close && !this.near.busy) this.release();
+    this.ui.emit();
+  }
+
   /** History stands still from here, and takes its pace back later. */
   private hold(): void {
     if (this.held) return;
@@ -446,7 +473,7 @@ export class Session {
   }
 
   private release(): void {
-    if (!this.held) return;
+    if (!this.held || this.journey) return;
     this.held = false;
     // Time may have passed down there; the present is whatever the history says now.
     this.live = this.history.snapshot;
@@ -689,6 +716,7 @@ export class Session {
 
   /** Closes the topmost thing that is open. Returns whether there was one. */
   dismiss(): boolean {
+    if (this.journey) return this.endJourney(false), true;
     if (this.tour !== null) this.tour = null;
     else if (this.plan || this.aim) return this.cancelPower(), true;
     else if (this.today) this.today = false;
@@ -943,6 +971,7 @@ export class Session {
       return;
     }
     if (!this.replay) {
+      this.endJourney(false);
       this.clearPower();
       this.paceBeforeReplay = this.status.pace;
       this.history.setPace('paused');
@@ -1023,6 +1052,7 @@ export class Session {
 
   /** Gets ready to go and meet people: out of the past, and nothing else in the way. */
   private setOut(): void {
+    this.journey = null;
     this.leaveReplay(false);
     this.hold();
     this.clearPower();
@@ -1065,12 +1095,14 @@ export class Session {
   /** Flies down to where a battle is being fought. History holds still on the way, so that it is still going on. */
   watchBattle(at: { lon: number; lat: number }): void {
     const camera = this.shell.camera;
+    this.journey = null;
     this.clearSelection();
     // The past is only a map: as close as it goes is close enough.
     if (!this.replay) {
       this.hold();
       this.watching = true;
       this.clock.emit();
+      this.near.watch(at, WATCH_SCALE);
     }
     camera.flyTo(at.lon, at.lat, WATCH_SCALE);
   }

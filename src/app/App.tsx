@@ -5,6 +5,7 @@ import { CompareSheet } from './CompareSheet.tsx';
 import { BranchBanner, Working } from './Branching.tsx';
 import { Herald, LayerBar, Legend, Masthead, Toolbar } from './Chrome.tsx';
 import { useMountEffect, useStore } from './hooks.ts';
+import { JourneyBar, JourneyView } from './Journey.tsx';
 import { MapView } from './MapView.tsx';
 import { NearBar, NearNews, NearPerson } from './Near.tsx';
 import { PowerBar } from './Powers.tsx';
@@ -118,6 +119,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
   useStore(session.ui);
   return (
     <>
+      <JourneyView session={session} />
       <div class="top">
         <Masthead session={session} />
         <div class="top-middle">
@@ -134,6 +136,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
       <div class="foot">
         <Legend session={session} />
         <PowerBar session={session} />
+        <JourneyBar session={session} />
         <NearBar session={session} />
         <Timeline session={session} />
       </div>

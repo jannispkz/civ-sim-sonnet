@@ -356,8 +356,23 @@
   color: #8c2f3a;
 }
 .hs-dossier .hs-main-action {
-  margin-top: 16px;
+  margin: 16px 8px 0 0;
   border: 1px solid #809071;
+}
+.hs-dossier .hs-quiet-action,
+.hs-dossier .hs-watch {
+  padding: 0;
+  color: #47663f;
+  font-size: 12px;
+  text-decoration: underline;
+}
+.hs-dossier .hs-quiet-action {
+  margin-top: 16px;
+}
+.hs-dossier .hs-watch {
+  display: block;
+  min-height: 0;
+  margin-top: 2px;
 }
 @media (max-width:680px) {
   .hs-dossier {

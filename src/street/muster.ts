@@ -38,9 +38,6 @@ export const CALL_KM = 90;
 /** The ages that are called, and the share of them who go to any one battle. */
 export const CALL_AGES = [17, 40] as const;
 export const CALLED = 0.2;
-/** The share of those who fall: on the side that was beaten, and on the side that was not. */
-export const FELL = 0.35;
-export const FELL_WON = 0.2;
 /** The part of the history's dead who were caught where they lived; soldiers make up the rest. */
 export const CAUGHT = 0.6;
 /** Beyond this from where a family began, no battle reaches any of them: flight takes them no further. */

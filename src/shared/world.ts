@@ -491,10 +491,12 @@ export interface WarRecord {
   cell: number;
   /** Part of a great war, with this number. */
   great?: number;
-  /** For each side: provinces it has taken, attacks it has beaten off, and its own people killed. */
+  /** For each side: provinces it has taken, attacks it has beaten off, and its own people killed where land was taken from it. */
   taken: [number, number];
   held: [number, number];
   dead: [number, number];
+  /** And its soldiers who fell in the battles. Absent before the first. */
+  lost?: [number, number];
 }
 
 export interface WorldSnapshot {

@@ -20,7 +20,8 @@ import { planDay, position, type Walker } from './day.ts';
 import { Disasters, type Doom, isDoom, lands, Waters } from './disaster.ts';
 import { Field } from './field.ts';
 import { PLAN_NAMES } from './layout.ts';
-import { deadAt, Families, type Life, livesAt, serving, whereAt } from './lives.ts';
+import { deadAt, Families, type Life, livesAt, roadOf, serving, whereAt } from './lives.ts';
+import type { Service } from './muster.ts';
 import { enrol, fellIn, ordain, sideOf } from './ranks.ts';
 import type { Battlefield } from './battle.ts';
 import type { SideName } from './casualties.ts';
@@ -216,6 +217,8 @@ export class NearView {
   tracking = false;
   /** On the way somewhere to meet someone. */
   private target: Target | null = null;
+  /** A battle flown to, to be taken in whole once it is laid out: where the view was sent, and how close. */
+  private framing: { spot: Spot; scale: number; until: number } | null = null;
 
   private readonly towns = new Map<number, Town>();
   /** Seconds that armies have been on the move: their own clock, which stops when time does. */
@@ -431,6 +434,53 @@ export class NearView {
     for (const town of this.visible) if (town.stage?.war?.plot) consider({ key: storyOf(town.cell, town.stage.war), cell: town.cell, spot: town.spot });
     for (const f of this.afield) consider({ key: f.key, cell: f.art.battle.war.met, spot: f.spot });
     return found;
+  }
+
+  /** The view is on its way to watch the battle at a spot. */
+  watch(spot: Spot, scale: number): void {
+    this.framing = { spot, scale, until: this.frames + PATIENCE };
+  }
+
+  /**
+   * Once there and the battle is laid out, draws back as far as it takes to see the army come up and
+   * what it came for: before a great city its camp is well off the middle of the town.
+   */
+  private takeIn(): void {
+    const framing = this.framing;
+    if (!framing) return;
+    const camera = this.host.camera;
+    if (this.frames > framing.until || this.following || this.target) {
+      this.framing = null;
+      return;
+    }
+    if (camera.flying) return;
+    // A drag or a wheel on the way or since means they are looking for themselves.
+    if (this.away(framing.spot) > 40 || Math.abs(camera.scale / framing.scale - 1) > 0.02) {
+      this.framing = null;
+      return;
+    }
+    const shown = this.battles().sort((a, b) => this.away(a.spot) - this.away(b.spot))[0];
+    if (!shown || this.away(shown.spot) > Math.max(camera.width, camera.height) * 0.6) return;
+    this.framing = null;
+    const { battle } = shown;
+    // The army as it comes up, and again as it closes.
+    const units = [0, 45].flatMap((t) => battle.units(t, 1).filter((u) => u.side === 'foe' || (battle instanceof Field && u.side === 'own')));
+    if (!units.length) return;
+    // And what it came for: the line it is to break and the middle of the town behind.
+    const aim = battle instanceof Field ? [] : [battle.front, battle.square];
+    // A stray rider or two do not decide the view.
+    const spread = (values: number[]): [number, number] => {
+      values.sort((a, b) => a - b);
+      return [values[Math.floor(values.length * 0.03)], values[Math.ceil(values.length * 0.97) - 1]];
+    };
+    let [west, east] = spread(units.map((u) => u.x));
+    let [north, south] = spread(units.map((u) => u.y));
+    for (const [x, y] of aim) [west, east, north, south] = [Math.min(west, x), Math.max(east, x), Math.min(north, y), Math.max(south, y)];
+    const wide = camera.width - camera.inset.left - camera.inset.right;
+    const tall = camera.height - camera.inset.top - camera.inset.bottom;
+    const z = Math.min((wide * 0.9) / Math.max(1, east - west), (tall * 0.85) / Math.max(1, south - north));
+    const to = fromArt(shown.spot, (west + east) / 2, (north + south) / 2);
+    camera.flyTo(to.lon, to.lat, Math.max(CLOSE * 1.1, Math.min(framing.scale, z * ART_PER_DEGREE)), 1.2);
   }
 
   /** Whether there is a battle in view that has got far enough to be worth seeing again. */
@@ -780,6 +830,22 @@ export class NearView {
     return fieldSpot(this.geography, this.host.earth, met, city?.id ?? hamlet(met), city?.population ?? 0);
   }
 
+  /** The places of someone's road to a war or home from it, for showing on the map, or null. */
+  roadOf(p: Life, s: Service, home: boolean): { cell: number; lon: number; lat: number }[] | null {
+    const field = s.repelled ? s.met : undefined;
+    return roadOf(p, s, home)?.map((cell) => {
+      const { lon, lat } = cell === field ? this.fieldOf(cell) : this.spotOf(cell);
+      return { cell, lon, lat };
+    }) ?? null;
+  }
+
+  /** Lets go of someone while their journey is shown on the map, keeping hold of who they are. */
+  leave(p: Life): void {
+    const stage = this.followed;
+    if (stage) this.register.remember(p, stage.families, stage.place);
+    this.unfollow();
+  }
+
   /** The one followed, if they are to be seen in a battle on show: picked out of it, or serving in it. */
   front(): Front | null {
     const following = this.following;
@@ -797,7 +863,7 @@ export class NearView {
         const record = this.recordOf(shown);
         if (record?.year !== army!.from || record.cell !== army!.cell) continue;
         side = sideOf(army!);
-        if (!p.notable) {
+        if (army === p.served) {
           let places = this.enrolled.get(battle);
           if (!places) this.enrolled.set(battle, (places = new Map()));
           index = places.get(p.id);
@@ -806,7 +872,7 @@ export class NearView {
         }
       }
       const t = this.warClock - battle.since;
-      // Someone history remembers commands; anyone else stands in the ranks.
+      // A ruler there in person commands; anyone else stands in the ranks.
       const at = index === undefined || index === null ? battle.units(t, 1).find((u) => u.kind === 'chief' && u.side === side) : battle.stand(side, index, t);
       if (!at) continue;
       const y = at.y - at.lift;
@@ -1319,6 +1385,7 @@ export class NearView {
     }
     this.lookAfield(this.host.shown());
     const picture = this.draw(now, dt, z);
+    this.takeIn();
     if (this.following && this.frames < this.awaiting && !camera.flying) {
       const front = this.front();
       if (front) {

@@ -92,7 +92,8 @@ function Account({ session, war, open }: { session: Session; war: War; open: boo
               <>
                 <th scope="col">Provinces taken</th>
                 <th scope="col">Attacks beaten off</th>
-                <th scope="col">Dead</th>
+                <th scope="col">Soldiers lost</th>
+                <th scope="col">Civilians killed</th>
               </>
             )}
           </tr>
@@ -107,6 +108,7 @@ function Account({ session, war, open }: { session: Session; war: War; open: boo
                 <>
                   <td>{side.taken}</td>
                   <td>{side.held}</td>
+                  <td>{count(side.soldiers)}</td>
                   <td>{count(side.dead)}</td>
                 </>
               )}

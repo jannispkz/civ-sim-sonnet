@@ -100,7 +100,14 @@ takes you to its battle, where they stand in the ranks under a gold mark and you
 come through. Those who come through walk home when the army lets them go. Click any soldier to learn
 who it is: a real person of that side, with a family and a life, who fared as that soldier does.
 Click a commander for the ruler who led. A ruler who took the field has it in their story, and is
-away from the capital while they are gone.
+away from the capital while they are gone. Others whose names history keeps (inventors, scholars,
+prophets, founders and explorers) are called up like their neighbours, though history alone says when
+they die.
+
+Watch them on the road as well. **March with them**, **Walk home with them** and the buttons beside
+those lines in their story draw the map back and walk them along the way they would have taken, over
+land and by sea, with how far it is and how long it takes on foot, by train or by lorry. History
+waits while they walk; **Skip** goes straight to them, and taking hold of the map calls it off.
 
 Your fire, meteors, supervolcanoes, earthquakes and floods kill ordinary people too, at about the
 odds the history applies to their district: almost everyone in a smitten town, far fewer in an
@@ -113,7 +120,7 @@ graze by the pens and fields, and the smoke from hearths, kilns, forges and work
 and the hour.
 
 War can be watched. A town an army has just reached plays the fight for it as a story from the
-moment you arrive: the army marches up the way it really came, makes camp, bombards, storms, the
+moment you arrive, in a view that draws back far enough to hold the army and what it came for: the army marches up the way it really came, makes camp, bombards, storms, the
 walls give way and the defenders give up the town, or the attackers are driven off and withdraw, and
 then it grows quiet. The line under the town's name says how far it has got, **Watch again** tells it
 from the start, and history need not move for any of it. When years run by, the story keeps up with
@@ -198,9 +205,12 @@ milliseconds in each frame, and an arrow goes straight until its way is known).
 The **Wars** button (key `W`) opens an account of every war being fought and of those over within
 the last 150 years, those that are over taking a line each until you open them. A war shows its two
 sides in their map colours, when it began, how long it has run and the place it began over; for each
-side the provinces it has taken, the attacks it has beaten off and its own people killed; and who
-has the upper hand, or won. That is judged by provinces taken; where those are level, by whose
-people died less, then by who beat off more attacks. The wars of one great war stand together under
+side the provinces it has taken, the attacks it has beaten off, its soldiers lost and its civilians
+killed; and who has the upper hand, or won. That is judged by provinces taken; where those are level,
+by who lost fewer people, then by who beat off more attacks. Civilians are those history killed in
+the land taken; soldiers are counted from the armies on record, a fifth of the side that came through
+a battle and rather more than a third of the side that was beaten. Their count is for telling: the
+world's population loses only the civilians. The wars of one great war stand together under
 its name. A war's battles are listed newest first, with who attacked where, whether it was taken,
 whether the armies met on the way and how many they were: click one to go to the town, or **Field
 fight** or **Sea fight** to go where they met. Click a side for its card; the enemies on a state's

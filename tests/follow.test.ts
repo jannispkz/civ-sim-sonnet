@@ -9,7 +9,7 @@ import { Flag } from '../src/shared/earth.ts';
 import type { ActRecord, Battle, ChronicleEvent, PlaceContext } from '../src/shared/world.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { type Trouble, troublesOf } from '../src/street/flight.ts';
-import { deadAt, Families, type Life, livesAt, serving, whereAt } from '../src/street/lives.ts';
+import { deadAt, Families, type Life, livesAt, roadOf, serving, whereAt } from '../src/street/lives.ts';
 import { alignRegister, branchRegister, StreetRegister } from '../src/street/register.ts';
 import { Stage } from '../src/street/stage.ts';
 import { heirsOf, momentsOf, type Notice, tell, Tidings } from '../src/street/tidings.ts';
@@ -472,6 +472,41 @@ describe('war takes people', () => {
     expect(book.get(ruler.id)!.led).toEqual(ruler.led);
     alignRegister(book, earth, [], [], [{ ...marched, year: NOW - 100, leader: undefined }]);
     expect(book.get(ruler.id)!.led).toBeUndefined();
+  });
+
+  test('someone of note who commands nothing is called up like their neighbours, and never falls', () => {
+    const battles = Array.from({ length: 14 }, (_, i) => battle(YEAR + i * 0.5, 0));
+    const f = at(battles);
+    const scholar = (id: number, more = {}) => ({ id, name: 'Ur Ada', female: false, role: 'scholar' as const, born: YEAR - 22, died: -1, cell: place.cell, polity: 1, deed: '', ...more });
+    const ids = Array.from({ length: 30 }, (_, i) => i + 1);
+    const gone = ids.map((id) => f.notable(scholar(id), culture)).filter((p) => p.served);
+    expect(gone.length).toBeGreaterThan(20);
+    expect(gone.every((p) => !p.struck && p.death === null)).toBe(true);
+    // Women, rulers and those who died before it came are not called.
+    for (const more of [{ female: true }, { role: 'ruler' as const }, { died: YEAR - 1 }]) expect(ids.some((id) => f.notable(scholar(id, more), culture).served)).toBe(false);
+
+    const one = gone[0];
+    const book = new StreetRegister(place.seed);
+    book.remember(at([]).notable(one.notable!, culture), at([]), place);
+    alignRegister(book, earth, [], [], battles);
+    expect(book.get(one.id)!.served).toEqual(one.served);
+    expect(new StreetRegister(place.seed, book.serialize()).get(one.id)!.served).toEqual(one.served);
+    book.asOf(one.served!.from + 0.1);
+    expect(book.followed()[0].note.startsWith('Soldier, ')).toBe(true);
+    alignRegister(book, earth, [], [], [battle(NOW - 100)]);
+    expect(book.get(one.id)!.served).toBeUndefined();
+  });
+
+  test('there is a road to a war and home again, unless it was fought at the door', () => {
+    const far = place.cell + 4;
+    const [man] = sent({ cell: far }).men.filter((p) => !p.moves);
+    const s = man.served!;
+    const house = livesAt(man, YEAR - 0.5);
+    expect(roadOf(man, s, false)).toEqual([house, far]);
+    expect(roadOf(man, s, true)).toEqual([far, house]);
+    expect(roadOf(man, { ...s, cell: house }, false)).toBeNull();
+    // A beaten army is left where it was beaten.
+    expect(roadOf(man, { ...s, repelled: true, met: place.cell + 3 }, false)).toEqual([house, place.cell + 3]);
   });
 
   test('some flee when the armies come, though the chronicle says nothing', () => {

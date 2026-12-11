@@ -361,6 +361,20 @@ describe('the atlas interface', () => {
     await until(() => find('.hs-dossier'), 60_000);
     expect(session().near.following?.p.id).toBe(person.id);
     expect(find('.hs-dossier')?.textContent).toContain(person.name);
+
+    // Their road to a war is walked on the map, with time standing still, and then the view goes back to them.
+    const walker = session().near.following!.p;
+    const war = { from: session().near.date - 0.5, until: session().near.date + 2, cell: walker.birthCell + 12, march: walker.birthCell, attacking: true as const };
+    session().march(walker, war, false);
+    await until(() => find('.journey-told small')?.textContent?.includes('About'));
+    expect(find('.journey-told b')?.textContent).toBe(`${walker.name.split(' ')[0]} marches to war`);
+    expect(find('.journey-map .journey-way')).not.toBeNull();
+    expect(find('.hs-dossier')).toBeNull();
+    expect(session().status.pace).toBe('paused');
+    await click('Skip');
+    expect(find('.journey-told')).toBeNull();
+    await until(() => find('.hs-dossier'), 60_000);
+    expect(session().near.following?.p.id).toBe(person.id);
     await key('Escape');
     expect(session().near.following).toBeNull();
     await comeUp();

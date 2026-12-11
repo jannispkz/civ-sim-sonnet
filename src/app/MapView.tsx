@@ -56,6 +56,8 @@ export function MapView({ shell }: { shell: Shell }) {
 
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return;
+    // Taking hold of the map calls off a journey being shown.
+    shell.session?.endJourney(false);
     const [x, y] = at(event);
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     press.current = { x, y, at: performance.now(), moved: false };
@@ -120,6 +122,7 @@ export function MapView({ shell }: { shell: Shell }) {
 
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
+    shell.session?.endJourney(false);
     const [x, y] = at(event);
     // A pinch on a trackpad arrives as a wheel with the control key, in much smaller steps.
     const delta = event.deltaY * (event.deltaMode === 1 ? 33 : 1) * (event.ctrlKey ? 6 : 1);

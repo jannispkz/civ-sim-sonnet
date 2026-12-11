@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { fightDetail, fightsOf, greatTitle, groupWars, placeAt, span, verdict, warBetween, warsOf, type War } from '../src/app/wars.ts';
+import { deadOf, fightDetail, fightsOf, greatTitle, groupWars, placeAt, span, verdict, warBetween, warsOf, type War } from '../src/app/wars.ts';
 import { cellAt } from '../src/shared/grid.ts';
+import { fallenOf } from '../src/shared/war.ts';
 import type { Battle, CityInfo, PolityInfo, WarRecord } from '../src/shared/world.ts';
 
 const polity = (id: number, atWarWith: number[] = []): PolityInfo => ({ id, name: `State ${id}`, hue: id * 40, government: 'kingdom', capital: 0, ruler: 'Ada', founded: 0, population: 1000, areaKm2: 1000, overlord: 0, atWarWith });
@@ -62,6 +63,16 @@ describe('who has the upper hand', () => {
     expect(verdict(war({ taken: [0, 1], ended: 104 })).text).toBe('Old 2 came out ahead: 1 province taken and none given up.');
     expect(verdict(war({ taken: [2, 6], ended: 104 })).text).toBe('Old 2 won: 6 provinces taken to 2.');
     expect(verdict(war({ taken: [4, 3], ended: 104 })).short).toBe('Old 1 came out ahead');
+  });
+
+  test('the dead are soldiers as well as townspeople, so a side that won lost some too', () => {
+    const fought = war({ taken: [2, 0], dead: [0, 900], lost: [300, 700] });
+    expect(fought.sides.map((side) => [side.soldiers, side.dead])).toEqual([[300, 0], [700, 900]]);
+    expect(deadOf([fought])).toBe(1900);
+    // More of the beaten side falls.
+    expect(fallenOf({ men: 1000, foes: 1000 })).toEqual([200, 350]);
+    expect(fallenOf({ men: 1000, foes: 1000, repelled: true })).toEqual([350, 200]);
+    expect(verdict(war({ taken: [1, 1], lost: [4000, 100] })).side).toBe(1);
   });
 
   test('where those are level, by the dead and then by attacks beaten off', () => {

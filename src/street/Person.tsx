@@ -3,7 +3,8 @@ import { formatYear } from '../shared/time.ts';
 import type { ActResult, FateKind } from '../shared/world.ts';
 import { paintFigure } from './art.ts';
 import { clock, illYear, needs } from './day.ts';
-import { ageAt, deadAt, type Life, livesAt, serving, whereAt } from './lives.ts';
+import { ageAt, deadAt, type Life, livesAt, roadOf, serving, whereAt } from './lives.ts';
+import type { Service } from './muster.ts';
 import { Fate, fateLine } from './Fate.tsx';
 import type { Stage } from './stage.ts';
 import { DIED } from './strikes.ts';
@@ -12,7 +13,7 @@ import { careerChange, occupation } from './work.ts';
 import './street.css';
 
 export function Person(
-  { stage, p, at, lapse, choose, close, now, lay }: {
+  { stage, p, at, lapse, choose, close, now, lay, march }: {
     stage: Stage;
     p: Life;
     /** How they are seen in a battle, if they are in one on show. */
@@ -23,6 +24,8 @@ export function Person(
     /** The year history has reached, when a fate would be laid. */
     now: number;
     lay: (p: Life, fate: FateKind) => Promise<ActResult>;
+    /** Shows their road to a war, or home from it. */
+    march?: (service: Service, home: boolean) => void;
   },
 ) {
   const [tab, setTab] = useState('Now');
@@ -38,6 +41,11 @@ export function Person(
   const heirs = heirsOf(family, year);
   const fled = p.moves?.findLast((m) => m.year <= year && m.cell === livesAt(p, year));
   const back = !fled && !!p.served && year >= p.served.until && livesAt(p, year) !== place.cell;
+  /** A way to watch them on the road, where there was one to speak of. */
+  const road = (s: Service | null | undefined, home: boolean) => march && s && roadOf(p, s, home) ? () => march(s, home) : undefined;
+  // Home again after the war they were called to, if they lived to be.
+  const returned = p.served && year >= p.served.until && !deadAt(p, p.served.until) ? road(p.served, true) : undefined;
+  const marching = road(army, false);
   const portrait = (el: HTMLCanvasElement | null) => {
     if (!el) return;
     const c = el.getContext('2d');
@@ -49,7 +57,7 @@ export function Person(
     c.setTransform(2, 0, 0, 2, 16, 34);
     paintFigure(c, p.key % 36, work.tool, 'work', 0, false, p.female, stage.ground.modern, stage.ground.style);
   };
-  const events = [{ date: p.born, text: 'Born into the ' + p.name.split(' ').slice(1).join(' ') + ' household.' }];
+  const events: { date: number; text: string; watch?: () => void }[] = [{ date: p.born, text: 'Born into the ' + p.name.split(' ').slice(1).join(' ') + ' household.' }];
   if (age >= 12 && !p.notable) events.push({ date: p.born + 12, text: 'Began helping with the household’s work.' });
   const change = careerChange(p);
   if (change <= Math.min(year, p.death ?? year) && !p.notable) {
@@ -71,11 +79,11 @@ export function Person(
   }
   for (const s of p.led ?? []) {
     if (s.from > year) continue;
-    events.push({ date: s.from, text: s.attacking ? 'Led an army to war.' : s.repelled ? 'Held the capital when the enemy came.' : 'Saw the capital fall to the enemy.' });
+    events.push({ date: s.from, text: s.attacking ? 'Led an army to war.' : s.repelled ? 'Held the capital when the enemy came.' : 'Saw the capital fall to the enemy.', watch: road(s, false) });
   }
   if (p.served && p.served.from <= year) {
-    events.push({ date: p.served.from, text: p.served.attacking ? 'Called up, and marched off to war.' : 'Called up to fight.' });
-    if (p.served.until <= year && !deadAt(p, p.served.until)) events.push({ date: p.served.until, text: 'Came home from the war.' });
+    events.push({ date: p.served.from, text: p.served.attacking ? 'Called up, and marched off to war.' : 'Called up to fight.', watch: road(p.served, false) });
+    if (p.served.until <= year && !deadAt(p, p.served.until)) events.push({ date: p.served.until, text: 'Came home from the war.', watch: returned });
   }
   for (const k of family) {
     if (k.relation === 'Son' || k.relation === 'Daughter') events.push({ date: k.person.born, text: 'Welcomed ' + k.person.name + ' to the family.' });
@@ -121,6 +129,8 @@ export function Person(
               <h3>{p.name.split(' ')[0]} {at.down ? (dead ? 'fell here' : 'falls here') : dead ? 'fought here' : 'is in the fighting'}</h3>
               <p>{at.line}.</p>
               {!at.down && !dead && p.served && year >= p.served.until && <p>They came home from this war.</p>}
+              {marching && <button class='hs-main-action' onClick={marching}>See the march that brought them</button>}
+              {!at.down && returned && <button class='hs-main-action' onClick={returned}>Walk home with them</button>}
               {at.down && dead && heirs.length > 0 && <button class='hs-main-action' onClick={() => choose(heirs[0])}>Carry on with {heirs[0].name}</button>}
             </>
           )
@@ -155,7 +165,9 @@ export function Person(
               <span class='hs-caption'>{army ? 'Gone to war' : back ? 'Home from the war' : 'Gone from here'}</span>
               <h3>{p.name.split(' ')[0]} {army ? 'is with the army' : back ? 'has gone home' : 'lives elsewhere now'}</h3>
               <p>{army ? 'They are away from home until the army lets them go.' : back ? 'The army has let them go, and they have gone back to their own people.' : fled ? 'They ' + flightWords(fled.why) + ', and live in another district now.' : 'Their life goes on in another district.'}</p>
-              <button class='hs-main-action' onClick={() => choose(p)}>Go there</button>
+              {army && marching && <button class='hs-main-action' onClick={marching}>March with them</button>}
+              {!army && back && returned && <button class='hs-main-action' onClick={returned}>Walk home with them</button>}
+              <button class={(army ? marching : back && returned) ? 'hs-quiet-action' : 'hs-main-action'} onClick={() => choose(p)}>Go there</button>
             </>
           )
           : lapse
@@ -224,7 +236,10 @@ export function Person(
             {events.map((e, i) => (
               <li key={i}>
                 <time>{formatYear(e.date)}</time>
-                <span>{e.text}</span>
+                <span>
+                  {e.text}
+                  {e.watch && <button class='hs-watch' onClick={e.watch}>{e.text.startsWith('Came home') ? 'Watch the way home' : 'Watch the march'}</button>}
+                </span>
               </li>
             ))}
           </ol>

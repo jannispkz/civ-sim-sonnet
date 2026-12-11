@@ -12,9 +12,10 @@ export interface WarSide {
   id: number;
   name: string;
   hue: number;
-  /** Provinces it has taken, attacks it has beaten off, and its own people killed. */
+  /** Provinces it has taken, attacks it has beaten off, its soldiers who fell and its townspeople killed. */
   taken: number;
   held: number;
+  soldiers: number;
   dead: number;
 }
 
@@ -45,7 +46,7 @@ export function warsOf(snapshot: Warring): War[] {
     const side = (i: 0 | 1): WarSide => {
       // A war still on goes by what the map calls its states now; an old one by what they were called then.
       const state = ongoing ? states.get(record.sides[i]) : undefined;
-      return { id: record.sides[i], name: state?.name ?? record.names[i], hue: state?.hue ?? record.hues[i], taken: record.taken?.[i] ?? 0, held: record.held?.[i] ?? 0, dead: record.dead?.[i] ?? 0 };
+      return { id: record.sides[i], name: state?.name ?? record.names[i], hue: state?.hue ?? record.hues[i], taken: record.taken?.[i] ?? 0, held: record.held?.[i] ?? 0, soldiers: record.lost?.[i] ?? 0, dead: record.dead?.[i] ?? 0 };
     };
     return { id: record.id, sides: [side(0), side(1)], recorded: true, began: record.began, ended: record.ended, cell: record.cell ?? -1, great: record.great };
   });
@@ -55,7 +56,7 @@ export function warsOf(snapshot: Warring): War[] {
       const key = pair(state.id, id);
       if (!foe || fought.has(key)) continue;
       fought.add(key);
-      const side = (of: typeof state): WarSide => ({ id: of.id, name: of.name, hue: of.hue, taken: 0, held: 0, dead: 0 });
+      const side = (of: typeof state): WarSide => ({ id: of.id, name: of.name, hue: of.hue, taken: 0, held: 0, soldiers: 0, dead: 0 });
       const [low, high] = state.id < foe.id ? [state, foe] : [foe, state];
       // Told apart by its two states, so that it keeps its place from one snapshot to the next.
       wars.push({ id: -(low.id * 100_000 + high.id), sides: [side(low), side(high)], recorded: false, cell: -1 });
@@ -102,7 +103,8 @@ export function groupWars(wars: readonly War[]): { fought: WarGroup[]; over: War
 /** The names the chronicle gives them. */
 export const greatTitle = (great: number): string => (great === 1 ? 'The Great War' : great === 2 ? 'The Second Great War' : `Great War number ${great}`);
 
-export const deadOf = (wars: readonly War[]): number => wars.reduce((sum, war) => sum + war.sides[0].dead + war.sides[1].dead, 0);
+const lossOf = (side: WarSide): number => side.soldiers + side.dead;
+export const deadOf = (wars: readonly War[]): number => wars.reduce((sum, war) => sum + lossOf(war.sides[0]) + lossOf(war.sides[1]), 0);
 
 function lasted(years: number): string {
   if (years < 1) return 'less than a year';
@@ -150,7 +152,8 @@ export function verdict(war: War): Verdict {
     return { side: null, short: over ? 'Nothing changed hands' : 'Neither ahead', text };
   }
   const level = `${provinces(a.taken)} each`;
-  const fewer = a.dead === b.dead || Math.max(a.dead, b.dead) < 1.25 * Math.min(a.dead, b.dead) ? null : a.dead < b.dead ? 0 : 1;
+  const [lostA, lostB] = [lossOf(a), lossOf(b)];
+  const fewer = lostA === lostB || Math.max(lostA, lostB) < 1.25 * Math.min(lostA, lostB) ? null : lostA < lostB ? 0 : 1;
   const side = fewer ?? (a.held === b.held ? null : a.held > b.held ? 0 : 1);
   if (side === null) return { side, short: over ? 'Ended even' : 'Neither ahead', text: over ? `It ended even: ${level}.` : `Neither side is ahead: ${level}.` };
   const name = war.sides[side].name;

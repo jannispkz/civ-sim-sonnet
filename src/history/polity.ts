@@ -7,7 +7,7 @@
 import { Biome, Flag } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
-import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf } from '../shared/war.ts';
+import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, fallenOf } from '../shared/war.ts';
 import type { Battle, Government, WarRecord } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
@@ -534,7 +534,18 @@ function repulse(w: World, p: number, q: number, attacker: Polity, defender: Pol
   const battle = record(w, p, q, attacker, defender, attacker.id, 0);
   battle.repelled = true;
   const log = battle.war === undefined ? undefined : s.warLog?.find((entry) => entry.id === battle.war);
-  if (log) log.held[log.sides[0] === defender.id ? 0 : 1]++;
+  if (!log) return;
+  const side = log.sides[0] === defender.id ? 0 : 1;
+  log.held[side]++;
+  countFallen(log, battle, 1 - side);
+}
+
+/** Adds the soldiers who fell in a battle to the record of its war. `side` is the attackers'. */
+function countFallen(log: WarRecord, battle: Battle, side: number): void {
+  const [attackers, defenders] = fallenOf(battle);
+  const lost = (log.lost ??= [0, 0]);
+  lost[side] += attackers;
+  lost[1 - side] += defenders;
 }
 
 function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity, loser: Polity, days: number): void {
@@ -553,6 +564,7 @@ function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity,
     const side = log.sides[0] === winner.id ? 0 : 1;
     log.taken[side]++;
     log.dead[1 - side] += Math.round(dead);
+    countFallen(log, battle, side);
   }
   if (battle.war === undefined && war) battle.war = war.id;
   if (city && w.roll(SALT_SACK, q) < 0.35) {
@@ -751,7 +763,8 @@ function wars(w: World, dt: number): void {
       let dead = 0;
       for (const other of s.wars.slice()) {
         if (other.conflict !== war.conflict) continue;
-        dead += other.deaths;
+        const lost = s.warLog?.find((entry) => entry.id === other.id)?.lost;
+        dead += other.deaths + (lost ? lost[0] + lost[1] : 0);
         if (other !== war) endWar(w, other);
       }
       endWar(w, war);
