@@ -240,12 +240,6 @@ export class StreetRegister implements Register {
           changed = true;
         }
         // The history forgets old battles; whoever was there stays having been there.
-        const served = p.served && p.served.from < families.recorded ? p.served : families.calledUp(p.notable);
-        if (JSON.stringify(served) !== JSON.stringify(p.served)) {
-          if (served) p.served = served;
-          else delete p.served;
-          changed = true;
-        }
         const led = [...(p.led ?? []).filter((s) => s.from < families.recorded), ...families.led(p.notable.id)];
         if (JSON.stringify(led) !== JSON.stringify(p.led ?? [])) {
           if (led.length) p.led = led;
@@ -348,8 +342,12 @@ export class StreetRegister implements Register {
     const entry = this.people.get('notable.' + n.id);
     if (entry) {
       entry.p.notable = n;
-      entry.p.death = n.died === -1 ? null : n.died;
+      entry.p.death = n.fell ?? (n.died === -1 ? null : n.died);
       entry.p.adultCell = n.cell;
+      if (n.served) entry.p.served = n.served;
+      else delete entry.p.served;
+      if (n.fell !== undefined) entry.p.struck = 'battle';
+      else if (entry.p.struck === 'battle') delete entry.p.struck;
       this.index(entry);
     }
   }
@@ -362,7 +360,7 @@ export class StreetRegister implements Register {
     let news = false;
     for (const n of records) {
       const p = this.people.get('notable.' + n.id)?.p;
-      if (!p || (p.death === (n.died === -1 ? null : n.died) && p.notable?.cell === n.cell)) continue;
+      if (!p || (p.death === (n.fell ?? (n.died === -1 ? null : n.died)) && p.notable?.cell === n.cell && p.served?.from === n.served?.from)) continue;
       this.updateNotable(n);
       news = true;
     }

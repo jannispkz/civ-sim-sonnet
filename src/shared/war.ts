@@ -1,10 +1,12 @@
 /**
  * The history's wars as someone watching them sees them. The engine writes down every province an
  * army takes (`WorldSnapshot.battles`); the map, the town up close, the sound and the lives all read
- * that record through here, so that they agree. Nothing here can change history.
+ * that record through here, so that they agree. The engine asks here too who is called to a battle
+ * and who falls in it, so that those it names fare as their neighbours do.
  */
 import { CELL_DEGREES, cellIndex, cellLat, cellLon, cellX, cellY, distanceKm } from './grid.ts';
-import type { Battle, Technique, WorldSnapshot } from './world.ts';
+import { roll } from './rng.ts';
+import type { Battle, Service, Technique, WorldSnapshot } from './world.ts';
 
 /** Years of battles the engine keeps: longer than anyone now alive can remember. */
 export const BATTLE_MEMORY = 150;
@@ -35,6 +37,43 @@ export const fallenOf = (b: Pick<Battle, 'men' | 'foes' | 'repelled'>): [attacke
   Math.round((b.men ?? 0) * (b.repelled ? FELL : FELL_WON)),
   Math.round((b.foes ?? 0) * (b.repelled ? FELL_WON : FELL)),
 ];
+
+/** How near a battle, or the place its army set out from, men are called up. */
+export const CALL_KM = 90;
+/** The ages that are called, and the share of them who go to any one battle. */
+export const CALL_AGES = [17, 40] as const;
+export const CALLED = 0.2;
+
+/** The call to the army of one attack. */
+export const serviceFor = (b: Battle, until: number, attacking: boolean): Service => ({
+  from: b.year,
+  until,
+  cell: b.cell,
+  march: b.from,
+  ...(b.met === undefined ? null : { met: b.met }),
+  ...(attacking ? { attacking } : null),
+  ...(b.repelled ? { repelled: true as const } : null),
+});
+
+/** The call to one battle, if it comes to a man living at a cell. `key` is the number his luck goes by. */
+export function calledTo(key: number, born: number, cell: number, b: Battle): Service | undefined {
+  const age = b.year - born;
+  if (age < CALL_AGES[0] || age >= CALL_AGES[1]) return;
+  const km = cell === b.cell ? 0 : distanceKm(cell, b.cell);
+  if (km > CALL_KM && distanceKm(cell, b.from) > CALL_KM) return;
+  const stamp = Math.round(b.year * 16);
+  if (roll(key, stamp, b.cell, 82) >= CALLED) return;
+  // Whoever lived nearer to where the army set out than to what it came for marched with it.
+  return serviceFor(b, b.year + 1 + 2 * roll(key, stamp, b.cell, 83), km > 0 && distanceKm(cell, b.from) < km);
+}
+
+/** When a man called to a battle falls in it, if he does. */
+export function fallsAt(key: number, b: Battle, served: Service): number | undefined {
+  const stamp = Math.round(b.year * 16);
+  if (roll(key, stamp, b.cell, 84) >= (!!served.attacking === !!b.repelled ? FELL : FELL_WON)) return;
+  // Within weeks: it is in this battle that he falls, as whoever watches it sees.
+  return b.year + 0.02 + roll(key, stamp, b.cell, 85) * 0.1;
+}
 
 /** The skills that decide what an army looks like. */
 export const ARMS_TECHNIQUES = ['iron', 'gunpowder', 'factories', 'automobile', 'robotics'] as const satisfies readonly Technique[];

@@ -101,13 +101,17 @@ come through. Those who come through walk home when the army lets them go. Click
 who it is: a real person of that side, with a family and a life, who fared as that soldier does.
 Click a commander for the ruler who led. A ruler who took the field has it in their story, and is
 away from the capital while they are gone. Others whose names history keeps (inventors, scholars,
-prophets, founders and explorers) are called up like their neighbours, though history alone says when
-they die.
+prophets, founders and explorers) are called up like their neighbours and can fall like them, and the
+chronicle says so. There are few such people, so it is a rare thing, and one whose life you have
+lengthened comes through.
 
-Watch them on the road as well. **March with them**, **Walk home with them** and the buttons beside
-those lines in their story draw the map back and walk them along the way they would have taken, over
-land and by sea, with how far it is and how long it takes on foot, by train or by lorry. History
-waits while they walk; **Skip** goes straight to them, and taking hold of the map calls it off.
+Watch them on the road as well. The first time you go to someone who has left for a war, or has just
+come home from one, the map draws back and walks them along the way they would have taken, over land
+and by sea, with how far it is and how long it takes on foot, by train or by lorry. Those who march
+with the attackers join the army where it set out and follow the line of its arrow. **March with
+them**, **Walk home with them** and the buttons beside those lines in their story show the road again.
+History waits while they walk; **Skip** goes straight to them, and taking hold of the map calls it
+off.
 
 Your fire, meteors, supervolcanoes, earthquakes and floods kill ordinary people too, at about the
 odds the history applies to their district: almost everyone in a smitten town, far fewer in an
@@ -220,8 +224,9 @@ side the provinces it has taken, the attacks it has beaten off, its soldiers los
 killed; and who has the upper hand, or won. That is judged by provinces taken; where those are level,
 by who lost fewer people, then by who beat off more attacks. Civilians are those history killed in
 the land taken; soldiers are counted from the armies on record, a fifth of the side that came through
-a battle and rather more than a third of the side that was beaten. Their count is for telling: the
-world's population loses only the civilians. The wars of one great war stand together under
+a battle and rather more than a third of the side that was beaten (no battle takes more than a
+twentieth of a state's people). Both come off the world's population, the soldiers from every
+province of the state that sent them. The wars of one great war stand together under
 its name. A war's battles are listed newest first, with who attacked where, whether it was taken,
 whether the armies met on the way and how many they were: click one to go to the town, or **Field
 fight** or **Sea fight** to go where they met. Click a side for its card; the enemies on a state's

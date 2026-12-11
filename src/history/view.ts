@@ -604,7 +604,7 @@ export function somewhere(w: World, salt: number): number {
 
 /** What the page may know of a notable: everything but the day they are going to die. */
 export function publicNotable(n: NotableRecord): Notable {
-  return { id: n.id, name: n.name, female: n.female, role: n.role, born: n.born, died: n.died, cell: n.cell, polity: n.polity, deed: n.deed };
+  return { id: n.id, name: n.name, female: n.female, role: n.role, born: n.born, died: n.died, cell: n.cell, polity: n.polity, deed: n.deed, ...(n.served ? { served: { ...n.served } } : null), ...(n.fell === undefined ? null : { fell: n.fell }) };
 }
 
 /** One notable by number, alive or dead, or null if there is none. */

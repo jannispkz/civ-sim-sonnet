@@ -375,6 +375,18 @@ describe('the atlas interface', () => {
     expect(find('.journey-told')).toBeNull();
     await until(() => find('.hs-dossier'), 60_000);
     expect(session().near.following?.p.id).toBe(person.id);
+
+    // Going to someone who has left for a war shows their road first, by itself, and only once.
+    const kept = (session().register as unknown as { get(id: string): { served?: typeof war } }).get(person.id);
+    kept.served = { ...war, from: session().status.year - 0.25 };
+    session().seek(person.id);
+    expect(session().journey?.home).toBe(false);
+    session().endJourney(true);
+    await until(() => session().near.following?.p.id === person.id, 60_000);
+    session().seek(person.id);
+    expect(session().journey).toBeNull();
+    delete kept.served;
+    await until(() => find('.hs-dossier'), 60_000);
     await key('Escape');
     expect(session().near.following).toBeNull();
     await comeUp();

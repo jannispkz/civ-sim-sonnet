@@ -6,8 +6,9 @@
  */
 import { Biome, Flag } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
+import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
-import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, fallenOf } from '../shared/war.ts';
+import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
 import type { Battle, Government, WarRecord } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
@@ -523,7 +524,7 @@ function meeting(w: World, from: number, to: number, inField: boolean): number |
   return inField && open !== to && open !== from ? open : undefined;
 }
 
-/** An attack beaten off. History killed nobody and moved no border; it is written down to be watched. */
+/** An attack beaten off. No border moves, but the soldiers who fell are dead. */
 function repulse(w: World, p: number, q: number, attacker: Polity, defender: Polity): void {
   const s = w.s;
   const city = w.cityOf(q);
@@ -533,16 +534,58 @@ function repulse(w: World, p: number, q: number, attacker: Polity, defender: Pol
   for (let i = battles.length - 1; i >= 0 && battles[i].year === s.year; i--) if (battles[i].cell === cell) return;
   const battle = record(w, p, q, attacker, defender, attacker.id, 0);
   battle.repelled = true;
+  const fallen = bury(w, battle, attacker, defender);
+  callNotables(w, battle, q);
   const log = battle.war === undefined ? undefined : s.warLog?.find((entry) => entry.id === battle.war);
   if (!log) return;
   const side = log.sides[0] === defender.id ? 0 : 1;
   log.held[side]++;
-  countFallen(log, battle, 1 - side);
+  countFallen(log, fallen, 1 - side);
+}
+
+/** The most of a state's people that one battle can take. */
+const WORST_LOSS = 0.05;
+
+/**
+ * Takes the soldiers who fell from the people of the states that sent them, a little from every
+ * province. Gives back how many died, the attackers' first.
+ */
+export function bury(w: World, battle: Battle, attacker: Polity, defender: Polity): [number, number] {
+  const [attackers, defenders] = fallenOf(battle);
+  const shares = [Math.min(WORST_LOSS, attackers / Math.max(1, attacker.pop)), Math.min(WORST_LOSS, defenders / Math.max(1, defender.pop))];
+  const dead: [number, number] = [0, 0];
+  for (let p = 0; p < w.geo.P; p++) {
+    const side = w.owner[p] === attacker.id ? 0 : w.owner[p] === defender.id ? 1 : -1;
+    if (side !== -1) dead[side] += strike(w, p, shares[side]);
+  }
+  attacker.pop -= dead[0];
+  defender.pop -= dead[1];
+  return [Math.round(dead[0]), Math.round(dead[1])];
+}
+
+/** Calls those of note who live near a battle, as it would their neighbours; some do not come home. */
+export function callNotables(w: World, battle: Battle, q: number): void {
+  const s = w.s;
+  const seed = hashString(s.seed);
+  for (const id of s.living) {
+    const n = s.notables[id - 1];
+    // Rulers and generals go to war in their own way, and nobody goes twice.
+    if (n.female || n.served || n.role === 'ruler' || n.role === 'general') continue;
+    const key = mix(seed, n.id);
+    const served = calledTo(key, n.born, n.cell, battle);
+    if (!served) continue;
+    n.served = served;
+    const fell = fallsAt(key, battle, served);
+    // A life the user lengthened is not cut short on the field.
+    if (fell === undefined || fell >= n.dies || n.granted) continue;
+    n.fell = fell;
+    n.dies = fell;
+    w.log('person', 2, `${n.name} falls in the fighting for ${w.placeName(q)}.`, battle.cell);
+  }
 }
 
 /** Adds the soldiers who fell in a battle to the record of its war. `side` is the attackers'. */
-function countFallen(log: WarRecord, battle: Battle, side: number): void {
-  const [attackers, defenders] = fallenOf(battle);
+function countFallen(log: WarRecord, [attackers, defenders]: [number, number], side: number): void {
   const lost = (log.lost ??= [0, 0]);
   lost[side] += attackers;
   lost[1 - side] += defenders;
@@ -555,6 +598,8 @@ function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity,
   const share = (industrial ? 0.07 : uses(w, winner, T.gunpowder) ? 0.045 : 0.03) * (war && war.conflict ? 1.5 : 1);
   // Written before anything changes hands, so that the armies are counted as they marched.
   const battle = record(w, p, q, winner, loser, holder.id, share);
+  const fallen = bury(w, battle, winner, loser);
+  callNotables(w, battle, q);
   const dead = strike(w, q, share);
   w.warUntil[q] = s.year + 3;
   w.unrest[q] = 1;
@@ -564,7 +609,7 @@ function conquer(w: World, p: number, q: number, holder: Polity, winner: Polity,
     const side = log.sides[0] === winner.id ? 0 : 1;
     log.taken[side]++;
     log.dead[1 - side] += Math.round(dead);
-    countFallen(log, battle, side);
+    countFallen(log, fallen, side);
   }
   if (battle.war === undefined && war) battle.war = war.id;
   if (city && w.roll(SALT_SACK, q) < 0.35) {

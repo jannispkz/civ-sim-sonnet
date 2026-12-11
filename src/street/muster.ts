@@ -5,39 +5,11 @@
  * throw of the dice, so the same record always takes the same people.
  */
 import { distanceKm } from '../shared/grid.ts';
-import type { Battle } from '../shared/world.ts';
+import { serviceFor } from '../shared/war.ts';
+import type { Battle, Service } from '../shared/world.ts';
 
-/** One call to arms: when, until when, and the war it was to. */
-export interface Service {
-  from: number;
-  until: number;
-  /** The place the fighting was for. */
-  cell: number;
-  /** Where the attacking army set out from, and where the armies met on the way, if they did. */
-  march?: number;
-  met?: number;
-  /** They went with the attackers, rather than standing against them. */
-  attacking?: true;
-  /** The attackers were driven off. */
-  repelled?: true;
-}
+export type { Service };
 
-/** The call to the army of one attack. */
-export const serviceFor = (b: Battle, until: number, attacking: boolean): Service => ({
-  from: b.year,
-  until,
-  cell: b.cell,
-  march: b.from,
-  ...(b.met === undefined ? null : { met: b.met }),
-  ...(attacking ? { attacking } : null),
-  ...(b.repelled ? { repelled: true as const } : null),
-});
-
-/** How near a battle, or the place its army set out from, men are called up. */
-export const CALL_KM = 90;
-/** The ages that are called, and the share of them who go to any one battle. */
-export const CALL_AGES = [17, 40] as const;
-export const CALLED = 0.2;
 /** The part of the history's dead who were caught where they lived; soldiers make up the rest. */
 export const CAUGHT = 0.6;
 /** Beyond this from where a family began, no battle reaches any of them: flight takes them no further. */

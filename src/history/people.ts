@@ -74,6 +74,7 @@ export function perish(w: World, id: number): void {
   if (!record || record.died !== -1) return;
   record.dies = s.year;
   record.died = deathYear(s.year);
+  record.fell = undefined;
   s.living = s.living.filter((other) => other !== id);
 }
 
@@ -99,6 +100,7 @@ export function lengthen(w: World, id: number, years: number, oldest: number): n
   const added = later - record.dies;
   record.dies = later;
   record.granted = added;
+  record.fell = undefined;
   const pol = reign(w, record);
   if (pol) pol.rulerDies = Math.max(pol.rulerDies, later);
   return added;

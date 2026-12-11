@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { createEngine } from '../src/history/engine.ts';
 import { Flag } from '../src/shared/earth.ts';
+import { serviceFor } from '../src/shared/war.ts';
 import type { ActRecord, Battle, ChronicleEvent, PlaceContext } from '../src/shared/world.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { type Trouble, troublesOf } from '../src/street/flight.ts';
@@ -474,27 +475,30 @@ describe('war takes people', () => {
     expect(book.get(ruler.id)!.led).toBeUndefined();
   });
 
-  test('someone of note who commands nothing is called up like their neighbours, and never falls', () => {
-    const battles = Array.from({ length: 14 }, (_, i) => battle(YEAR + i * 0.5, 0));
-    const f = at(battles);
-    const scholar = (id: number, more = {}) => ({ id, name: 'Ur Ada', female: false, role: 'scholar' as const, born: YEAR - 22, died: -1, cell: place.cell, polity: 1, deed: '', ...more });
-    const ids = Array.from({ length: 30 }, (_, i) => i + 1);
-    const gone = ids.map((id) => f.notable(scholar(id), culture)).filter((p) => p.served);
-    expect(gone.length).toBeGreaterThan(20);
-    expect(gone.every((p) => !p.struck && p.death === null)).toBe(true);
-    // Women, rulers and those who died before it came are not called.
-    for (const more of [{ female: true }, { role: 'ruler' as const }, { died: YEAR - 1 }]) expect(ids.some((id) => f.notable(scholar(id, more), culture).served)).toBe(false);
+  test('what history says of someone of note at war is what their life shows', () => {
+    const scholar = { id: 5, name: 'Ur Ada', female: false, role: 'scholar' as const, born: YEAR - 22, died: -1, cell: place.cell, polity: 1, deed: '' };
+    const served = serviceFor(battle(YEAR), YEAR + 2, false);
+    const fell = YEAR + 0.05;
+    const f = at([battle(YEAR)]);
+    expect(f.notable(scholar, culture).served).toBeUndefined();
+    expect(f.notable({ ...scholar, served }, culture)).toMatchObject({ served, death: null });
+    expect(f.notable({ ...scholar, served, fell }, culture)).toMatchObject({ struck: 'battle', death: fell });
 
-    const one = gone[0];
     const book = new StreetRegister(place.seed);
-    book.remember(at([]).notable(one.notable!, culture), at([]), place);
-    alignRegister(book, earth, [], [], battles);
-    expect(book.get(one.id)!.served).toEqual(one.served);
-    expect(new StreetRegister(place.seed, book.serialize()).get(one.id)!.served).toEqual(one.served);
-    book.asOf(one.served!.from + 0.1);
+    const id = f.notable(scholar, culture).id;
+    book.remember(f.notable(scholar, culture), f, place);
+    book.hear([{ ...scholar, served }]);
+    expect(book.get(id)!.served).toEqual(served);
+    expect(new StreetRegister(place.seed, book.serialize()).get(id)!.served).toEqual(served);
+    book.asOf(YEAR + 0.5);
     expect(book.followed()[0].note.startsWith('Soldier, ')).toBe(true);
-    alignRegister(book, earth, [], [], [battle(NOW - 100)]);
-    expect(book.get(one.id)!.served).toBeUndefined();
+    book.hear([{ ...scholar, served, fell, died: YEAR }]);
+    expect(book.get(id)).toMatchObject({ struck: 'battle', death: fell });
+    // In a world from before the war none of it has happened.
+    book.hear([scholar]);
+    expect(book.get(id)!.served).toBeUndefined();
+    expect(book.get(id)!.struck).toBeUndefined();
+    expect(book.get(id)!.death).toBeNull();
   });
 
   test('there is a road to a war and home again, unless it was fought at the door', () => {

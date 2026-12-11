@@ -1,11 +1,11 @@
 /** The followed person's road to a war, or home from it, walked on the map before the view goes to them. */
 import { useRef } from 'preact/hooks';
 import { wrapLon } from '../atlas/camera.ts';
-import { Router } from '../atlas/route.ts';
+import { Router, type Way } from '../atlas/route.ts';
 import { Flag } from '../shared/earth.ts';
 import { cellAt } from '../shared/grid.ts';
 import { useMountEffect, useStore } from './hooks.ts';
-import { along, framing, measure, travel, walkSeconds, type Journey, type Road } from './journey.ts';
+import { along, framing, joined, measure, travel, walkSeconds, type Journey, type Road } from './journey.ts';
 import type { Session } from './session.ts';
 import { APPEAR } from './wiring.ts';
 
@@ -65,9 +65,11 @@ function Walk({ session, journey }: { session: Session; journey: Journey }) {
       const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
       last = now;
       if (!road) {
-        if (!router.way(journey.stops, journey.arms)) router.work(8);
-        const way = router.way(journey.stops, journey.arms);
-        if (!way) return;
+        const find = () => journey.legs.map((leg) => router.way(leg, journey.arms));
+        if (find().includes(undefined)) router.work(8);
+        const ways = find();
+        if (ways.includes(undefined)) return;
+        const way = joined(ways as Way[], journey.home);
         road = measure(way);
         const view = framing(way, camera.width, camera.height, camera.inset, APPEAR * 0.75, camera.minScale);
         camera.flyTo(view.lon, view.lat, view.scale, 1.2);

@@ -1,6 +1,6 @@
 /** The road to a war and home again as the map shows it: how far, how long, and where along it. */
 import { describe, expect, test } from 'bun:test';
-import { along, framing, measure, travel, walkSeconds } from '../src/app/journey.ts';
+import { along, framing, joined, measure, travel, walkSeconds } from '../src/app/journey.ts';
 
 // Two degrees east along the equator, then one north, the last stretch over water.
 const way = [10, 0, 0, 12, 0, 0, 12, 1, 1];
@@ -24,6 +24,13 @@ describe('a journey on the map', () => {
     expect(travel(2400, 0, 'bronze')).toBe('About 2,400 km, some 4 months on foot.');
     expect(walkSeconds(20)).toBeLessThan(walkSeconds(900));
     expect(walkSeconds(40_000)).toBe(13);
+  });
+
+  test('is walked in parts as one, and back again, and carries on round the planet', () => {
+    const on = [-348, 1, 0, -347, 1, 0];
+    expect(joined([way, on], false)).toEqual([...way, 12, 1, 0, 13, 1, 0]);
+    expect(joined([way, on], true).slice(0, 6)).toEqual([13, 1, 0, 12, 1, 0]);
+    expect(joined([way], false)).toEqual(way);
   });
 
   test('is framed whole, short of where the towns are drawn', () => {

@@ -440,15 +440,21 @@ export class Session {
   /** Someone on the road to a war or home from it, shown on the map before the view goes to them. */
   journey: Journey | null = null;
 
+  /** The roads to war and home that have been shown, so that each plays by itself only once. */
+  private readonly shownRoads = new Set<string>();
+
   /** Shows someone's road to a war, or home from it, with time standing still, and then goes to them. */
   march(p: Parameters<NearView['roadOf']>[0], service: Parameters<NearView['roadOf']>[1], home: boolean): void {
-    const stops = this.replay ? null : this.near.roadOf(p, service, home);
-    if (!stops) return;
+    const legs = this.replay ? null : this.near.roadOf(p, service, home);
+    if (!legs) return;
     this.setOut();
+    this.shownRoads.add(`${p.id}:${service.from}:${home}`);
     const named = (cell: number): string => this.cityAt(cell)?.name ?? '';
     const fought = this.shown.battles?.find((b) => b.year === service.from && b.cell === service.cell);
     const arms = fought?.arms ?? (service.from >= 1920 ? 'motor' : service.from >= 1840 ? 'rifle' : 'iron');
-    this.journey = { serial: ++this.salt, id: p.id, name: p.name.split(' ')[0], home, stops, arms, from: named(stops[0].cell), to: named(stops[stops.length - 1].cell) };
+    const house = named(legs[0][0].cell);
+    const post = named(legs[legs.length - 1].at(-1)!.cell);
+    this.journey = { serial: ++this.salt, id: p.id, name: p.name.split(' ')[0], home, legs, arms, from: home ? post : house, to: home ? house : post };
     this.near.leave(p);
     this.ui.emit();
   }
@@ -1072,6 +1078,12 @@ export class Session {
   seek(id: string): void {
     // Someone this world does not know cannot be visited, and nothing is held for it.
     if (!this.register.followed().some((p) => p.id === id) && this.near.following?.p.id !== id) return;
+    // The first time one goes to someone who has left for a war, or just come back, their road is shown.
+    const road = this.replay ? null : this.near.newRoad(id);
+    if (road && !this.shownRoads.has(`${id}:${road.service.from}:${road.home}`)) {
+      this.march(road.p, road.service, road.home);
+      if (this.journey) return;
+    }
     this.setOut();
     void this.near.seek(id);
   }

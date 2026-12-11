@@ -6,7 +6,7 @@
 import type { Earth } from '../shared/earth.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
-import type { ActRecord, Battle, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole } from '../shared/world.ts';
+import type { ActRecord, Battle, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service } from '../shared/world.ts';
 import type { Future } from './future.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
@@ -182,6 +182,9 @@ export interface NotableRecord {
   reprieve?: number;
   /** Years the user added to their life (see `lengthen`). */
   granted?: number;
+  /** The war they were called to, and the moment they fell in it, if they did (see `callNotables`). */
+  served?: Service;
+  fell?: number;
 }
 
 /** A great person the user sent: who, where, and what has come of it. */

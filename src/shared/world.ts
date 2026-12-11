@@ -352,6 +352,25 @@ export interface Notable {
   cell: number;
   polity: number;
   deed: string;
+  /** The war they were called to, if one was ever fought near them. */
+  served?: Service;
+  /** The moment they fell in it, if they did. */
+  fell?: number;
+}
+
+/** One call to arms: when, until when, and the war it was to. */
+export interface Service {
+  from: number;
+  until: number;
+  /** The place the fighting was for. */
+  cell: number;
+  /** Where the attacking army set out from, and where the armies met on the way, if they did. */
+  march?: number;
+  met?: number;
+  /** They went with the attackers, rather than standing against them. */
+  attacking?: true;
+  /** The attackers were driven off. */
+  repelled?: true;
 }
 
 export interface WorldStats {

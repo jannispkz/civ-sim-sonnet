@@ -13,8 +13,8 @@ export interface Journey {
   id: string;
   name: string;
   home: boolean;
-  /** The places passed through, in order. */
-  stops: Place[];
+  /** The places passed through, from the house outward, in parts each walked as one. */
+  legs: Place[][];
   arms: Arms;
   from: string;
   to: string;
@@ -23,6 +23,20 @@ export interface Journey {
 }
 
 const KM_PER_DEGREE = 111.2;
+
+/** Ways walked one after the other, as one, turned about for the way back. */
+export function joined(ways: readonly Way[], back: boolean): Way {
+  const out: number[] = [];
+  for (const way of ways) {
+    // Each way goes round the planet on its own: this one carries on from where the last ended.
+    const turn = out.length ? Math.round((out[out.length - 3] - way[0]) / 360) * 360 : 0;
+    for (let i = 0; i < way.length; i += 3) out.push(way[i] + turn, way[i + 1], way[i + 2]);
+  }
+  if (!back) return out;
+  const turned: number[] = [];
+  for (let i = out.length - 3; i >= 0; i -= 3) turned.push(out[i], out[i + 1], out[i + 2]);
+  return turned;
+}
 
 /** A way with the distance to each of its points, in all, and over water. */
 export interface Road {

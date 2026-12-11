@@ -3,10 +3,10 @@ import { AROUND, cellIndex, cellX, cellY, distanceKm } from '../shared/grid.ts';
 import { familyName, personName } from '../shared/names.ts';
 import { hashString, mix, Rng, roll } from '../shared/rng.ts';
 import { CHILDBEARING_LAST, EARLY_DEATH_SOONEST, EARLY_DEATH_WITHIN, EXTRA_CHILDREN, FATES, LONG_LIFE_CAP, LONG_LIFE_JITTER, LONG_LIFE_YEARS } from '../shared/acts.ts';
-import { ASSAULT_KM, FELL, FELL_WON } from '../shared/war.ts';
+import { ASSAULT_KM, calledTo, fallsAt } from '../shared/war.ts';
 import type { Act, ActRecord, Battle, ChronicleEvent, CultureInfo, FateMark, Notable, PlaceContext } from '../shared/world.ts';
 import { Exodus, type Move, RINGS, troublesOf } from './flight.ts';
-import { CALL_AGES, CALL_KM, CALLED, CAUGHT, Muster, type Service, serviceFor } from './muster.ts';
+import { CAUGHT, Muster, type Service } from './muster.ts';
 import { type Cause, type Strike, strikesOf } from './strikes.ts';
 
 export interface Identity {
@@ -405,40 +405,12 @@ export class Families {
         return { ...life, death: b.year, held: life.held.filter((m) => m.year < b.year), struck: 'war', served };
       }
       if (!male || served) continue;
-      served = this.calledTo(life.key, life.born, cell, b);
+      served = calledTo(life.key, life.born, cell, b);
       if (!served) continue;
-      if (roll(life.key, stamp, b.cell, 84) >= (!!served.attacking === !!b.repelled ? FELL : FELL_WON)) continue;
-      // Within weeks: it is in this battle that they fall, as whoever watches it sees.
-      const fell = b.year + 0.02 + roll(life.key, stamp, b.cell, 85) * 0.1;
-      if (fell < life.death) return { ...life, death: fell, held: life.held.filter((m) => m.year < fell), struck: 'battle', served };
+      const fell = fallsAt(life.key, b, served);
+      if (fell !== undefined && fell < life.death) return { ...life, death: fell, held: life.held.filter((m) => m.year < fell), struck: 'battle', served };
     }
     return served ? { ...life, served } : life;
-  }
-
-  /** The call to one battle, if it comes to a man living at a cell. */
-  private calledTo(key: number, born: number, cell: number, b: Battle): Service | undefined {
-    const age = b.year - born;
-    if (age < CALL_AGES[0] || age >= CALL_AGES[1]) return;
-    const km = cell === b.cell ? 0 : distanceKm(cell, b.cell);
-    if (km > CALL_KM && distanceKm(cell, b.from) > CALL_KM) return;
-    const stamp = Math.round(b.year * 16);
-    if (roll(key, stamp, b.cell, 82) >= CALLED) return;
-    // Whoever lived nearer to where the army set out than to what it came for marched with it.
-    return serviceFor(b, b.year + 1 + 2 * roll(key, stamp, b.cell, 83), km > 0 && distanceKm(cell, b.from) < km);
-  }
-
-  /**
-   * The call to someone of note who commands nothing: it comes to them as to their neighbours. The
-   * history says when they die, so none of them falls.
-   */
-  calledUp(n: Notable): Service | undefined {
-    if (n.female || n.role === 'ruler' || n.role === 'general') return;
-    const key = mix(this.seed, n.id);
-    for (const b of this.muster.near(n.cell)) {
-      if (n.died !== -1 && b.year >= n.died) break;
-      const served = this.calledTo(key, n.born, n.cell, b);
-      if (served) return served;
-    }
   }
 
   /** A life cut short by the first of the user's strikes to take it, wherever they were then. */
@@ -512,7 +484,7 @@ export class Families {
       name: n.name,
       female: n.female,
       born: n.born,
-      death: n.died === -1 ? null : n.died,
+      death: n.fell ?? (n.died === -1 ? null : n.died),
       birthCell: n.cell,
       adultCell: n.cell,
       notable: n,
@@ -523,8 +495,9 @@ export class Families {
     delete life.served;
     const led = this.muster.led(n.id);
     if (led.length) life.led = led;
-    const served = this.calledUp(n);
-    if (served) life.served = served;
+    // Whether they were called to a war, and whether they came home, is the engine's to say too.
+    if (n.served) life.served = n.served;
+    if (n.fell !== undefined) life.struck = 'battle';
     // Their death is the engine's, and what it says goes; the marks are for their story.
     const marks = this.notableMarks(n.id, n.born, n.died === -1 ? Infinity : n.died);
     if (marks.length) life.fates = marks;

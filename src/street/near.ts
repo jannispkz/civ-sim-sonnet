@@ -7,7 +7,9 @@ import type { Camera } from '../atlas/camera.ts';
 import { wrapLon } from '../atlas/camera.ts';
 import { landAt, snowOver } from '../atlas/ground.ts';
 import type { Layer } from '../atlas/layers.ts';
+import type { Place } from '../atlas/route.ts';
 import { townReach } from '../atlas/scene.ts';
+import { armyStops } from '../atlas/war.ts';
 import { reachKm } from '../shared/acts.ts';
 import { BIOME_NAMES, type Earth } from '../shared/earth.ts';
 import { ART_PER_DEGREE, fromArt, type Geography, geographyOf, type Spot, squash } from '../shared/geography.ts';
@@ -171,6 +173,8 @@ const beside = (a: Spot, b: Spot) => Math.abs(wrapLon(a.lon - b.lon)) + Math.abs
 
 /** Open country with people in it has no town to name its spot by. */
 const hamlet = (cell: number) => 1_000_000 + cell;
+/** For this many years after coming home from a war, going to someone still shows the way back. */
+const JUST_HOME = 2;
 
 /** What of a place changes how it looks or who lives there. */
 function said(place: PlaceContext, acts: number): string {
@@ -830,19 +834,40 @@ export class NearView {
     return fieldSpot(this.geography, this.host.earth, met, city?.id ?? hamlet(met), city?.population ?? 0);
   }
 
-  /** The places of someone's road to a war or home from it, for showing on the map, or null. */
-  roadOf(p: Life, s: Service, home: boolean): { cell: number; lon: number; lat: number }[] | null {
+  /**
+   * The places of someone's road to a war, or home from it, for showing on the map, or null. The road
+   * is told from their house outward, in parts each walked as one: whoever marched with the attackers
+   * goes to where the army set out from, and on by the army's own way.
+   */
+  roadOf(p: Life, s: Service, home: boolean): Place[][] | null {
+    const cells = roadOf(p, s, home);
+    if (!cells) return null;
+    if (home) cells.reverse();
     const field = s.repelled ? s.met : undefined;
-    return roadOf(p, s, home)?.map((cell) => {
+    const places = cells.map((cell): Place => {
       const { lon, lat } = cell === field ? this.fieldOf(cell) : this.spotOf(cell);
       return { cell, lon, lat };
-    }) ?? null;
+    });
+    const fought = s.attacking ? this.host.shown().battles?.find((b) => b.year === s.from && b.cell === s.cell && b.from === s.march) : undefined;
+    if (!fought || fought.from === fought.cell) return [places];
+    const army = armyStops(fought, (cell) => this.spotOf(cell));
+    return places[0].cell === army[0].cell ? [army] : [[places[0], army[0]], army];
+  }
+
+  /** The road someone followed is on, if they are away at a war or have just come back from one. */
+  newRoad(id: string): { p: Life; service: Service; home: boolean } | null {
+    const p = this.register.get(id);
+    const year = this.close ? Math.max(this.date, this.host.history.status.year) : this.host.history.status.year;
+    const service = p?.served;
+    if (!p || !service || year < service.from || deadAt(p, year)) return null;
+    if (serving(p, year) === service) return { p, service, home: false };
+    return year >= service.until && year < service.until + JUST_HOME ? { p, service, home: true } : null;
   }
 
   /** Lets go of someone while their journey is shown on the map, keeping hold of who they are. */
   leave(p: Life): void {
     const stage = this.followed;
-    if (stage) this.register.remember(p, stage.families, stage.place);
+    if (stage && this.following?.p.id === p.id) this.register.remember(p, stage.families, stage.place);
     this.unfollow();
   }
 
