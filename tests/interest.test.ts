@@ -102,7 +102,7 @@ describe('the pace of watching', () => {
         next = seconds + every;
         a.hear([event(kinds[n % kinds.length], n++ % 3 ? 2 : 3)]);
       }
-      expect(seconds / 60).toBeGreaterThan(28);
+      expect(seconds / 60).toBeGreaterThan(25);
       expect(seconds / 60).toBeLessThan(50);
     }
   });

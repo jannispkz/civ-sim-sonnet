@@ -154,7 +154,7 @@ describe('search and jump', () => {
     await until(() => session().race === null);
     expect(session().status.year).toBeGreaterThanOrEqual(from + 99);
     expect(session().status.year).toBeLessThan(from + 110);
-    expect(find('.leap')?.textContent).toBe('Skip to the next big moment');
+    expect(find('.leap button')?.textContent).toBe('Skip to the next big moment');
     expect(session().status.pace).toBe('paused');
 
     session().goToYear(2000);
