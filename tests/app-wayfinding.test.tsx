@@ -1,6 +1,7 @@
 /** Finding the way: searching for places and years, skipping to what is worth seeing, and following up the news. */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { openPage } from './dom.ts';
+import type { ChronicleEvent, EventKind } from '../src/shared/world.ts';
 
 const page = openPage(1280, 800);
 const { render } = await import('preact');
@@ -9,6 +10,7 @@ const { Shell } = await import('../src/app/session.ts');
 const { memoryVault } = await import('../src/app/storage.ts');
 const { parseYear, search } = await import('../src/app/search.ts');
 const { connect } = await import('../src/history/client.ts');
+const { momentAmong, seenKinds } = await import('../src/shared/moments.ts');
 const { createRegister } = await import('../src/street/index.ts');
 const { readEarth } = await import('../src/earth/node.ts');
 const { formatYear } = await import('../src/shared/time.ts');
@@ -151,7 +153,7 @@ describe('search and jump', () => {
     await until(() => session().race === null);
     expect(session().status.year).toBeGreaterThanOrEqual(from + 99);
     expect(session().status.year).toBeLessThan(from + 110);
-    expect(find('.leap')).toBeNull();
+    expect(find('.leap')?.textContent).toBe('Skip to the next big moment');
     expect(session().status.pace).toBe('paused');
 
     session().goToYear(2000);
@@ -237,4 +239,50 @@ describe('news that can be followed up', () => {
     session().closeStory();
     expect(errors).toEqual([]);
   });
+});
+
+describe('skipping to the next big moment', () => {
+  const event = (kind: EventKind, importance: 1 | 2 | 3, more: Partial<ChronicleEvent> = {}): ChronicleEvent => ({ id: 1, year: 0, kind, importance, text: kind, cell: 5, ...more });
+
+  test('stops for turning points and for the first of the great things', () => {
+    const seen = seenKinds([event('faith', 1), event('city', 3)]);
+    // A temple raised in a small realm is not yet the first faith.
+    expect(seen.has('faith')).toBe(false);
+    expect(momentAmong([event('famine', 2), event('invention', 1), event('city', 2)], seen)).toBeNull();
+    expect(momentAmong([event('war', 1)], seen)?.kind).toBe('war');
+    expect(momentAmong([event('war', 2)], seen)).toBeNull();
+    expect(momentAmong([event('invention', 3)], seen)?.kind).toBe('invention');
+    expect(momentAmong([event('plague', 2), event('state', 3), event('disaster', 3, { fork: true, cell: -1 })], seen)?.kind).toBe('disaster');
+    expect(momentAmong([event('act', 3, { act: true })], seen)).toBeNull();
+  });
+
+  test('runs a new world to its first fields, stops there and shows it', async () => {
+    await shell.leave();
+    await shell.begin('test', 'real');
+    await page.frames(3);
+    await click('Skip to the next big moment');
+    expect(find('.leap')?.textContent).toContain('Looking for the next big moment');
+    await until(() => session().race === null, 90_000);
+    const found = session().story!.event;
+    expect(found.importance).toBe(3);
+    expect(found.kind).toBe('farming');
+    // It stopped at the very step it happened.
+    expect(session().status.year).toBeGreaterThanOrEqual(found.year);
+    expect(session().status.year - found.year).toBeLessThanOrEqual(5);
+    expect(session().status.pace).toBe('paused');
+    expect(find('.story .eyebrow')?.textContent).toBe('The next big moment: Farming');
+    expect(find('.story-text')?.textContent).toBe(found.text);
+    expect(session().herald).toBeNull();
+
+    // And again, from the keyboard, which can also call it off.
+    await key('n');
+    expect(session().race?.moments).toBe(true);
+    await key(' ');
+    expect(session().race).toBeNull();
+    expect(session().status.pace).toBe('paused');
+    await Bun.sleep(300);
+    await page.frames(3);
+    expect(session().story).toBeNull();
+    expect(errors).toEqual([]);
+  }, 180_000);
 });

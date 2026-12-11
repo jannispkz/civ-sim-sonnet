@@ -5,7 +5,8 @@
  */
 import type { Earth } from '../shared/earth.ts';
 import { stepLength, TODAY, watchYearsPerSecond } from '../shared/time.ts';
-import type { HistoryStatus, Pace, StatsSample, WorldSnapshot } from '../shared/world.ts';
+import { momentAmong, seenKinds } from '../shared/moments.ts';
+import type { ChronicleEvent, EventKind, HistoryStatus, Pace, StatsSample, WorldSnapshot } from '../shared/world.ts';
 import { nextCheckpoint } from './checkpoints.ts';
 import { createEngine, type Engine } from './engine.ts';
 import { wildPace } from './wild.ts';
@@ -34,7 +35,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
   let sentPace: Pace | undefined;
   let ticking = false;
   /** Requests to run to a year, oldest first. */
-  const targets: { id: number; year: number; halts?: boolean }[] = [];
+  const targets: { id: number; year: number; halts?: boolean; seen?: Set<EventKind> }[] = [];
   /** Requests that arrived before the engine was built. */
   const early: Request[] = [];
 
@@ -117,11 +118,16 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
     const target = targets[0];
     if (target) {
       // Asked for a year: flat out until it is reached, whatever the pace, and past today if need be.
-      while (e.year < target.year && performance.now() - began < SLICE) stepOn();
-      if (e.year >= target.year) {
+      let found: ChronicleEvent | null = null;
+      while (!found && e.year < target.year && performance.now() - began < SLICE) {
+        const had = e.events.length;
+        stepOn();
+        if (target.seen && e.events.length > had) found = momentAmong(e.events.slice(had), target.seen);
+      }
+      if (found || e.year >= target.year) {
         targets.shift();
         report(true);
-        answer(target.id, null);
+        answer(target.id, found);
       } else report(false);
       last = performance.now();
       owed = 0;
@@ -171,7 +177,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         schedule();
         break;
       case 'seek':
-        targets.push({ id: request.id, year: request.year, halts: true });
+        targets.push({ id: request.id, year: request.year, halts: true, seen: request.moments ? seenKinds(e.events) : undefined });
         schedule();
         break;
       case 'halt': {

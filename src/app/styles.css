@@ -344,7 +344,10 @@ button.link:hover:not(:disabled) {
   font-size: 12.5px;
   font-style: italic;
 }
-/* Running ahead, under the pace. */
+/* Skipping and running ahead, under the pace. */
+.leap > button:only-child {
+  flex: 1;
+}
 .leap {
   display: flex;
   align-items: center;

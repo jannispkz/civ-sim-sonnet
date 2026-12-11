@@ -54,6 +54,9 @@ export function pressKey(shell: Shell, key: string): boolean {
     case '/':
       session.toggleFind(true);
       return true;
+    case 'n':
+      session.skip();
+      return true;
     case 'c':
       session.toggleChronicle();
       return true;

@@ -109,7 +109,7 @@ export class Session {
   selection: Selection | null = null;
   card: { kind: CardKind; id: number } | null = null;
   /** The piece of news being followed up. */
-  story: { event: ChronicleEvent } | null = null;
+  story: { event: ChronicleEvent; moment?: boolean } | null = null;
   /** Set while the past is on show. */
   replay: { year: number } | null = null;
   /** The houses and people that show as the map comes close. */
@@ -146,8 +146,8 @@ export class Session {
   acting = false;
   /** The box for finding a place or a year is open. */
   finding = false;
-  /** History is running flat out to a year asked for, and can be stopped. */
-  race: { to: number } | null = null;
+  /** History is running flat out to a year asked for, or to the next big moment, and can be stopped. */
+  race: { to: number; moments: boolean } | null = null;
 
   private lastPace: Pace = 'watch';
   /** The pace history goes back to once the view is up from among the people. */
@@ -500,8 +500,15 @@ export class Session {
     } else this.leaveReplay(true);
   }
 
-  /** Runs history flat out to a year to come, where it stays. */
-  async runTo(year: number): Promise<void> {
+  /** Runs ahead to the next thing worth seeing, stops there and shows it. History halts at today as ever. */
+  skip(): void {
+    if (this.race) return this.stopRace();
+    this.leaveReplay(false);
+    void this.runTo(this.status.year < TODAY ? TODAY : Infinity, true);
+  }
+
+  /** Runs history flat out to a year to come, where it stays; or sooner to the next big moment. */
+  async runTo(year: number, moments = false): Promise<void> {
     if (!this.history.seek) return;
     this.stopRace();
     this.leaveReplay(false);
@@ -514,11 +521,13 @@ export class Session {
     this.heldPace = 'paused';
     this.history.setPace('paused');
     this.status = { ...this.history.status };
-    const race = (this.race = { to: year });
+    const race = (this.race = { to: year, moments });
+    if (moments) this.closeStory();
     this.clock.emit();
     this.ui.emit();
+    let found: ChronicleEvent | null = null;
     try {
-      await this.history.seek(year);
+      found = await this.history.seek(year, moments);
     } catch (error) {
       if (!this.closed) console.error(error);
     }
@@ -526,6 +535,13 @@ export class Session {
     if (this.race !== race || this.closed) return;
     this.race = null;
     this.status = { ...this.history.status };
+    if (found) {
+      // The card says it; the line over the map would only say it again.
+      this.herald = null;
+      this.sheet = null;
+      this.visit(found);
+      this.story = { event: found, moment: true };
+    }
     this.clock.emit();
     this.ui.emit();
     void this.save(true);

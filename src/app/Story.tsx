@@ -22,7 +22,10 @@ export function StoryCard({ session }: { session: Session }) {
     <aside class={`story side right panel${event.act ? ` g-${event.group ?? 'wrath'}` : ''}`} aria-label="What happened">
       <header>
         <div>
-          <p class="eyebrow">{event.act ? 'What you did' : KIND_NAMES[event.kind]}</p>
+          <p class="eyebrow">
+            {story.moment && 'The next big moment: '}
+            {event.act ? 'What you did' : KIND_NAMES[event.kind]}
+          </p>
           <h2>{formatYear(event.year)}</h2>
         </div>
         <button class="square quiet" onClick={() => session.closeStory()} aria-label="Close">

@@ -5,8 +5,8 @@ export type Request =
   | { type: 'start'; seed: string; mode?: Mode; saved?: Uint8Array }
   | { type: 'pace'; pace: Pace }
   | { type: 'advance'; id: number; year: number }
-  /** Like `advance`, but `halt` may stop it on the way. */
-  | { type: 'seek'; id: number; year: number }
+  /** Like `advance`, but `halt` may stop it on the way. With `moments` it also stops at the next thing worth seeing, and answers with it. */
+  | { type: 'seek'; id: number; year: number; moments?: boolean }
   | { type: 'halt' }
   | { type: 'place'; id: number; cell: number }
   | { type: 'somewhere'; id: number; salt: number }
@@ -20,7 +20,7 @@ export type Request =
 export type Reply =
   /** The world moved on, or its pace changed. The first one after `start` always carries a snapshot. */
   | { type: 'update'; status: HistoryStatus; snapshot?: WorldSnapshot; events?: ChronicleEvent[] }
-  | { type: 'answer'; id: number; value: PlaceContext | ActResult | ActPreview | TeachOption[] | Notable | number | Uint8Array | { year: number; hash: number } | null }
+  | { type: 'answer'; id: number; value: PlaceContext | ChronicleEvent | ActResult | ActPreview | TeachOption[] | Notable | number | Uint8Array | { year: number; hash: number } | null }
   /** Statistics of the steps taken since the last of these. Sent before any update or answer that follows those steps. */
   | { type: 'samples'; samples: StatsSample[] }
   /** An engine save taken between two steps. */

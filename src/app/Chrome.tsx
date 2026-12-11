@@ -80,15 +80,30 @@ export function Masthead({ session }: { session: Session }) {
           <span class="pace-name">{session.race ? 'Racing' : session.status.finished && active === 'paused' && year < TODAY + 0.5 ? 'Today' : PACES.find((p) => p.pace === active)?.doing}</span>
         </div>
       )}
-      {session.race && !past && !near.close && (
-        <div class="leap">
-          <span>Running to {formatYear(session.race.to)}</span>
-          <button class="small quiet" onClick={() => session.stopRace()}>
-            Stop
-          </button>
-        </div>
-      )}
+      {!past && !near.close && <Leap session={session} />}
       {past && <BranchOffer session={session} />}
+    </div>
+  );
+}
+
+/** Under the pace: a way past the quiet years, or what is being run to just now. */
+function Leap({ session }: { session: Session }) {
+  const race = session.race;
+  if (!race) {
+    return (
+      <div class="leap">
+        <button class="small quiet" onClick={() => session.skip()} title="Run ahead until something worth seeing happens, and stop there (N)">
+          Skip to the next big moment
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div class="leap">
+      <span>{race.moments ? 'Looking for the next big moment' : `Running to ${formatYear(race.to)}`}</span>
+      <button class="small quiet" onClick={() => session.stopRace()}>
+        Stop
+      </button>
     </div>
   );
 }
