@@ -70,6 +70,8 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
         send({ type: 'pace', pace });
       },
       advanceTo: (year) => ask<null>((id) => ({ type: 'advance', id, year })).then(() => undefined),
+      seek: (year) => ask<null>((id) => ({ type: 'seek', id, year })).then(() => undefined),
+      halt: () => send({ type: 'halt' }),
       place: (cell) => ask<PlaceContext>((id) => ({ type: 'place', id, cell })),
       notable: (id) => ask<Notable | null>((req) => ({ type: 'notable', id: req, notable: id })),
       somewhere: (salt) => ask<number>((id) => ({ type: 'somewhere', id, salt })),

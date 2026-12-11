@@ -35,6 +35,11 @@ export const CloseIcon = () => (
     <path d="M3.2 2.2 8 7l4.8-4.8 1 1L9 8l4.8 4.8-1 1L8 9l-4.8 4.8-1-1L7 8 2.2 3.2z" />
   </Icon>
 );
+export const FindIcon = () => (
+  <Icon>
+    <path d="M6.8 2a4.8 4.8 0 0 1 3.8 7.7l3.6 3.6-1 1-3.6-3.6A4.8 4.8 0 1 1 6.8 2m0 1.5a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6" />
+  </Icon>
+);
 export const MenuIcon = () => (
   <Icon>
     <rect x="2" y="3.5" width="12" height="1.4" rx="0.7" />

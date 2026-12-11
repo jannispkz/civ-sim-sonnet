@@ -642,6 +642,9 @@ export interface HistoryClient {
   setPace(pace: Pace): void;
   /** Runs forward to a year (it may pass today) and resolves when the snapshot shows it. */
   advanceTo(year: number): Promise<void>;
+  /** Like `advanceTo`, but `halt` may stop it on the way, and it resolves where it stopped. Optional for stand-ins. */
+  seek?(year: number): Promise<void>;
+  halt?(): void;
   place(cell: number): Promise<PlaceContext>;
   /** One notable by number, alive or dead (the street asks after the one it follows). Optional for stand-ins. */
   notable?(id: number): Promise<Notable | null>;

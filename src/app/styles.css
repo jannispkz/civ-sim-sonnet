@@ -344,6 +344,17 @@ button.link:hover:not(:disabled) {
   font-size: 12.5px;
   font-style: italic;
 }
+/* Running ahead, under the pace. */
+.leap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
 .top-middle {
   flex: 1;
   min-width: 0;
@@ -638,6 +649,10 @@ button.link:hover:not(:disabled) {
   left: 14px;
   top: 146px;
   width: 336px;
+}
+/* The date panel is a row taller then. */
+.app:has(.leap) .side.left {
+  top: 180px;
 }
 .side.right {
   right: 14px;
@@ -2228,4 +2243,61 @@ kbd {
 }
 .foot:has(.journey-told) .legend {
   display: none;
+}
+
+/* Finding a place or a year: a box over the top of the map. A click beside it puts it away. */
+.find-holder {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 64px;
+}
+.find {
+  width: 420px;
+  max-width: calc(100% - 32px);
+  padding: 8px;
+  animation: arrive 0.2s ease-out;
+}
+.find input {
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+}
+.find ul {
+  max-height: min(430px, 55vh);
+  margin-top: 6px;
+  overflow-y: auto;
+}
+.find li button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+}
+.find li button.on {
+  color: var(--text);
+}
+.find li strong {
+  font-weight: 500;
+}
+.find li button.on strong {
+  color: var(--gold);
+}
+.find li span {
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: right;
+}
+.find .note {
+  padding: 8px 4px 2px;
 }

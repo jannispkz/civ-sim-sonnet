@@ -34,7 +34,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
   let sentPace: Pace | undefined;
   let ticking = false;
   /** Requests to run to a year, oldest first. */
-  const targets: { id: number; year: number }[] = [];
+  const targets: { id: number; year: number; halts?: boolean }[] = [];
   /** Requests that arrived before the engine was built. */
   const early: Request[] = [];
 
@@ -170,6 +170,18 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         targets.push({ id: request.id, year: request.year });
         schedule();
         break;
+      case 'seek':
+        targets.push({ id: request.id, year: request.year, halts: true });
+        schedule();
+        break;
+      case 'halt': {
+        const halted = targets.filter((t) => t.halts);
+        if (halted.length === 0) break;
+        for (const target of halted) targets.splice(targets.indexOf(target), 1);
+        report(true);
+        for (const target of halted) answer(target.id, null);
+        break;
+      }
       case 'place':
         answer(request.id, e.place(request.cell));
         break;

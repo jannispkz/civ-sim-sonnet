@@ -4,6 +4,7 @@ import { Chronicle } from './Chronicle.tsx';
 import { CompareSheet } from './CompareSheet.tsx';
 import { BranchBanner, Working } from './Branching.tsx';
 import { Herald, LayerBar, Legend, Masthead, Toolbar } from './Chrome.tsx';
+import { Find } from './Find.tsx';
 import { useMountEffect, useStore } from './hooks.ts';
 import { JourneyBar, JourneyView } from './Journey.tsx';
 import { MapView } from './MapView.tsx';
@@ -49,6 +50,9 @@ export function pressKey(shell: Shell, key: string): boolean {
     case 'Enter':
       if (!near.close) return false;
       near.meet();
+      return true;
+    case '/':
+      session.toggleFind(true);
       return true;
     case 'c':
       session.toggleChronicle();
@@ -146,6 +150,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
       {session.sheet === 'help' && <HelpSheet session={session} />}
       {session.sheet === 'compare' && <CompareSheet session={session} shell={shell} />}
       {session.sheet === 'menu' && <MenuSheet session={session} shell={shell} />}
+      <Find session={session} />
       <Today session={session} shell={shell} />
       <Tour session={session} />
     </>

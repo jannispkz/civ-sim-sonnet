@@ -16,6 +16,7 @@ import { Sound } from '../sound/sound.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
+import type { Hit } from './search.ts';
 import { Series } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
@@ -141,6 +142,10 @@ export class Session {
   planRange: Range | null = null;
   /** An act is on its way to the history. */
   acting = false;
+  /** The box for finding a place or a year is open. */
+  finding = false;
+  /** History is running flat out to a year asked for, and can be stopped. */
+  race: { to: number } | null = null;
 
   private lastPace: Pace = 'watch';
   /** The pace history goes back to once the view is up from among the people. */
@@ -410,6 +415,7 @@ export class Session {
   }
 
   setPace(pace: Pace): void {
+    this.stopRace();
     if (this.replay) this.leaveReplay(false);
     // Among the people, time is theirs. The pace asked for is taken up again on the way out.
     if (this.held) {
@@ -432,6 +438,7 @@ export class Session {
   }
 
   togglePause(): void {
+    if (this.race) return this.stopRace();
     if (this.replay) return this.leaveReplay(true);
     this.setPace(this.status.pace === 'paused' ? this.lastPace : 'paused');
   }
@@ -441,6 +448,93 @@ export class Session {
     const paces: Pace[] = ['paused', 'watch', 'fast', 'max'];
     const next = paces[Math.min(3, Math.max(0, paces.indexOf(this.replay ? 'paused' : this.status.pace) + by))];
     this.setPace(next);
+  }
+
+  // ---------------------------------------------------------------- finding and running ahead
+
+  toggleFind(open = !this.finding): void {
+    this.finding = open;
+    if (open) {
+      this.sheet = null;
+      this.today = false;
+    }
+    this.ui.emit();
+  }
+
+  /** Goes to what was found: flies there, or goes to the year. */
+  go(hit: Hit): void {
+    this.finding = false;
+    this.sheet = null;
+    this.endJourney(false);
+    if (hit.kind === 'year') this.goToYear(hit.year);
+    else if (hit.kind === 'town') {
+      const city = this.city(hit.id);
+      if (city) {
+        this.selectCity(city, false);
+        this.flyNear(this.selection!, 60);
+      }
+    } else if (hit.kind === 'state') {
+      this.clearSelection();
+      this.openCard('state', hit.id);
+      this.showOnMap('state', hit.id);
+    } else {
+      this.near.unfollow();
+      this.clearSelection();
+      const { lon, lat, rank } = hit.feature;
+      // The greater the thing, the further off it is seen from.
+      this.shell.camera.flyTo(lon, lat, [9, 11, 15, 20, 27, 36, 48][rank] ?? 48);
+      this.map?.ripple(lon, lat, GOLD, true);
+      this.map?.setSelection({ lon, lat });
+    }
+    this.ui.emit();
+  }
+
+  /** Looks back to a year gone by, or runs history on to a year to come. */
+  goToYear(year: number): void {
+    if (year > this.status.year + 0.5) void this.runTo(year);
+    else if (year < this.status.year - 0.5) {
+      this.stopRace();
+      this.scrub(year);
+    } else this.leaveReplay(true);
+  }
+
+  /** Runs history flat out to a year to come, where it stays. */
+  async runTo(year: number): Promise<void> {
+    if (!this.history.seek) return;
+    this.stopRace();
+    this.leaveReplay(false);
+    this.endJourney(false);
+    this.clearPower();
+    this.today = false;
+    // Out from among the people: the years go by too fast to stay with anyone.
+    this.near.unfollow();
+    if (this.near.close) this.shell.camera.flyTo(this.shell.camera.lon, this.shell.camera.lat, ATLAS_SCALE / 4);
+    this.heldPace = 'paused';
+    this.history.setPace('paused');
+    this.status = { ...this.history.status };
+    const race = (this.race = { to: year });
+    this.clock.emit();
+    this.ui.emit();
+    try {
+      await this.history.seek(year);
+    } catch (error) {
+      if (!this.closed) console.error(error);
+    }
+    // Stopped, or another run begun, while this one was under way.
+    if (this.race !== race || this.closed) return;
+    this.race = null;
+    this.status = { ...this.history.status };
+    this.clock.emit();
+    this.ui.emit();
+    void this.save(true);
+  }
+
+  stopRace(): void {
+    if (!this.race) return;
+    this.race = null;
+    this.history.halt?.();
+    this.clock.emit();
+    this.ui.emit();
   }
 
   // ---------------------------------------------------------------- what the map shows
@@ -490,6 +584,7 @@ export class Session {
 
   /** History stands still from here, and takes its pace back later. */
   private hold(): void {
+    this.stopRace();
     if (this.held) return;
     this.held = true;
     this.heldPace = this.status.pace;
@@ -613,12 +708,16 @@ export class Session {
     camera.flyTo(lon, lat, scale ?? Math.max(camera.scale, 26));
   }
 
+  /** Flies near enough to see where something is, and no closer: it may be a long way from here. */
+  private flyNear(at: { lon: number; lat: number }, least: number): void {
+    this.flyTo(at.lon, at.lat, Math.min(ATLAS_SCALE / 4, Math.max(this.shell.camera.scale, least)));
+  }
+
   /** Flies to where something in the chronicle happened and marks the spot. */
   visit(event: ChronicleEvent): void {
     if (event.cell < 0) return;
     const { lon, lat } = this.spot(event.cell);
-    // Near enough to see where it happened, and no closer: it may be a long way from here.
-    this.flyTo(lon, lat, Math.min(ATLAS_SCALE / 4, Math.max(this.shell.camera.scale, 34)));
+    this.flyNear({ lon, lat }, 34);
     this.map?.ripple(lon, lat, EVENT_COLORS[event.kind] ?? GOLD);
     this.map?.setSelection({ lon, lat });
     this.selection = null;
@@ -741,11 +840,13 @@ export class Session {
 
   /** Closes the topmost thing that is open. Returns whether there was one. */
   dismiss(): boolean {
+    if (this.finding) return this.toggleFind(false), true;
     if (this.journey) return this.endJourney(false), true;
     if (this.tour !== null) this.tour = null;
     else if (this.plan || this.aim) return this.cancelPower(), true;
     else if (this.today) this.today = false;
     else if (this.sheet) this.sheet = null;
+    else if (this.race) return this.stopRace(), true;
     else if (this.card) this.card = null;
     else if (this.selection) return this.clearSelection(), true;
     else if (this.near.following) return this.near.unfollow(), true;
@@ -935,6 +1036,7 @@ export class Session {
   async doIt(): Promise<void> {
     const plan = this.plan;
     if (!plan || this.acting || !this.canAct || !this.canDoIt) return;
+    this.stopRace();
     this.acting = true;
     plan.error = null;
     this.ui.emit();
@@ -995,6 +1097,7 @@ export class Session {
 
   /** Shows the world as it was in a year, or returns to the present if the year has not come yet. */
   scrub(year: number): void {
+    this.stopRace();
     if (year >= this.status.year - 0.01 || this.keyframes.frames.length === 0) {
       if (this.replay) this.leaveReplay(true);
       return;
@@ -1365,6 +1468,7 @@ export class Shell {
     if (!session) return;
     // The history is stopped without `setPace`, which would save the world a second time.
     session.leaveReplay(false);
+    session.stopRace();
     session.history.setPace('paused');
     await session.save(true);
     session.close();

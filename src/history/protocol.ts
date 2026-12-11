@@ -5,6 +5,9 @@ export type Request =
   | { type: 'start'; seed: string; mode?: Mode; saved?: Uint8Array }
   | { type: 'pace'; pace: Pace }
   | { type: 'advance'; id: number; year: number }
+  /** Like `advance`, but `halt` may stop it on the way. */
+  | { type: 'seek'; id: number; year: number }
+  | { type: 'halt' }
   | { type: 'place'; id: number; cell: number }
   | { type: 'somewhere'; id: number; salt: number }
   | { type: 'notable'; id: number; notable: number }
