@@ -5,6 +5,7 @@
  */
 import { Biome, Flag, type Earth } from '../shared/earth.ts';
 import { CELLS, CELL_DEGREES, WIDTH, cellAt, cellIndex, cellLat, cellLon, cellX, cellY } from '../shared/grid.ts';
+import type { Arms } from '../shared/war.ts';
 import type { Route } from '../shared/world.ts';
 import { Heap } from '../history/heap.ts';
 import { wrapLon } from './camera.ts';
@@ -25,6 +26,19 @@ export type Way = number[];
 const WATER = 2.2;
 /** Taking ship or coming ashore. */
 const SHIP = 5;
+/**
+ * On a long journey the ships of an age beat marching: the cost of a step of water then, with
+ * taking ship dearer so that a voyage is made once and not in hops. A journey is short up to
+ * `SHORT` degrees and wholly long from `LONG`; in between the two costs shade into each other.
+ */
+const VOYAGE: Record<Arms, number> = { bronze: WATER, iron: 1.1, powder: 0.5, rifle: 0.45, motor: 0.45, drone: 0.45 };
+const VOYAGE_SHIP = 20;
+/** On a long way through other people's countries every step ashore costs this much more. */
+const ABROAD = 0.8;
+const SHORT = 10;
+const LONG = 25;
+/** Past this latitude the sea is ice for much of the year, and no voyage goes by choice. */
+const PACK_ICE = 68;
 /** People fleeing on foot cross water only if there is nothing else for it. */
 const WATER_AFOOT = 9;
 const SHIP_AFOOT = 40;
@@ -33,7 +47,7 @@ const RIVER = 0.72;
 const BIOME_COST: Partial<Record<number, number>> = { [Biome.Ice]: 2.5, [Biome.Alpine]: 2, [Biome.Desert]: 0.9, [Biome.Jungle]: 1.1, [Biome.Tundra]: 0.6, [Biome.Taiga]: 0.4 };
 
 /** A search that has opened this many cells is given up, and the way goes straight. */
-const GIVE_UP = 260_000;
+const GIVE_UP = 700_000;
 /** Cells opened between two looks at the clock. */
 const SLICE = 600;
 const KEPT = 1500;
@@ -46,6 +60,14 @@ interface Job {
   key: string;
   stops: Place[];
   afoot: boolean;
+  /** The roads on the way are other people's, and no help. */
+  abroad: boolean;
+  /** What every step ashore is multiplied by. */
+  land: number;
+  /** What a step of open water costs, one in the pack ice, and taking ship or coming ashore. */
+  water: number;
+  ice: number;
+  ship: number;
   leg: number;
   way: Way;
   opened: number;
@@ -84,14 +106,24 @@ export class Router {
 
   /**
    * The way through these places in turn, if it is known. If not, it is queued, and `work` finds
-   * it. `age` keeps apart ways found with the roads of different times.
+   * it. `age` is how the army is armed, if known: it settles what ships can do, and keeps apart
+   * ways found with the roads of different times. `abroad` is a way over other people's land,
+   * whose roads and railways carry no army of ours.
    */
-  way(stops: Place[], age = '', afoot = false): Way | undefined {
-    const key = `${stops.map((s) => `${s.cell}@${s.lon.toFixed(2)},${s.lat.toFixed(2)}`).join(':')}:${age}:${afoot ? 1 : 0}`;
+  way(stops: Place[], age: Arms | '' = '', afoot = false, abroad = false): Way | undefined {
+    const key = `${stops.map((s) => `${s.cell}@${s.lon.toFixed(2)},${s.lat.toFixed(2)}`).join(':')}:${age}:${afoot ? 1 : 0}${abroad ? 'x' : ''}`;
     const known = this.ways.get(key);
     if (known) return known;
     if (!this.queue.has(key)) {
-      this.queue.set(key, { key, stops, afoot, leg: 0, way: [], opened: 0 });
+      const a = stops[0];
+      const b = stops[stops.length - 1];
+      const apart = Math.hypot(wrapLon(b.lon - a.lon) * Math.cos(((a.lat + b.lat) / 2) * RAD), b.lat - a.lat);
+      const t = Math.min(1, Math.max(0, (apart - SHORT) / (LONG - SHORT)));
+      // An age whose ships are no better than marching goes the same way however far it is.
+      const long = age && VOYAGE[age] < WATER ? t * t * (3 - 2 * t) : 0;
+      const water = afoot ? WATER_AFOOT : WATER + ((age ? VOYAGE[age] : WATER) - WATER) * long;
+      const ship = afoot ? SHIP_AFOOT : SHIP + (VOYAGE_SHIP - SHIP) * long;
+      this.queue.set(key, { key, stops, afoot, abroad, land: abroad ? 1 + ABROAD * long : 1, water, ice: afoot ? water : WATER, ship, leg: 0, way: [], opened: 0 });
       // The years have raced past what was asked for long ago.
       if (this.queue.size > WAITING) for (const old of this.queue.keys()) if (old !== this.running?.key) {
         this.queue.delete(old);
@@ -161,21 +193,23 @@ export class Router {
           if (to < 0 || done[to] === search) continue;
           const water = wetAt(to) && to !== goal;
           let worth: number;
-          if (water) worth = job.afoot ? WATER_AFOOT : WATER;
+          if (water) worth = Math.abs(cellLat(to)) > PACK_ICE ? job.ice : job.water;
           else {
             worth = 1 + (earth.rugged[to] / 255) * 2.5 + (BIOME_COST[earth.biome[to]] ?? 0) + (wet ? 0 : Math.max(0, earth.elevation[to] - earth.elevation[c]) / 500);
             if (earth.river[to] > 0 && earth.river[c] > 0) worth *= RIVER;
-            if (this.roads[to] > 0) worth *= this.roads[to] === 2 ? ROAD : (ROAD + 1) / 2;
+            if (this.roads[to] > 0 && !job.abroad) worth *= this.roads[to] === 2 ? ROAD : (ROAD + 1) / 2;
+            worth *= job.land;
           }
           let next = cost[c] + Math.hypot(dx * narrow, dy) * worth;
-          if (wetAt(to) !== wet) next += job.afoot ? SHIP_AFOOT : SHIP;
+          if (wetAt(to) !== wet) next += job.ship;
           if (seen[to] === search && cost[to] <= next) continue;
           seen[to] = search;
           cost[to] = next;
           this.from[to] = c;
           let east = Math.abs(cellX(to) - goalX);
           if (east > WIDTH / 2) east = WIDTH - east;
-          this.open.push(next + Math.hypot(east * narrow, cellY(to) - goalY) * 0.85, to);
+          // The guess of what is left must not be much above what the cheapest going costs.
+          this.open.push(next + Math.hypot(east * narrow, cellY(to) - goalY) * Math.min(0.85, job.water), to);
         }
       }
     }

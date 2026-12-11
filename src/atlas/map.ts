@@ -478,11 +478,12 @@ export class AtlasMap {
     for (const p of this.placed) if ((cities.get(p.city.cell)?.city.population ?? -1) < p.city.population) cities.set(p.city.cell, p);
     const spot = (cell: number): { lon: number; lat: number } => cities.get(cell) ?? geography.townSpot(cell, cell + 1_000_000);
     const at = (cell: number) => ({ cell, lon: spot(cell).lon, lat: spot(cell).lat });
+    const age = armsLike(lookYear(world));
     const ground: Ground = {
       spot,
       onLand: this.onLand,
       water: (cell) => (this.earth.flags[cell] & Flag.Land) === 0,
-      way: (stops, arms) => this.router.way(stops, arms),
+      way: (stops, arms) => this.router.way(stops, arms ?? age),
       flight: (battle) => {
         const town = cities.get(battle.cell);
         if (!town) return null;
@@ -492,8 +493,8 @@ export class AtlasMap {
       },
     };
     this.battles = battleMarks(this.warShown, ground);
-    for (const war of this.wars) war.way = this.router.way([at(war.from), at(war.to)], 'war');
-    const quads = warQuads(this.battles, this.warFronts, world, armsLike(lookYear(world)), this.wars);
+    for (const war of this.wars) war.way = this.router.way([at(war.from), at(war.to)], age, false, true);
+    const quads = warQuads(this.battles, this.warFronts, world, age, this.wars);
     this.warBuffer.set(quads.data, quads.count);
     this.warUnder = quads.under;
     const gl = this.gl;

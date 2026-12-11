@@ -166,9 +166,17 @@ Every attack is drawn as it happens: an arrow in the colour of the attacking sta
 army set out, its column marching along it, defenders facing them, and a mark with smoke where the
 fighting is. The way goes over the real ground: round water, away from high and hard country, along
 rivers and roads, and by sea where it must cross it, with the soldiers taking ship for that stretch.
-They look like the age (spears and riders, then muskets and cannon, then tanks and planes). A war
+A journey of more than about a thousand kilometres also goes by sea where that is the sensible way
+for the ships of the age: bronze-age armies march, iron-age ones sail a little more readily, and
+from the age of gunpowder a long voyage often beats a long march (never by choice through the
+Arctic ice, and not where roads and railways make the march the easier way). They look like the age (spears and riders, then muskets and cannon, then tanks and planes). A war
 band is two or three small figures under a small mark; the host of an empire is a long column of
 large ones.
+
+Where fights crowd together not all of that is drawn at once. From a middle height one of them has
+its army drawn up, and its neighbours only their arrow, their leader and their mark; the columns,
+defenders, aircraft and refugees come in as you zoom and there is room for them, a long column
+filling out as its way grows long enough on screen.
 
 The marks tell the fights apart. Rest the pointer on one to read who is fighting where, and click it
 to fly down there; history waits while you are there.
@@ -186,7 +194,10 @@ land of their own where there is any, for as long as the battle is news.
 Two states at war that share a border and have taken nothing lately have troops drawn up facing each
 other along it, so a war you start shows at once. Where they share none, a broken red line joins
 their nearest coasts and the fleet of the one that began it stands off the other (over dry land, the
-two muster at either end of the line).
+two muster at either end of the line). Coasts that a ship can sail between are preferred, so that
+the line does not set out from a closed sea such as the Black Sea or the Caspian, and since the
+countries in between are other people's, a long one goes round them by sea. Border troops too make
+way from afar for a fight or for another border's troops.
 
 A battle is news for three years, and at speed its mark lingers a few seconds so that it can be
 seen. From far off one mark stands for a crowd of them. All of it fades away as the houses come into

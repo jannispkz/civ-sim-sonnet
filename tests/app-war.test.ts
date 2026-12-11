@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Camera } from '../src/atlas/camera.ts';
-import { MARK_LIFT, Quad, SPRITES, WAR_FADE_TO, WAR_STRIDE, WarMemory, armsLike, battleMarks, frontStations, hostFor, markAt, quietWars, warAlpha, warQuads, warSize, type Ground } from '../src/atlas/war.ts';
+import { MARK_LIFT, Quad, SPRITES, WAR_FADE_TO, WAR_STRIDE, WarMemory, armsLike, battleMarks, frontStations, hostFor, markAt, quietWars, warAlpha, warQuads, warSize, thinFronts, type FrontStation, type Ground } from '../src/atlas/war.ts';
 import { CELLS, cellAt, cellLat, cellLon } from '../src/shared/grid.ts';
 import type { Battle, PolityInfo } from '../src/shared/world.ts';
 
@@ -75,6 +75,24 @@ describe('where a battle is drawn', () => {
     for (const m of marks) expect(Number.isFinite(m.minPx)).toBe(true);
   });
 
+  test('draws one army whole where fights crowd, and the rest as the zoom makes room', () => {
+    const cells = [cellAt(10, 42), cellAt(10.5, 42), cellAt(60, 20)];
+    const marks = battleMarks(cells.map((cell, i) => ({ battle: { ...battle(10 - i, cellAt(9, 42), cell), men: 100_000 }, born: 0, until: Infinity })), ground);
+    // The newest of the crowd, and the one with the ground to itself, are whole as soon as they show.
+    expect(marks[0].fullPx).toBe(marks[0].minPx);
+    expect(marks[2].fullPx).toBeLessThan(4);
+    expect(marks[1].fullPx).toBeGreaterThan(marks[1].minPx);
+    expect(marks[1].fullPx).toBeLessThanOrEqual(220);
+    const { data, count } = warQuads([marks[1]], [], { polities: [polity(1), polity(2)] }, 'iron');
+    const quads = Array.from({ length: count }, (_, i) => data.subarray(i * WAR_STRIDE, (i + 1) * WAR_STRIDE));
+    // Its arrow, its leader and its mark show with it; the others wait.
+    const least = (kind: number) => quads.filter((q) => q[4] === kind).map((q) => q[11]);
+    for (const px of [...least(Quad.Arrow), ...least(Quad.Mark)]) expect(px).toBeCloseTo(marks[1].minPx, 3);
+    const column = least(Quad.March);
+    expect(column[0]).toBeCloseTo(marks[1].minPx, 3);
+    for (const px of [...column.slice(1), ...least(Quad.Stand)]) expect(px).toBeGreaterThanOrEqual(marks[1].fullPx - 0.001);
+  });
+
   test('keeps the way short across the date line', () => {
     const [mark] = battleMarks([{ battle: battle(1, cellAt(179.9, 0), cellAt(-179.9, 0)), born: 0, until: Infinity }], ground);
     const quads = warQuads([mark], [], { polities: [polity(1), polity(2)] }, 'iron');
@@ -120,6 +138,23 @@ describe('troops along a border', () => {
     expect(frontStations(owner, land, new Set())).toHaveLength(0);
     for (const c of land) if (Math.abs(cellLon(c) - 10) < 0.5) owner[c] = 0;
     expect(frontStations(owner, land, quietWars({ polities: [polity(1, [2]), polity(2, [1])], year: 0 }))).toHaveLength(0);
+  });
+});
+
+describe('border troops in a crowd', () => {
+  const station = (a: number, b: number, lon: number): FrontStation => ({ a, b, lon, lat: 42, dx: 1, dy: 0, minPx: 0 });
+
+  test('stand aside from afar for a fight and for another border, and come back', () => {
+    const marks = battleMarks([{ battle: battle(1, here, there), born: 0, until: Infinity }], ground);
+    const thinned = thinFronts([station(3, 4, cellLon(there) + 1.5), station(5, 6, 100), station(7, 8, 101), station(7, 8, 102)], marks);
+    const [byFight, alone, second, third] = thinned.map((f) => f.minPx);
+    expect(byFight).toBeGreaterThan(0);
+    expect(byFight).toBeLessThanOrEqual(90);
+    // Far from everything, it makes way only over the whole world.
+    expect(alone).toBeLessThan(4);
+    expect(second).toBeGreaterThan(0);
+    // One border's own were spaced when they were placed.
+    expect(third).toBeLessThan(second);
   });
 });
 
