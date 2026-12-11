@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { openCanals } from '../src/atlas/canal.ts';
 import { Router, type Place, type Way } from '../src/atlas/route.ts';
 import { MarkLook, Quad, Ribbon, SPRITES, WAR_STRIDE, WAY_SAMPLES, battleMarks, battleWords, columnLength, fleetAt, hostScale, refugeCell, sampleWay, standoffs, straightWay, warQuads, type Ground } from '../src/atlas/war.ts';
 import { readEarth } from '../src/earth/node.ts';
 import { Flag } from '../src/shared/earth.ts';
 import { CELLS, cellAt, cellLat, cellLon, distanceKm } from '../src/shared/grid.ts';
-import type { Battle, CityInfo, PolityInfo, WarRecord } from '../src/shared/world.ts';
+import type { Battle, CityInfo, PolityInfo, Route, WarRecord } from '../src/shared/world.ts';
 
 const earth = await readEarth();
 const dry = (lon: number, lat: number): boolean => (earth.flags[cellAt(lon, lat)] & Flag.Land) !== 0;
@@ -28,7 +29,7 @@ describe('the way an army takes', () => {
     expect(wetShare(straightWay([place(8.9, 44.45), place(16.45, 43.55)], dry))).toBeGreaterThan(0);
     expect(wetShare(round)).toBeLessThan(0.1);
     expect(Math.max(...points(round).map((p) => p.lat))).toBeGreaterThan(44.6);
-    // From Tunisia to Sicily there is only the sea, once they have marched to a cape.
+    // From Tunisia to Sicily there is only the sea.
     const across = find(router, [place(10.2, 36.8), place(13.4, 38.1)]);
     expect(wetShare(across)).toBeGreaterThan(0.3);
     // It starts and ends where it was told to.
@@ -89,14 +90,52 @@ describe('a long journey', () => {
     return router.way(stops, age, false, abroad)!;
   };
 
-  test('is a voyage once there are ships for it, across the isthmus of Suez and on', () => {
+  const colombo = place(80, 7);
+  const onNeck = (p: { lon: number; lat: number }) => p.lon > 31.5 && p.lon < 33.5 && p.lat > 29.9 && p.lat < 31.2;
+
+  test('is a voyage once there are ships for it, and goes round Africa while there is no canal', () => {
     expect(wetShare(go([london, bombay], 'bronze'))).toBeLessThan(0.5);
-    const voyage = points(go([london, bombay], 'rifle'));
+    const voyage = points(go([london, colombo], 'rifle'));
     expect(voyage.filter((p) => p.wet).length / voyage.length).toBeGreaterThan(0.9);
-    // By the Mediterranean and the Red Sea, not round the Cape.
-    expect(Math.min(...voyage.map((p) => p.lat))).toBeGreaterThan(5);
+    expect(Math.min(...voyage.map((p) => p.lat))).toBeLessThan(-30);
+    expect(voyage.some(onNeck)).toBe(false);
     // It takes ship at home, not after a march to some far cape.
     expect(voyage.find((p) => p.wet)!.lon).toBeLessThan(3);
+  });
+
+  test('goes through Suez once a canal is dug there, and stays on the water in it', () => {
+    router.setCanals(['suez']);
+    const voyage = points(go([london, colombo], 'rifle'));
+    expect(Math.min(...voyage.map((p) => p.lat))).toBeGreaterThan(0);
+    const through = voyage.filter(onNeck);
+    expect(through.length).toBeGreaterThan(3);
+    expect(through.every((p) => p.wet)).toBe(true);
+    // The line the shader draws keeps to the canal too.
+    const out: number[] = [];
+    const end = sampleWay(router.way([london, colombo], 'rifle')!, out);
+    const drawn = Array.from({ length: WAY_SAMPLES }, (_, i) => ({ lon: out[i * 4] + end.lon, lat: out[i * 4 + 1] })).filter(onNeck);
+    expect(drawn.length).toBeGreaterThan(2);
+    for (const p of drawn) expect(p.lon).toBeGreaterThan(32.2);
+    for (const p of drawn) expect(p.lon).toBeLessThan(32.7);
+    router.setCanals([]);
+  });
+
+  test('goes through Panama once that is dug too', () => {
+    const stops = [place(-74, 40.7), place(-122.4, 37.8)];
+    expect(wetShare(go(stops, 'rifle'))).toBeLessThan(0.1);
+    router.setCanals(['suez', 'panama']);
+    const voyage = points(go(stops, 'rifle'));
+    expect(voyage.filter((p) => p.wet).length / voyage.length).toBeGreaterThan(0.9);
+    expect(voyage.some((p) => Math.abs(p.lon + 79.8) < 0.2 && Math.abs(p.lat - 9.19) < 0.1)).toBe(true);
+    router.setCanals([]);
+  });
+
+  test('digs the canals when the world has the works to', () => {
+    const rail = (lon: number, lat: number): Route => ({ kind: 'rail', weight: 1, points: [lon, lat, lon + 1, lat] });
+    expect(openCanals([])).toEqual([]);
+    expect(openCanals([rail(2, 48), { kind: 'road', weight: 1, points: [31, 30, 32, 30] }])).toEqual([]);
+    expect(openCanals([rail(31, 30)])).toEqual(['suez']);
+    expect(openCanals([{ kind: 'air', weight: 1, points: [0, 0, 10, 10] }])).toEqual(['suez', 'panama']);
   });
 
   test('stays overland where the sea is no sensible way, and a short one is no boat trip', () => {
@@ -111,6 +150,36 @@ describe('a long journey', () => {
     expect(wetShare(go([rangoon, shanghai], 'rifle', true))).toBeGreaterThan(0.8);
     // A short one is still marched.
     expect(wetShare(go([rangoon, place(105.6, 18.6)], 'rifle', true))).toBeLessThan(0.1);
+  });
+});
+
+describe('a short crossing', () => {
+  const router = new Router(earth, dry);
+  const go = (stops: Place[], age: Parameters<Router['way']>[1]): Way => {
+    router.way(stops, age);
+    while (router.busy) router.work(5);
+    return router.way(stops, age)!;
+  };
+
+  test('is made from port to port by those with the ships, not from a far cape', () => {
+    // Taranto and Athens are on one landmass, Tunis and Palermo are not.
+    for (const [from, to] of [[place(17.2, 40.5), place(23.7, 38)], [place(10.2, 36.8), place(13.4, 38.1)], [place(12.5, 41.9), place(23.7, 38)]]) {
+      const way = points(go([from, to], 'rifle'));
+      const first = way.find((p) => p.wet)!;
+      expect(Math.hypot(first.lon - from.lon, first.lat - from.lat)).toBeLessThan(0.6);
+      expect(way.filter((p) => p.wet).length / way.length).toBeGreaterThan(0.8);
+    }
+    // In the bronze age they still walk the heel of Italy first.
+    expect(wetShare(go([place(12.5, 41.9), place(23.7, 38)], 'bronze'))).toBeLessThan(0.4);
+  });
+
+  test('is shown by the way found before while another is searched', () => {
+    const stops = [place(10.2, 36.8), place(13.4, 38.1)];
+    expect(router.before(stops)).toBeDefined();
+    const moved = [{ ...stops[0], lat: 36.82 }, stops[1]];
+    expect(router.way(moved, 'rifle')).toBeUndefined();
+    expect(router.before(moved)).toBeDefined();
+    expect(router.before([stops[1], stops[0]])).toBeUndefined();
   });
 });
 

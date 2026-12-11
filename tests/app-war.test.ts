@@ -82,15 +82,37 @@ describe('where a battle is drawn', () => {
     expect(marks[0].fullPx).toBe(marks[0].minPx);
     expect(marks[2].fullPx).toBeLessThan(4);
     expect(marks[1].fullPx).toBeGreaterThan(marks[1].minPx);
-    expect(marks[1].fullPx).toBeLessThanOrEqual(220);
+    expect(marks[1].arrowPx).toBeGreaterThanOrEqual(marks[1].minPx);
+    expect(marks[1].fullPx).toBeGreaterThan(marks[1].arrowPx);
+    expect(marks[1].fullPx).toBeLessThanOrEqual(600);
     const { data, count } = warQuads([marks[1]], [], { polities: [polity(1), polity(2)] }, 'iron');
     const quads = Array.from({ length: count }, (_, i) => data.subarray(i * WAR_STRIDE, (i + 1) * WAR_STRIDE));
-    // Its arrow, its leader and its mark show with it; the others wait.
+    // Its mark shows first, then its arrow and its leader; the others wait.
     const least = (kind: number) => quads.filter((q) => q[4] === kind).map((q) => q[11]);
-    for (const px of [...least(Quad.Arrow), ...least(Quad.Mark)]) expect(px).toBeCloseTo(marks[1].minPx, 3);
+    for (const px of least(Quad.Mark)) expect(px).toBeCloseTo(marks[1].minPx, 3);
+    for (const px of least(Quad.Arrow)) expect(px).toBeCloseTo(marks[1].arrowPx, 3);
     const column = least(Quad.March);
-    expect(column[0]).toBeCloseTo(marks[1].minPx, 3);
+    expect(column[0]).toBeCloseTo(marks[1].arrowPx, 3);
     for (const px of [...column.slice(1), ...least(Quad.Stand)]) expect(px).toBeGreaterThanOrEqual(marks[1].fullPx - 0.001);
+  });
+
+  test('keeps what was shown in its place when a newer fight breaks out beside it', () => {
+    const old = { battle: battle(10, here, there), born: 0, until: Infinity };
+    const [alone] = battleMarks([old], ground);
+    const newer = { battle: battle(12, here, cellAt(11.5, 42)), born: 1, until: Infinity };
+    const [first, second] = battleMarks([newer, old], ground);
+    const kept = [first, second].find((m) => m.battle.year === 10)!;
+    const waiting = [first, second].find((m) => m.battle.year === 12)!;
+    expect([kept.minPx, kept.arrowPx, kept.fullPx]).toEqual([alone.minPx, alone.arrowPx, alone.fullPx]);
+    expect(waiting.minPx).toBeGreaterThan(kept.minPx);
+  });
+
+  test('draws no arrow across a continent while its way is still being searched', () => {
+    const searching: Ground = { ...ground, way: () => undefined };
+    const [far] = battleMarks([{ battle: battle(1, here, cellAt(60, 42)), born: 0, until: Infinity }], searching);
+    const [close] = battleMarks([{ battle: battle(1, here, there), born: 0, until: Infinity }], searching);
+    expect(far.way).toBeNull();
+    expect(close.way).not.toBeNull();
   });
 
   test('keeps the way short across the date line', () => {
@@ -131,6 +153,18 @@ describe('troops along a border', () => {
       expect(stations[i].minPx).toBeGreaterThan(0);
       expect(stations[i].minPx).toBeGreaterThanOrEqual(stations[i - 1].minPx);
     }
+  });
+
+  test('stay where they stood while the border runs there', () => {
+    const { owner, land } = twoStates();
+    const quiet = new Set([1 * 65536 + 2]);
+    const first = frontStations(owner, land, quiet);
+    // The border moves east in the far south, which shifts its middle.
+    for (const c of land) if (cellLat(c) < 41 && cellLon(c) < 11) owner[c] = 1;
+    const next = frontStations(owner, land, quiet, first);
+    const stood = first.filter((s) => s.lat > 41.5);
+    expect(stood.length).toBeGreaterThan(0);
+    for (const s of stood) expect(next.some((n) => n.lon === s.lon && n.lat === s.lat)).toBe(true);
   });
 
   test('do not gather where the two do not touch, or are at peace', () => {

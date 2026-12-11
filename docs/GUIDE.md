@@ -176,14 +176,28 @@ rivers and roads, and by sea where it must cross it, with the soldiers taking sh
 A journey of more than about a thousand kilometres also goes by sea where that is the sensible way
 for the ships of the age: bronze-age armies march, iron-age ones sail a little more readily, and
 from the age of gunpowder a long voyage often beats a long march (never by choice through the
-Arctic ice, and not where roads and railways make the march the easier way). They look like the age (spears and riders, then muskets and cannon, then tanks and planes). A war
-band is two or three small figures under a small mark; the host of an empire is a long column of
-large ones.
+Arctic ice, and not where roads and railways make the march the easier way). A shorter journey that
+has open sea to cross is made from port to port too, not by marching to the nearest cape first, from
+the iron age on. They look like the age (spears and riders, then muskets and cannon, then tanks and
+planes). A war band is two or three small figures under a small mark; the host of an empire is a long
+column of large ones.
 
-Where fights crowd together not all of that is drawn at once. From a middle height one of them has
-its army drawn up, and its neighbours only their arrow, their leader and their mark; the columns,
-defenders, aircraft and refugees come in as you zoom and there is room for them, a long column
-filling out as its way grows long enough on screen.
+The two great ship canals are on the map once the world has the works to dig them, whatever the
+calendar says: Suez once a railway reaches its isthmus, and Panama once people fly (which brings
+Suez with it, wherever the rails run). Each shows as a small waterway and ships pass through it.
+Before that, a long voyage that would have gone through goes round Africa or South America instead,
+or the army marches the long way overland; one that starts or ends near the isthmus lands, marches
+across it and takes ship again. History does not know of the canals, and its trade lanes are drawn
+as before (`src/atlas/canal.ts`).
+
+Where fights crowd together not all of that is drawn at once. From far off some show nothing and
+some only their mark, a war not otherwise in sight getting its turn before another fight of one that
+is; then come the arrow and whoever leads the way, and last the column, defenders, aircraft and
+refugees, as you zoom and there is room for them. An arrow into a crowded place is drawn no longer
+than there is room for, and a column fills out as its arrow grows long enough on screen. Fights at
+one spot share one mark, the latest one's. While history plays, what is already shown keeps its
+place and a newer fight in a crowd waits its turn, so that nothing jumps about between one update
+and the next.
 
 The marks tell the fights apart. Rest the pointer on one to read who is fighting where, and click it
 to fly down there; history waits while you are there.
@@ -204,12 +218,13 @@ their nearest coasts and the fleet of the one that began it stands off the other
 two muster at either end of the line). Coasts that a ship can sail between are preferred, so that
 the line does not set out from a closed sea such as the Black Sea or the Caspian, and since the
 countries in between are other people's, a long one goes round them by sea. Border troops too make
-way from afar for a fight or for another border's troops.
+way from afar for a fight or for another border's troops. They stay where they stand for as long as
+the border runs there.
 
 A battle is news for three years, and at speed its mark lingers a few seconds so that it can be
 seen. From far off one mark stands for a crowd of them. All of it fades away as the houses come into
 view, and none of it changes history (`src/atlas/war.ts`; the ways are found in `route.ts`, a few
-milliseconds in each frame, and an arrow goes straight until its way is known).
+milliseconds in each frame; until a way is known a short arrow goes straight and a long one waits).
 
 ### The wars in a list
 

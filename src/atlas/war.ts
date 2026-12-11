@@ -9,6 +9,7 @@ import { mix, roll } from '../shared/rng.ts';
 import { battlesNow, bearing, type Arms } from '../shared/war.ts';
 import type { Battle, WorldSnapshot } from '../shared/world.ts';
 import { wrapLon, type Camera } from './camera.ts';
+import { onCanal } from './canal.ts';
 import { hsl, type Rgb } from './layers.ts';
 import type { Place, Way } from './route.ts';
 
@@ -65,6 +66,14 @@ export interface ShownBattle {
   /** When it first showed and when it is gone, in the seconds of the map's clock. */
   born: number;
   until: number;
+  /**
+   * Kept from the first time it was placed, so that it holds still while history plays: its turn in
+   * the order that settles who is shown where fights crowd, where its army passes, and those who
+   * flee it.
+   */
+  seat?: number;
+  stops?: Place[];
+  flees?: { way: Way; people: number };
 }
 
 /**
@@ -127,16 +136,20 @@ export interface BattleMark extends ShownBattle {
   sea: boolean;
   /** The zoom from which it shows, so that a crowded front does not pile up from afar. */
   minPx: number;
-  /**
-   * The zoom from which its whole army is drawn. Until then, where fights crowd together, one has
-   * only its arrow, its mark and whoever leads the way.
-   */
+  /** The zoom from which its arrow and whoever leads the way show. Until then only its mark does. */
+  arrowPx: number;
+  /** The zoom from which its whole army is drawn. */
   fullPx: number;
+  /** Degrees to the nearest fight that comes before it: its arrow is no longer than there is room for. */
+  room: number;
   /** The size of its army, as `hostScale` has it. */
   scale: number;
   /** A later fight at the very same spot has the mark there; this one keeps only its army. */
   covered: boolean;
-  /** The way the army takes to here. Null for the mark of a fight passed through on the way on. */
+  /**
+   * The way the army takes to here. Null for the mark of a fight passed through on the way on, and
+   * while a long way is still being searched.
+   */
   way: Way | null;
   /** Where it fought on the way, if it did and went on: its way is shown at least back to there. */
   through: { lon: number; lat: number } | null;
@@ -151,7 +164,7 @@ export interface Ground {
   /** Whether a cell is open water; by its middle if not said. */
   water?(cell: number): boolean;
   /** The way over the ground through these cells, once it has been found. */
-  way?(stops: { cell: number; lon: number; lat: number }[], arms: Arms | undefined): Way | undefined;
+  way?(stops: Place[], arms: Arms | undefined): Way | undefined;
   /** The way people leave a town taken by this battle, if there are any and it has been found. */
   flight?(battle: Battle): { way: Way; people: number } | null;
 }
@@ -183,14 +196,30 @@ const TIERS: readonly [number, number][] = [
   [0.6, 85],
 ];
 const LAST_TIER = 170;
+/** A fight of another war needs this much less of a tile, so that no war goes unseen under another's. */
+const OTHER_WAR = 0.5;
+/** Fights nearer than this, in degrees, are at one spot, and one mark does for them. */
+const SAME_SPOT = 0.04;
 /** Screen pixels between a fight on the way and the town's mark before both show. */
 const APART = 36;
-/** Screen pixels a fight needs to the next before it draws all its soldiers, and the zoom by which every one does. */
+/**
+ * Screen pixels a fight needs to the ones before it: for its mark, for its arrow and leader, and for
+ * all its soldiers. By `ALL_ARMIES` every army is drawn, and by `ALL_ARROWS` every arrow.
+ */
+const MARK_ROOM = 30;
+/** Camera pixels per degree that no view of the whole map is much under. */
+const FAR_OUT = 8;
+const ARROW_ROOM = 60;
 const ARMY_ROOM = 120;
-const ALL_ARMIES = 220;
+const ALL_ARROWS = 400;
+const ALL_ARMIES = 600;
+/** A way longer than this, in degrees, is not guessed at as the crow flies while it is searched. */
+const GUESS = 6;
 /** Screen pixels of its way each figure of a column wants, and the figures that march however short the way. */
 const FIGURE_ROOM = 22;
 const ALWAYS_MARCH = 2;
+/** By this zoom a column on a long enough way is whole. */
+const WHOLE_COLUMN = 220;
 
 const degreesApart = (a: { lon: number; lat: number }, b: { lon: number; lat: number }): number => Math.hypot(wrapLon(a.lon - b.lon) * Math.cos(a.lat * RAD), a.lat - b.lat);
 
@@ -210,64 +239,108 @@ export function armyStops(battle: Pick<Battle, 'cell' | 'from' | 'met' | 'repell
   return battle.repelled ? [from, middle(met)] : [from, middle(met), town];
 }
 
+/** Which war a battle is part of, as near as its record tells. */
+const warOf = (battle: Battle): number => battle.war ?? -pairKey(battle.winner, battle.loser);
+
 export function battleMarks(shown: readonly ShownBattle[], ground: Ground): BattleMark[] {
   const water = (cell: number): boolean => ground.water?.(cell) ?? !ground.onLand(cellLon(cell), cellLat(cell));
   /** Fights passed through on the way, with the mark their army goes on to. */
   const passed: [BattleMark, BattleMark][] = [];
+  const entries = new Map<BattleMark, ShownBattle>();
   const marks = shown.map((entry): BattleMark => {
-    const { battle } = entry;
+    const { battle, born, until } = entry;
     const held = battle.repelled === true;
     const met = battle.met === battle.cell || battle.met === battle.from ? undefined : battle.met;
-    const stops = armyStops(battle, ground.spot);
+    const stops = (entry.stops ??= armyStops(battle, ground.spot));
     const from = stops[0];
     const end = stops[stops.length - 1];
     const local = battle.from === battle.cell;
-    const way = (local ? undefined : ground.way?.(stops, battle.arms)) ?? straightWay(stops, ground.onLand);
+    const found = local ? undefined : ground.way?.(stops, battle.arms);
+    const guess = found ?? straightWay(stops, ground.onLand);
+    // Better no arrow for a moment than one straight across a continent.
+    const way = !found && !local && ground.way && degreesApart(from, end) > GUESS ? null : guess;
     let wet = 0;
-    for (let i = 2; i < way.length; i += 3) wet += way[i];
+    for (let i = 2; i < guess.length; i += 3) wet += guess[i];
     const where: Where = held && met !== undefined ? (water(met) ? 'sea' : 'field') : 'town';
-    const shared = { ...entry, held, fromLon: wrapLon(from.lon), fromLat: from.lat, sea: wet > way.length / 3 / 3, minPx: LAST_TIER, scale: hostScale(battle.men), fullPx: 0, flight: null, covered: false, through: null };
-    const mark: BattleMark = { ...shared, where, cell: end.cell, lon: end.lon, lat: end.lat, way };
+    const common = { battle, born, until, held, fromLon: wrapLon(from.lon), fromLat: from.lat, sea: wet > guess.length / 3 / 3, minPx: LAST_TIER, scale: hostScale(battle.men), arrowPx: 0, fullPx: 0, room: Infinity, flight: null, covered: false, through: null };
+    const mark: BattleMark = { ...common, where, cell: end.cell, lon: end.lon, lat: end.lat, way };
+    entries.set(mark, entry);
     if (!held && met !== undefined) {
-      mark.through = { lon: cellLon(met), lat: cellLat(met) };
-      passed.push([{ ...shared, where: water(met) ? 'sea' : 'field', cell: met, lon: cellLon(met), lat: cellLat(met), way: null }, mark]);
+      if (way) mark.through = { lon: cellLon(met), lat: cellLat(met) };
+      passed.push([{ ...common, where: water(met) ? 'sea' : 'field', cell: met, lon: cellLon(met), lat: cellLat(met), way: null }, mark]);
     }
     return mark;
   });
-  // Newest first, then bloodiest: from far off a stretch of front is stood for by one of its fights.
-  const order = marks.slice().sort((a, b) => b.battle.year - a.battle.year || b.battle.dead - a.battle.dead || a.battle.cell - b.battle.cell);
-  const taken: { lon: number; lat: number }[][] = TIERS.map(() => []);
-  const spots = new Set<string>();
+  const newest = marks.slice().sort((a, b) => b.battle.year - a.battle.year || b.battle.dead - a.battle.dead || a.battle.cell - b.battle.cell);
+  /** The marks at one spot, the latest first: it has the mark there. */
+  const spots: BattleMark[][] = [];
   const told = new Set<number>();
-  for (const mark of order) {
-    const spot = `${mark.lon}:${mark.lat}`;
-    mark.covered = spots.has(spot);
-    spots.add(spot);
+  for (const mark of newest) {
+    const spot = spots.find((s) => degreesApart(mark, s[0]) < SAME_SPOT);
+    mark.covered = spot !== undefined;
+    if (spot) spot.push(mark);
+    else spots.push([mark]);
     // People stream out of a town only if the latest fight for it was lost.
     if (mark.where === 'town' && !told.has(mark.cell)) {
       told.add(mark.cell);
-      if (!mark.held) mark.flight = ground.flight?.(mark.battle) ?? null;
+      const entry = entries.get(mark)!;
+      if (!mark.held) {
+        entry.flees ??= ground.flight?.(mark.battle) || undefined;
+        mark.flight = entry.flees ?? null;
+      }
     }
+  }
+  // Who is shown where fights crowd. A spot that has had its turn keeps it, so that nothing swaps
+  // places while history plays; new ones come after, one of each war first, then newest and bloodiest.
+  const seat = (spot: BattleMark[]): number => spot.reduce((least, m) => Math.min(least, entries.get(m)!.seat ?? Infinity), Infinity);
+  const wars = new Set(spots.filter((s) => seat(s) < Infinity).map((s) => warOf(s[0].battle)));
+  const fresh = spots.filter((s) => seat(s) === Infinity);
+  const first = new Set<BattleMark[]>();
+  for (const spot of fresh) {
+    if (wars.has(warOf(spot[0].battle))) continue;
+    wars.add(warOf(spot[0].battle));
+    first.add(spot);
+  }
+  const order = [...spots.filter((s) => seat(s) < Infinity).sort((a, b) => seat(a) - seat(b)), ...fresh.filter((s) => first.has(s)), ...fresh.filter((s) => !first.has(s))];
+  let turn = order.reduce((most, s) => (seat(s) < Infinity ? Math.max(most, seat(s) + 1) : most), 0);
+
+  const taken: BattleMark[][] = TIERS.map(() => []);
+  const roomed: BattleMark[] = [];
+  const settle = (mark: BattleMark, least: number): void => {
+    const near = Math.max(SAME_SPOT, roomed.reduce((n, o) => Math.min(n, degreesApart(mark, o)), Infinity));
+    // Marks far enough apart for any view are left to the tiles.
+    mark.minPx = Math.max(least, MARK_ROOM / near > FAR_OUT ? MARK_ROOM / near : 0);
+    mark.arrowPx = Math.max(mark.minPx, Math.min(ALL_ARROWS, ARROW_ROOM / near));
+    mark.fullPx = Math.max(mark.arrowPx, Math.min(ALL_ARMIES, ARMY_ROOM / near));
+    mark.room = near;
+  };
+  for (const spot of order) {
+    const [mark] = spot;
+    for (const m of spot) {
+      const entry = entries.get(m)!;
+      entry.seat ??= seat(spot) < Infinity ? seat(spot) : turn++;
+    }
+    let tier = LAST_TIER;
     for (let t = 0; t < TIERS.length; t++) {
       const [size, px] = TIERS[t];
-      const crowded = taken[t].some((o) => degreesApart(mark, o) < size);
-      if (crowded) continue;
-      mark.minPx = px;
+      if (taken[t].some((o) => degreesApart(mark, o) < size * (warOf(o.battle) === warOf(mark.battle) ? 1 : OTHER_WAR))) continue;
+      tier = px;
       for (let finer = t; finer < TIERS.length; finer++) taken[finer].push(mark);
       break;
     }
+    settle(mark, tier);
+    roomed.push(mark);
+    // The earlier fights at the same spot keep only their armies, and those once there is room.
+    for (const older of spot.slice(1)) {
+      older.minPx = mark.minPx;
+      older.arrowPx = older.fullPx = Math.min(ALL_ARMIES, Math.max(mark.fullPx, ARMY_ROOM));
+      older.room = SAME_SPOT;
+    }
   }
   for (const [mark, onward] of passed) {
-    mark.covered = spots.has(`${mark.lon}:${mark.lat}`);
-    spots.add(`${mark.lon}:${mark.lat}`);
-    mark.minPx = Math.max(onward.minPx, APART / Math.max(0.01, degreesApart(mark, onward)));
-  }
-  // Room for soldiers goes the same way: to the newest first, then as the zoom parts the rest.
-  const roomed: BattleMark[] = [];
-  for (const mark of [...order, ...passed.map(([m]) => m)]) {
-    const near = roomed.reduce((least, o) => Math.min(least, degreesApart(mark, o)), Infinity);
-    mark.fullPx = Math.max(mark.minPx, Math.min(ALL_ARMIES, ARMY_ROOM / near));
-    roomed.push(mark);
+    mark.covered = spots.some((s) => degreesApart(mark, s[0]) < SAME_SPOT);
+    settle(mark, Math.max(onward.minPx, APART / Math.max(0.01, degreesApart(mark, onward))));
+    if (!mark.covered) roomed.push(mark);
   }
   return [...marks, ...passed.map(([mark]) => mark)];
 }
@@ -349,8 +422,14 @@ interface Edge {
   dy: number;
 }
 
-/** Where troops gather: spread along each shared border of the wars in `quiet`. */
-export function frontStations(owner: Uint16Array, land: ArrayLike<number>, quiet: ReadonlySet<number>): FrontStation[] {
+/** Troops stay where they stood last time if their border still runs within this of it, in degrees. */
+const STAY = 0.4;
+
+/**
+ * Where troops gather: spread along each shared border of the wars in `quiet`. Those of `before`
+ * stay put as long as the border does, so that nobody hops about as it shifts.
+ */
+export function frontStations(owner: Uint16Array, land: ArrayLike<number>, quiet: ReadonlySet<number>, before: readonly FrontStation[] = []): FrontStation[] {
   if (quiet.size === 0) return [];
   const involved = new Set<number>();
   for (const key of quiet) involved.add(Math.floor(key / 65536)).add(key % 65536);
@@ -379,7 +458,13 @@ export function frontStations(owner: Uint16Array, land: ArrayLike<number>, quiet
   }
   const stations: FrontStation[] = [];
   const most = Math.max(1, Math.min(STATIONS, Math.floor(ALL_STATIONS / Math.max(1, borders.size))));
-  const apart = (p: Edge, q: Edge): number => Math.hypot(wrapLon(p.lon - q.lon) * Math.cos(p.lat * RAD), p.lat - q.lat);
+  const apart = (p: Pick<Edge, 'lon' | 'lat'>, q: Pick<Edge, 'lon' | 'lat'>): number => Math.hypot(wrapLon(p.lon - q.lon) * Math.cos(p.lat * RAD), p.lat - q.lat);
+  const stood = new Map<number, FrontStation[]>();
+  for (const station of before) {
+    const key = pairKey(station.a, station.b);
+    if (!stood.has(key)) stood.set(key, []);
+    stood.get(key)!.push(station);
+  }
   for (const [key, edges] of [...borders].sort((p, q) => p[0] - q[0])) {
     // The first stands near the middle of the border, and each next one as far from the others as can be.
     const mid = edges[0];
@@ -390,10 +475,25 @@ export function frontStations(owner: Uint16Array, land: ArrayLike<number>, quiet
       sy += e.lat - mid.lat;
     }
     const centre = { lon: mid.lon + sx / edges.length, lat: mid.lat + sy / edges.length, dx: 0, dy: 0 };
-    let pick = edges.reduce((best, e) => (apart(e, centre) < apart(best, centre) ? e : best), mid);
+    const nearestTo = (at: Pick<Edge, 'lon' | 'lat'>): Edge => {
+      let best = mid;
+      let near = apart(mid, at);
+      for (const e of edges) {
+        const d = apart(e, at);
+        if (d < near) [best, near] = [e, d];
+      }
+      return best;
+    };
+    const kept: Edge[] = [];
+    for (const station of stood.get(key) ?? []) {
+      const edge = nearestTo(station);
+      if (kept.length < most && apart(edge, station) <= STAY && kept.every((k) => apart(k, edge) >= STATION_APART * 0.7)) kept.push(edge);
+    }
+    let pick = kept[0] ?? nearestTo(centre);
     const nearest = edges.map(() => Infinity);
     let room = Infinity;
     for (let k = 0; k < most; k++) {
+      if (k > 0 && k < kept.length) room = Math.min(...kept.slice(0, k).map((e) => apart(e, kept[k])));
       let dx = 0;
       let dy = 0;
       for (const e of edges) {
@@ -416,6 +516,10 @@ export function frontStations(owner: Uint16Array, land: ArrayLike<number>, quiet
         nearest[i] = Math.min(nearest[i], apart(edges[i], pick));
         if (far < 0 || nearest[i] > nearest[far]) far = i;
       }
+      if (k + 1 < kept.length) {
+        pick = kept[k + 1];
+        continue;
+      }
       room = nearest[far];
       if (room < STATION_APART) break;
       pick = edges[far];
@@ -424,9 +528,13 @@ export function frontStations(owner: Uint16Array, land: ArrayLike<number>, quiet
   return stations;
 }
 
-/** Screen pixels border troops need to other troops and to fights, and the zoom by which all of them show. */
+/**
+ * Screen pixels border troops need to other troops and to fights. By `ALL_FRONTS` every border has
+ * its first troops out, however crowded; the rest of it waits longer beside a fight.
+ */
 const FRONT_ROOM = 80;
 const ALL_FRONTS = 90;
+const ALL_BY_FIGHTS = 400;
 
 /**
  * Border troops stand aside from afar where a fight or another border's troops have the ground,
@@ -439,12 +547,12 @@ export function thinFronts(fronts: readonly FrontStation[], marks: readonly Batt
     .sort((p, q) => p.minPx - q.minPx)
     .map((front) => {
       let least = front.minPx;
-      const crowd = (other: { lon: number; lat: number }, from: number): void => {
-        const px = Math.min(ALL_FRONTS, FRONT_ROOM / degreesApart(front, other));
+      const crowd = (other: { lon: number; lat: number }, from: number, most = ALL_FRONTS): void => {
+        const px = Math.min(most, FRONT_ROOM / degreesApart(front, other));
         // What does not show yet cannot be in the way.
         if (from < px) least = Math.max(least, px);
       };
-      for (const mark of marks) crowd(mark, mark.minPx);
+      for (const mark of marks) crowd(mark, mark.minPx, front.minPx === 0 ? ALL_FRONTS : ALL_BY_FIGHTS);
       // Those of its own border were spaced apart when they were placed.
       for (const other of placed) if (other.a !== front.a || other.b !== front.b) crowd(other, other.minPx);
       const thinned = { ...front, minPx: least };
@@ -511,8 +619,11 @@ function around(c: number): number[] {
   return cells;
 }
 
-/** The wars in `quiet` that no border stations stand for. */
-export function standoffs(world: Pick<WorldSnapshot, 'polities' | 'warLog'>, owner: Uint16Array, land: ArrayLike<number>, flags: ArrayLike<number>, quiet: ReadonlySet<number>, fronts: readonly FrontStation[]): { apart: Standoff[]; touching: FrontStation[] } {
+/**
+ * The wars in `quiet` that no border stations stand for. One shown in `before` keeps the coasts it
+ * ran between while both are still held, so that its line does not leap about the map.
+ */
+export function standoffs(world: Pick<WorldSnapshot, 'polities' | 'warLog'>, owner: Uint16Array, land: ArrayLike<number>, flags: ArrayLike<number>, quiet: ReadonlySet<number>, fronts: readonly FrontStation[], before: readonly Standoff[] = []): { apart: Standoff[]; touching: FrontStation[] } {
   const apart: Standoff[] = [];
   const touching: FrontStation[] = [];
   const bordered = new Set(fronts.map((f) => pairKey(f.a, f.b)));
@@ -542,6 +653,12 @@ export function standoffs(world: Pick<WorldSnapshot, 'polities' | 'warLog'>, own
     let b = key % 65536;
     const war = world.warLog?.find((w) => w.ended === undefined && pairKey(w.sides[0], w.sides[1]) === key);
     if (war) [a, b] = war.sides;
+    const holds = (cell: number, id: number): boolean => (family.get(owner[cell]) ?? owner[cell]) === (family.get(id) ?? id);
+    const last = before.find((w) => pairKey(w.a, w.b) === key && holds(w.from, w.a) && holds(w.to, w.b));
+    if (last) {
+      apart.push({ a: last.a, b: last.b, from: last.from, to: last.to });
+      continue;
+    }
     let near = Infinity;
     let from = -1;
     let to = -1;
@@ -706,43 +823,110 @@ export interface WarQuads {
   /** Quads that lie under the names, then the battle marks, which lie over them. */
   under: number;
   count: number;
-  /**
-   * The ways the quads follow, `WAY_SAMPLES` points of four numbers to a row: degrees east of the
-   * way's end, latitude, 1 over water, and (the same all along) the degrees from the end that must
-   * be shown however long the way is.
-   */
+  /** The ways the quads follow, `WAY_SAMPLES` points of four numbers to a row (see `sampleWay`). */
   ways: Float32Array;
   rows: number;
 }
 
-/**
- * A way cut into even steps, ready for the shader, with its end and its length in degrees. The way
- * back to `through` is not to be cut short on screen.
- */
-export function sampleWay(way: Way, into: number[], through: { lon: number; lat: number } | null = null): { lon: number; lat: number; length: number } {
+/** Of a way too long to keep whole, the points that matter most to its shape. */
+function bones(way: Way): number[] {
   const n = way.length / 3;
-  const along = [0];
-  for (let i = 1; i < n; i++) along.push(along[i - 1] + Math.hypot((way[i * 3] - way[i * 3 - 3]) * Math.cos(way[i * 3 + 1] * RAD), way[i * 3 + 1] - way[i * 3 - 2]));
-  const length = along[n - 1];
-  const endLon = way[n * 3 - 3];
+  if (n <= WAY_SAMPLES) return Array.from({ length: n }, (_, i) => i);
+  const keep = new Set([0, n - 1]);
+  for (let i = 1; i < n - 1; i++) if (way[i * 3 + 2] && onCanal(way[i * 3], way[i * 3 + 1])) keep.add(i);
+  // Where an army takes ship or lands.
+  for (let i = 1; i < n && keep.size < WAY_SAMPLES / 2; i++) if (way[i * 3 + 2] !== way[i * 3 - 1]) keep.add(i - 1).add(i);
+  // Then, as often as there is room, whatever strays furthest from the line drawn so far.
+  const stray = (a: number, b: number): { a: number; b: number; at: number; far: number } => {
+    const narrow = Math.cos(way[a * 3 + 1] * RAD);
+    const dx = (way[b * 3] - way[a * 3]) * narrow;
+    const dy = way[b * 3 + 1] - way[a * 3 + 1];
+    const length = Math.hypot(dx, dy) || 1e-9;
+    const span = { a, b, at: -1, far: 0 };
+    for (let i = a + 1; i < b; i++) {
+      const px = (way[i * 3] - way[a * 3]) * narrow;
+      const py = way[i * 3 + 1] - way[a * 3 + 1];
+      const far = Math.abs(dy * px - dx * py) / length;
+      if (far >= span.far) [span.at, span.far] = [i, far];
+    }
+    return span;
+  };
+  const ends = [...keep].sort((a, b) => a - b);
+  const spans = ends.slice(1).map((b, i) => stray(ends[i], b));
+  while (keep.size < WAY_SAMPLES) {
+    let worst = 0;
+    for (let i = 1; i < spans.length; i++) if (spans[i].far > spans[worst].far) worst = i;
+    const { a, b, at } = spans[worst];
+    if (at < 0) break;
+    keep.add(at);
+    spans.splice(worst, 1, stray(a, at), stray(at, b));
+  }
+  return [...keep].sort((a, b) => a - b);
+}
+
+interface Sampled {
+  /** `WAY_SAMPLES` points of three numbers (degrees east of the end, latitude, wet) and how far along each is, 0 to 1. */
+  points: Float32Array;
+  length: number;
+}
+
+const samples = new WeakMap<Way, Sampled>();
+
+/** A way cut into the shader's number of points, closer together where it bends. */
+function cut(way: Way): Sampled {
+  let done = samples.get(way);
+  if (done) return done;
+  const keys = bones(way);
+  const reach = keys.slice(1).map((b, i) => Math.hypot((way[b * 3] - way[keys[i] * 3]) * Math.cos(way[b * 3 + 1] * RAD), way[b * 3 + 1] - way[keys[i] * 3 + 1]));
+  const length = reach.reduce((sum, d) => sum + d, 0);
+  // The points to spare go to the longest stretches.
+  const pieces = reach.map(() => 1);
+  for (let spare = WAY_SAMPLES - keys.length; spare > 0; spare--) {
+    let longest = 0;
+    for (let i = 1; i < reach.length; i++) if (reach[i] / pieces[i] > reach[longest] / pieces[longest]) longest = i;
+    pieces[longest]++;
+  }
+  const points = new Float32Array(WAY_SAMPLES * 4);
+  const endLon = way[way.length - 3];
+  let o = 0;
+  let along = 0;
+  const push = (a: number, b: number, t: number, at: number): void => {
+    points[o++] = way[a * 3] + (way[b * 3] - way[a * 3]) * t - endLon;
+    points[o++] = way[a * 3 + 1] + (way[b * 3 + 1] - way[a * 3 + 1]) * t;
+    points[o++] = way[(t < 0.5 ? a : b) * 3 + 2];
+    points[o++] = length > 0 ? at / length : 0;
+  };
+  for (let i = 0; i < reach.length; i++) {
+    for (let k = 0; k < pieces[i]; k++) push(keys[i], keys[i + 1], k / pieces[i], along + (reach[i] * k) / pieces[i]);
+    along += reach[i];
+  }
+  const last = way.length / 3 - 1;
+  while (o < points.length) push(last, last, 0, length);
+  samples.set(way, (done = { points, length }));
+  return done;
+}
+
+/**
+ * A way made ready for the shader, with its end and its length in degrees. Each point is four
+ * numbers: degrees east of the end, latitude, 1 over water, and how far along it is (0 to 1). The
+ * first and last are always 0 and 1, so their fourth numbers say other things: how far back from the
+ * end must be shown however long the way is (the fight passed `through`), and the `room` it has.
+ */
+export function sampleWay(way: Way, into: number[], through: { lon: number; lat: number } | null = null, room = Infinity): { lon: number; lat: number; length: number } {
+  const { points, length } = cut(way);
   let reach = 0;
   if (through) {
     let near = Infinity;
-    for (let i = 0; i < n; i++) {
-      const d = Math.hypot(wrapLon(way[i * 3] - through.lon), way[i * 3 + 1] - through.lat);
-      if (d < near) [near, reach] = [d, length - along[i]];
+    for (let i = 0; i < WAY_SAMPLES; i++) {
+      const d = Math.hypot(wrapLon(points[i * 4] + way[way.length - 3] - through.lon), points[i * 4 + 1] - through.lat);
+      if (d < near) [near, reach] = [d, length * (1 - points[i * 4 + 3])];
     }
   }
-  let i = 1;
-  for (let k = 0; k < WAY_SAMPLES; k++) {
-    const d = (length * k) / (WAY_SAMPLES - 1);
-    while (i < n - 1 && along[i] < d) i++;
-    const a = Math.max(0, i - 1);
-    const span = along[i] - along[a];
-    const t = span > 0 ? Math.min(1, Math.max(0, (d - along[a]) / span)) : 0;
-    into.push(way[a * 3] + (way[i * 3] - way[a * 3]) * t - endLon, way[a * 3 + 1] + (way[i * 3 + 1] - way[a * 3 + 1]) * t, way[(t < 0.5 ? a : i) * 3 + 2], reach);
-  }
-  return { lon: wrapLon(endLon), lat: way[n * 3 - 2], length: Math.max(0.01, length) };
+  const from = into.length;
+  for (let i = 0; i < points.length; i++) into.push(points[i]);
+  into[from + 3] = reach;
+  into[from + points.length - 1] = Math.min(room, 1000);
+  return { lon: wrapLon(way[way.length - 3]), lat: way[way.length - 2], length: Math.max(0.01, length) };
 }
 
 /** Drab linen: the colour of people who are nobody's army. */
@@ -763,8 +947,8 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     into.push(place[0], place[1], place[2], place[3], kind, picture, size, seed, color[0] / 255, color[1] / 255, color[2] / 255, minPx, along, across, born, Math.min(until, 1e9));
   };
   /** A way to draw along: the place its quads are given. */
-  const follow = (way: Way, through: BattleMark['through'] = null): number[] => {
-    const end = sampleWay(way, ways, through);
+  const follow = (way: Way, through: BattleMark['through'] = null, room = Infinity): number[] => {
+    const end = sampleWay(way, ways, through, room);
     return [end.lon, end.lat, rows++, end.length];
   };
   const ribbon = (place: number[], look: number, width: number, seed: number, color: Rgb, minPx: number, born: number, until: number): void => {
@@ -818,26 +1002,34 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     quad(troops, end, Quad.Stand, host.troops[0], 23, (seed + 0.8) % 1, b, 0, 7, 12, born, 1e9);
   }
 
-  for (const m of marks) {
+  /** Armies already drawn from a place to the spot where they fight. */
+  const marched = new Set<string>();
+  const latestFirst = marks.slice().sort((a, b) => Number(a.covered) - Number(b.covered));
+  for (const m of latestFirst) {
     // A battle is drawn as the town below would show it; a front goes by the age.
     const host = HOSTS[m.battle.arms ?? arms];
     const winner = armyColor(hues.get(m.battle.winner));
     const loser = foeColor(hues.get(m.battle.winner), hues.get(m.battle.loser));
     const seed = roll(mix(m.battle.cell, m.battle.from, Math.round(m.battle.year * 10)), 2);
-    const { born, until, minPx, fullPx, scale } = m;
+    const { born, until, minPx, arrowPx, fullPx, scale } = m;
     // Which way the army came in, for what stands and flies there.
     const back = m.way ? arrival(m.way) : [wrapLon(m.fromLon - m.lon) * 0.3, (m.fromLat - m.lat) * 0.3];
     const place = [m.lon, m.lat, back[0], back[1]];
+    // Of the fights at one spot, only the latest has its soldiers standing there, and an earlier
+    // one from the same side of it has nothing more to add.
+    const gone = `${m.cell}:${m.battle.from}`;
+    if (m.covered && marched.has(gone)) continue;
+    marched.add(gone);
     if (m.way) {
-      const route = follow(m.way, m.through);
-      ribbon(route, m.held ? Ribbon.Beaten : Ribbon.Advance, 7 * scale, seed, winner, minPx, born, until);
+      const route = follow(m.way, m.through, m.room);
+      ribbon(route, m.held ? Ribbon.Beaten : Ribbon.Advance, 7 * scale, seed, winner, arrowPx, born, until);
       const men = m.battle.men;
       const column: Sprite[] = men === undefined ? [host.lead, ...host.troops] : Array.from({ length: columnLength(men) }, (_, i) => (i === 0 ? host.lead : host.troops[(i - 1) % host.troops.length]));
       column.forEach((sprite, i) => {
         // One behind the other, a little to each side of the way; a great host marches wider.
         const across = (i % 2 === 0 ? 1 : -1) * (column.length > 5 ? 6.5 : 4) * scale;
         // The leader shows with the arrow; the rest as there is room, a long column on a short way last.
-        const from = i === 0 ? minPx : i < ALWAYS_MARCH ? fullPx : Math.max(fullPx, Math.min(ALL_ARMIES, (i * FIGURE_ROOM) / route[3]));
+        const from = i === 0 ? arrowPx : i < ALWAYS_MARCH ? fullPx : Math.max(fullPx, Math.min(WHOLE_COLUMN, (i * FIGURE_ROOM) / route[3]));
         quad(troops, route, m.held ? Quad.Return : Quad.March, sprite, (i === 0 ? 30 : 26) * scale, seed, winner, from, i, across, born, until);
       });
     }
@@ -847,6 +1039,7 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
       const walkers = 2 + Math.round(4 * Math.min(1, Math.max(0, (Math.log10(Math.max(1, m.flight.people)) - 3) / 3)));
       for (let i = 0; i < walkers; i++) quad(troops, route, Quad.Return, i === 2 ? 'cart' : 'walker', i === 2 ? 23 : 21, seed, CIVIL, fullPx, i, (i % 2 === 0 ? 1 : -1) * 3, born, until);
     }
+    if (m.covered) continue;
     const afloat = m.where === 'sea';
     const rank: Sprite = afloat ? 'ship' : host.troops[host.troops.length - 1];
     const front: Sprite = afloat ? 'ship' : host.troops[0];
@@ -856,11 +1049,11 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     quad(troops, place, Quad.Stand, front, 26, (seed + 0.7) % 1, loser, fullPx, 12, -5, born, until);
     // Smoke rises on both sides of the mark.
     const smoke = m.held || m.where !== 'town' ? 2 : 6;
-    for (let i = 0; i < smoke; i++) quad(air, place, Quad.Smoke, null, 20, (seed + i * 0.17) % 1, [70, 62, 58], i < 2 ? minPx : fullPx, i % 2 === 0 ? -16 : 17, 0, born, until);
-    if (!m.held) for (let i = 0; i < (host.guns ? 3 : 1); i++) quad(air, place, Quad.Flash, null, host.guns ? 7 : 5, (seed + i * 0.37) % 1, host.guns ? [255, 214, 110] : [255, 250, 225], minPx, 0, 0, born, until);
+    for (let i = 0; i < smoke; i++) quad(air, place, Quad.Smoke, null, 20, (seed + i * 0.17) % 1, [70, 62, 58], i < 2 ? arrowPx : fullPx, i % 2 === 0 ? -16 : 17, 0, born, until);
+    if (!m.held) for (let i = 0; i < (host.guns ? 3 : 1); i++) quad(air, place, Quad.Flash, null, host.guns ? 7 : 5, (seed + i * 0.37) % 1, host.guns ? [255, 214, 110] : [255, 250, 225], i === 0 ? arrowPx : fullPx, 0, 0, born, until);
     if (host.sky && m.way && !m.sea && !m.held) quad(air, place, Quad.Fly, host.sky, 28, (seed + 0.55) % 1, winner, fullPx, 0, -9, born, until);
     // The mark's rim is the colour of whoever had the best of it there.
-    if (!m.covered) quad(over, place, Quad.Mark, markLook(m.where, m.held), MARK_RADIUS * 2 * scale, seed, m.held ? loser : winner, minPx, 0, 0, born, until);
+    quad(over, place, Quad.Mark, markLook(m.where, m.held), MARK_RADIUS * 2 * scale, seed, m.held ? loser : winner, minPx, 0, 0, born, until);
   }
 
   const under = (ground.length + troops.length + air.length) / WAR_STRIDE;
