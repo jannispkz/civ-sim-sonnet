@@ -10,7 +10,7 @@ import { battlesNow, bearing, type Arms } from '../shared/war.ts';
 import type { Battle, WorldSnapshot } from '../shared/world.ts';
 import { wrapLon, type Camera } from './camera.ts';
 import { hsl, type Rgb } from './layers.ts';
-import type { Way } from './route.ts';
+import type { Place, Way } from './route.ts';
 
 const RAD = Math.PI / 180;
 
@@ -194,22 +194,34 @@ const ALWAYS_MARCH = 2;
 
 const degreesApart = (a: { lon: number; lat: number }, b: { lon: number; lat: number }): number => Math.hypot(wrapLon(a.lon - b.lon) * Math.cos(a.lat * RAD), a.lat - b.lat);
 
+/**
+ * The places an army passes through: where it set out from, where it was met on the way, and where it
+ * stopped. Anyone shown marching with it takes the same way.
+ */
+export function armyStops(battle: Pick<Battle, 'cell' | 'from' | 'met' | 'repelled'>, spot: Ground['spot']): Place[] {
+  const met = battle.met === battle.cell || battle.met === battle.from ? undefined : battle.met;
+  const placed = (cell: number): Place => ({ cell, lon: spot(cell).lon, lat: spot(cell).lat });
+  const middle = (cell: number): Place => ({ cell, lon: cellLon(cell), lat: cellLat(cell) });
+  const town = placed(battle.cell);
+  // A province taken from itself, or from a neighbour with the same town, still needs a way in.
+  const from = battle.from === battle.cell ? { cell: battle.from, lon: town.lon - 0.5, lat: town.lat } : placed(battle.from);
+  if (met === undefined) return [from, town];
+  // An army beaten on the way never reached the town.
+  return battle.repelled ? [from, middle(met)] : [from, middle(met), town];
+}
+
 export function battleMarks(shown: readonly ShownBattle[], ground: Ground): BattleMark[] {
   const water = (cell: number): boolean => ground.water?.(cell) ?? !ground.onLand(cellLon(cell), cellLat(cell));
-  const middle = (cell: number) => ({ cell, lon: cellLon(cell), lat: cellLat(cell) });
   /** Fights passed through on the way, with the mark their army goes on to. */
   const passed: [BattleMark, BattleMark][] = [];
   const marks = shown.map((entry): BattleMark => {
     const { battle } = entry;
     const held = battle.repelled === true;
     const met = battle.met === battle.cell || battle.met === battle.from ? undefined : battle.met;
-    const town = { cell: battle.cell, ...ground.spot(battle.cell) };
-    // An army beaten on the way never reached the town.
-    const end = held && met !== undefined ? middle(met) : town;
-    // A province taken from itself, or from a neighbour with the same town, still needs a way in.
+    const stops = armyStops(battle, ground.spot);
+    const from = stops[0];
+    const end = stops[stops.length - 1];
     const local = battle.from === battle.cell;
-    const from = local ? { cell: battle.from, lon: town.lon - 0.5, lat: town.lat } : { cell: battle.from, ...ground.spot(battle.from) };
-    const stops = !held && met !== undefined ? [from, middle(met), end] : [from, end];
     const way = (local ? undefined : ground.way?.(stops, battle.arms)) ?? straightWay(stops, ground.onLand);
     let wet = 0;
     for (let i = 2; i < way.length; i += 3) wet += way[i];
