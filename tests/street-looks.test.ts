@@ -6,6 +6,7 @@ import { paintProp } from '../src/street/art.ts';
 import { position } from '../src/street/day.ts';
 import { type Brush, lamplight } from '../src/street/draw.ts';
 import { examplePlace } from '../src/street/examples.ts';
+import { walls } from '../src/street/houses.ts';
 import { flamesOf, hoursOf, lampLevel, skyLight, usualHours } from '../src/street/lights.ts';
 import type { Ground, Prop, Weather } from '../src/street/place.ts';
 import { createRegister, StreetRegister } from '../src/street/register.ts';
@@ -76,7 +77,7 @@ describe('night and dusk', () => {
   });
 
   test('what is lit is the windows of the house, and nothing else of it', () => {
-    for (const index of [1, 2, 4]) {
+    for (const index of [0, 1, 2, 4]) {
       const { ground, weather } = stageOf(index);
       for (const prop of ground.props.filter((p) => homes.has(p.kind) && !p.drowned).slice(0, 12)) {
         const whole = picture(ground, weather, prop);
@@ -98,6 +99,39 @@ describe('night and dusk', () => {
     expect(flamesOf(stageOf(4).ground)).toEqual([]);
     expect(flamesOf(stageOf(5).ground)).toEqual([]);
     expect(stageOf(4).ground.props.some((p) => p.kind === 'lamp')).toBe(true);
+  });
+});
+
+describe('houses', () => {
+  /** What stands where, whatever its colours. */
+  const outline = (data: Uint8ClampedArray) => {
+    const solid: number[] = [];
+    for (let i = 3; i < data.length; i += 4) solid.push(data[i] > 200 ? 1 : 0);
+    return solid.join('');
+  };
+
+  test('along one street are not one house repeated', () => {
+    for (const index of [0, 1, 2, 3, 4]) {
+      const { ground, weather } = stageOf(index);
+      const street = ground.props.filter((p) => homes.has(p.kind) && !p.drowned).slice(0, 24);
+      expect(street.length).toBeGreaterThan(8);
+      const pictures = street.map((prop) => picture(ground, weather, prop).data);
+      expect(new Set(pictures.map((data) => data.join())).size).toBeGreaterThan(street.length * 0.75);
+      expect(new Set(pictures.map(outline)).size).toBeGreaterThan(street.length * 0.5);
+      // Some face one way and some the other.
+      expect(new Set(street.map((prop) => walls(ground.style, prop).turned)).size).toBe(ground.style.family === 'round' ? 1 : 2);
+    }
+  });
+
+  test('differ from one climate to the next', () => {
+    const { ground, weather } = stageOf(2);
+    const prop = ground.props.find((p) => homes.has(p.kind) && p.kind !== 'tent' && p.kind !== 'shack' && !p.drowned)!;
+    const climates = (['mild', 'snow', 'desert', 'rainforest'] as const).map((climate) => {
+      const stilts = climate === 'rainforest', pitch = climate === 'snow' ? 1.9 : climate === 'desert' ? 0.5 : 1;
+      const there = Object.assign(Object.create(ground), { style: { ...ground.style, family: 'gable', climate, stilts, pitch } }) as Ground;
+      return picture(there, weather, prop).data.join();
+    });
+    expect(new Set(climates).size).toBe(4);
   });
 });
 
