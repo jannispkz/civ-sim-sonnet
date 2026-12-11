@@ -358,17 +358,15 @@ export class TownArt {
       poses[pose] = slot;
     }
     const width = selected ? 16 : 12, height = selected ? 18 : 14;
-    c.drawImage(
-      this.atlas,
-      (slot % 64) * 16,
-      (slot >> 6) * 18,
-      16,
-      18,
-      Math.round(w.x) - Math.round(width * .375),
-      Math.round(w.y) - height + 3,
-      width,
-      height,
-    );
+    // Everyone is painted facing right, and turned about the middle of their body to face left.
+    const flip = w.left && mode !== 'sleep';
+    let x = Math.round(w.x) - Math.round(width * .375);
+    if (flip) {
+      c.scale(-1, 1);
+      x -= 2 * Math.round(w.x) + (selected ? 1 : 0);
+    }
+    c.drawImage(this.atlas, (slot % 64) * 16, (slot >> 6) * 18, 16, 18, x, Math.round(w.y) - height + 3, width, height);
+    if (flip) c.scale(-1, 1);
   }
   private robot(c: Brush, w: Walker) {
     const x = Math.round(w.x), y = Math.round(w.y);

@@ -3,6 +3,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { paintProp } from '../src/street/art.ts';
+import { position } from '../src/street/day.ts';
 import { type Brush, lamplight } from '../src/street/draw.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { flamesOf, hoursOf, lampLevel, skyLight, usualHours } from '../src/street/lights.ts';
@@ -97,5 +98,29 @@ describe('night and dusk', () => {
     expect(flamesOf(stageOf(4).ground)).toEqual([]);
     expect(flamesOf(stageOf(5).ground)).toEqual([]);
     expect(stageOf(4).ground.props.some((p) => p.kind === 'lamp')).toBe(true);
+  });
+});
+
+describe('walkers', () => {
+  test('face the way they walk across the screen', () => {
+    const stage = stageOf(3), { ground, walkers } = stage;
+    let walked = 0, backwards = 0, leftward = 0;
+    for (const minute of [480, 600, 990, 1060]) {
+      for (const w of walkers) {
+        position(w, minute, ground);
+        const x = w.x, hour = w.plan[w.index];
+        if (hour.kind !== 'travel' || w.ride) continue;
+        position(w, minute + 0.2, ground);
+        if (w.plan[w.index] !== hour || Math.abs(w.x - x) < 0.5) continue;
+        walked++;
+        if (w.left) leftward++;
+        if (w.left !== w.x < x) backwards++;
+      }
+    }
+    expect(walked).toBeGreaterThan(100);
+    expect(leftward).toBeGreaterThan(walked * 0.25);
+    expect(leftward).toBeLessThan(walked * 0.75);
+    // But for the odd one just turning a corner.
+    expect(backwards).toBeLessThan(walked * 0.05);
   });
 });
