@@ -15,7 +15,7 @@ export function ActList({ session, last, leave }: { session: Session; last: numb
           <li key={record.event} class={`g-${groupOf(record.act.kind)}`}>
             <button
               class="link"
-              disabled={!event || event.cell < 0}
+              disabled={!event}
               title={record.result}
               onClick={() => {
                 leave?.();

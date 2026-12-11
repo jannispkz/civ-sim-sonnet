@@ -169,3 +169,72 @@ describe('search and jump', () => {
     expect(errors).toEqual([]);
   }, 90_000);
 });
+
+describe('news that can be followed up', () => {
+  const town = () => [...session().live.cities].filter((c) => !c.ruined).sort((a, b) => b.population - a.population)[0];
+  const offered = () => all('.story .actions button').map((b) => b.textContent);
+  const comeUp = async () => {
+    shell.camera.flyTo(shell.camera.lon, shell.camera.lat, 40, 0);
+    await until(() => !session().near.close);
+    await page.frames(3);
+  };
+
+  test('opens from the chronicle with what can still be done, and rewinds to just before', async () => {
+    session().setPace('paused');
+    const old = session().events(3).find((e) => e.cell >= 0 && e.kind === 'state')!;
+    await key('c');
+    await click('Turning points');
+    all('.chronicle .event')
+      .find((row) => row.textContent?.includes(old.text))!
+      .click();
+    await page.frames(3);
+    await key('c');
+    expect(find('.story-text')?.textContent).toBe(old.text);
+    expect(find('.story h2')?.textContent).toBe(formatYear(old.year));
+    // It is long over: it cannot be watched, only gone back to.
+    expect(offered()).not.toContain('Watch it there');
+    expect(offered()).toContain('Rewind to just before');
+
+    await click('Rewind to just before');
+    expect(session().replay!.year).toBeLessThan(old.year);
+    expect(session().replay!.year).toBeGreaterThanOrEqual(old.year - 5);
+    expect(offered()).toEqual(['Return to the present']);
+    await click('Return to the present');
+    expect(session().replay).toBeNull();
+    expect(find('.story')).not.toBeNull();
+    await key('Escape');
+    expect(find('.story')).toBeNull();
+  }, 60_000);
+
+  test('watches what is going on, with time standing still', async () => {
+    const city = town();
+    const news = { id: -1, year: session().status.year, kind: 'famine' as const, text: `The harvest fails at ${city.name}.`, cell: city.cell, importance: 2 as const };
+    session().visit(news);
+    await page.frames(3);
+    expect(find('.story-where')?.textContent).toContain(`At ${city.name}`);
+    expect(offered()).toContain('Watch it there');
+    expect(offered()).toContain('Follow someone there');
+    await click('Watch it there');
+    expect(find('.story')).toBeNull();
+    await until(() => session().near.close && !session().near.busy);
+    expect(session().near.following).toBeNull();
+    await comeUp();
+
+    session().visit(news);
+    await page.frames(3);
+    await click('Follow someone there');
+    await until(() => session().near.following);
+    await key('Escape');
+    await comeUp();
+  }, 90_000);
+
+  test('says so when a thing touched the whole world', async () => {
+    session().visit({ id: -2, year: session().status.year, kind: 'disaster', text: 'Ash veils the sun.', cell: -1, importance: 3 });
+    await page.frames(3);
+    expect(find('.story-where')?.textContent).toBe('It touched the whole world.');
+    expect(offered()).not.toContain('Watch it there');
+    expect(offered()).not.toContain('Follow someone there');
+    session().closeStory();
+    expect(errors).toEqual([]);
+  });
+});

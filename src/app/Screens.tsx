@@ -119,7 +119,7 @@ const STEPS: { target: string | null; title: string; text: string }[] = [
   { target: null, title: 'The Earth, 10,000 BCE', text: 'The land, seas and rivers are the real ones. What happens on them is made up anew for every seed. Drag to move, turn the wheel to zoom: there is always more to see closer in, and far enough out the map becomes a planet.' },
   { target: '[data-tour="date"]', title: 'Time', text: 'The date, and how fast it passes. At watching pace all of history takes about forty minutes, and slows down as it nears today. Space pauses.' },
   { target: '[data-tour="layers"]', title: 'Seven maps of one world', text: 'The land itself, states, where people live, what they believe, who they are, how rich they are, and the lights they burn at night.' },
-  { target: '[data-tour="tools"]', title: 'What is going on', text: 'The chronicle lists what happens; click an entry to fly there. Statistics draws the world in numbers. People lists whom you follow.' },
+  { target: '[data-tour="tools"]', title: 'What is going on', text: 'The chronicle lists what happens; click an entry or a headline to see more of it. Statistics draws the world in numbers. People lists whom you follow.' },
   { target: '[data-tour="timeline"]', title: 'All of history on one line', text: 'The curve is the number of people; the pins are turning points. Drag back along it to see the world as it was, then return to the present.' },
   { target: null, title: 'Places and people', text: 'Click any place to ask who lives there and under whom. "Follow someone here" takes you down to a single life, and so does zooming all the way into a peopled place.' },
 ];

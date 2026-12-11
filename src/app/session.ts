@@ -108,6 +108,8 @@ export class Session {
   warFocus: number | null = null;
   selection: Selection | null = null;
   card: { kind: CardKind; id: number } | null = null;
+  /** The piece of news being followed up. */
+  story: { event: ChronicleEvent } | null = null;
   /** Set while the past is on show. */
   replay: { year: number } | null = null;
   /** The houses and people that show as the map comes close. */
@@ -629,9 +631,10 @@ export class Session {
     const mark = `${following?.p.id ?? ''}:${this.near.busy}`;
     if (mark === this.nearMark) return;
     this.nearMark = mark;
-    if (following && (this.selection || this.card)) {
+    if (following && (this.selection || this.card || this.story)) {
       this.selection = null;
       this.card = null;
+      this.story = null;
       this.map?.setSelection(null);
     }
     this.applyInsets();
@@ -713,15 +716,47 @@ export class Session {
     this.flyTo(at.lon, at.lat, Math.min(ATLAS_SCALE / 4, Math.max(this.shell.camera.scale, least)));
   }
 
-  /** Flies to where something in the chronicle happened and marks the spot. */
+  /** Opens the card of something in the chronicle, and flies to where it happened and marks the spot. */
   visit(event: ChronicleEvent): void {
-    if (event.cell < 0) return;
-    const { lon, lat } = this.spot(event.cell);
-    this.flyNear({ lon, lat }, 34);
-    this.map?.ripple(lon, lat, EVENT_COLORS[event.kind] ?? GOLD);
-    this.map?.setSelection({ lon, lat });
+    this.near.unfollow();
+    this.story = { event };
     this.selection = null;
     this.card = null;
+    // The card says it now: the line over the map has done its work.
+    if (this.herald?.id === event.id) this.herald = null;
+    this.applyInsets();
+    if (event.cell >= 0) {
+      const { lon, lat } = this.spot(event.cell);
+      this.flyNear({ lon, lat }, 34);
+      this.map?.ripple(lon, lat, EVENT_COLORS[event.kind] ?? GOLD);
+      this.map?.setSelection({ lon, lat });
+    } else this.map?.setSelection(null);
+    this.ui.emit();
+  }
+
+  closeStory(): void {
+    if (!this.story) return;
+    this.story = null;
+    this.map?.setSelection(null);
+    this.applyInsets();
+    this.ui.emit();
+  }
+
+  /** Goes down to where something is still going on, with time standing still. */
+  watchEvent(event: ChronicleEvent): void {
+    const battle = event.kind === 'war' || this.live.battles?.some((b) => b.cell === event.cell && this.live.year - b.year <= 1);
+    if (battle) this.watchBattle(this.spot(event.cell));
+    else {
+      this.setOut();
+      this.near.go(event.cell);
+    }
+  }
+
+  /** Looks back at the map as it was in a year, keeping the news being followed up in hand. */
+  rewindTo(year: number): void {
+    const story = this.story;
+    this.scrub(year);
+    this.story = story;
     this.applyInsets();
     this.ui.emit();
   }
@@ -742,6 +777,7 @@ export class Session {
     this.near.unfollow();
     this.selection = { cell, lon, lat, place: null };
     this.card = null;
+    this.story = null;
     this.map?.setSelection({ lon, lat });
     this.placeAskedAt = 0;
     this.refreshPlace();
@@ -758,6 +794,7 @@ export class Session {
   clearSelection(): void {
     this.selection = null;
     this.card = null;
+    this.story = null;
     this.map?.setSelection(null);
     this.applyInsets();
     this.ui.emit();
@@ -781,6 +818,7 @@ export class Session {
     if (id <= 0) return;
     this.near.unfollow();
     this.card = { kind, id };
+    this.story = null;
     this.applyInsets();
     this.ui.emit();
   }
@@ -834,7 +872,7 @@ export class Session {
   applyInsets(): void {
     const camera = this.shell.camera;
     const narrow = camera.width < 1100;
-    const beside = this.selection || this.card || this.near?.following || this.near?.busy;
+    const beside = this.selection || this.card || this.story || this.near?.following || this.near?.busy;
     camera.inset = { top: 56, bottom: 92, left: this.chronicleOpen && !narrow ? 350 : 0, right: beside && !narrow ? 372 : 0 };
   }
 
@@ -848,6 +886,7 @@ export class Session {
     else if (this.sheet) this.sheet = null;
     else if (this.race) return this.stopRace(), true;
     else if (this.card) this.card = null;
+    else if (this.story) return this.closeStory(), true;
     else if (this.selection) return this.clearSelection(), true;
     else if (this.near.following) return this.near.unfollow(), true;
     else if (this.replay) return this.leaveReplay(true), true;

@@ -2301,3 +2301,24 @@ kbd {
 .find .note {
   padding: 8px 4px 2px;
 }
+
+/* The card of one piece of news: only as tall as it needs. */
+.side.right.story {
+  bottom: auto;
+  max-height: calc(100% - 180px);
+}
+.side.story.g-wrath,
+.side.story.g-gifts,
+.side.story.g-meddling,
+.side.story.g-fate {
+  border-color: var(--act);
+}
+.story-text {
+  font-size: 15px;
+  line-height: 1.45;
+}
+.story-where {
+  margin: 9px 0 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+}

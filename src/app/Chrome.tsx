@@ -402,7 +402,7 @@ export function Herald({ session }: { session: Session }) {
   const event = session.herald;
   if (!event) return null;
   return (
-    <button class={`herald panel${event.fork ? ' fork' : ''}${event.act ? ` you g-${event.group ?? 'wrath'}` : ''}`} onClick={() => session.visit(event)} title="Go there">
+    <button class={`herald panel${event.fork ? ' fork' : ''}${event.act ? ` you g-${event.group ?? 'wrath'}` : ''}`} onClick={() => session.visit(event)} title="See what happened">
       {event.fork && <span class="eyebrow">The world takes a turn</span>}
       {event.act && <span class="eyebrow">What you did</span>}
       <span class="herald-year">{formatYear(event.year)}</span>
