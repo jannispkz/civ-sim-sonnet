@@ -303,6 +303,29 @@ function warKeys(world: WorldSnapshot, flags: Uint8Array): [string, string][] {
   return keys.filter(([, , there]) => there).map(([mark, name]) => [mark, name]);
 }
 
+/** The keys to what comes and goes on the map as history moves, while there is some or was a moment ago. */
+function LiveKeys({ session }: { session: Session }) {
+  const map = session.shell.map;
+  if (!map) return null;
+  const keys: [string, string, string | undefined, boolean][] = [
+    ['taken', 'Just taken', undefined, session.layer === 'political' && map.lately('taken')],
+    ['settlers', 'Settlers on their way', undefined, map.lately('streams')],
+    ['news', 'News (click to read)', 'Each kind has its own picture. Point at one on the map to read it', map.lately('news')],
+  ];
+  const there = keys.filter(([, , , on]) => on);
+  if (there.length === 0) return null;
+  return (
+    <div class="legend-keys">
+      {there.map(([mark, name, title]) => (
+        <span key={mark} class="key" title={title}>
+          <i class={`mark mark-${mark}`} />
+          {name}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /** So many camps are named in the legend. */
 const CAMPS_SHOWN = 5;
 
@@ -398,8 +421,12 @@ export function Legend({ session }: { session: Session }) {
     body = (
       <div class="legend-keys">
         <span class="key">
-          <i style={{ background: '#cdbf78' }} />
+          <i class="mark mark-fields" />
           Farmland
+        </span>
+        <span class="key">
+          <i class="mark mark-cleared" />
+          Newly cleared
         </span>
         <span class="key">
           <i style={{ background: '#5f8a4e' }} />
@@ -456,6 +483,7 @@ export function Legend({ session }: { session: Session }) {
       ) : (
         body
       )}
+      <LiveKeys session={session} />
     </div>
   );
 }

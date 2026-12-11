@@ -9,16 +9,21 @@ import { Flag, type Earth } from '../shared/earth.ts';
 import type { Lane, Source, StraitInfo } from '../shared/goods.ts';
 import { geographyOf } from '../shared/geography.ts';
 import { HEIGHT, WIDTH, cellAt } from '../shared/grid.ts';
-import type { RouteKind, WorldSnapshot } from '../shared/world.ts';
+import type { ChronicleEvent, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { bakeNoise, staticsOf, type StaticLayers } from './bake.ts';
+import { Borders } from './borders.ts';
 import { campColours, fillCamps } from './camps.ts';
 import { Camera, wrapLon } from './camera.ts';
 import { canalSegments, canalsOf } from './canal.ts';
 import { mapColours } from './colours.ts';
 import { QuadBuffer, Shader, Texture, type GL } from './gl.ts';
 import { FLAT, SUN } from './globe.ts';
+import { Fields, Towns } from './growth.ts';
 import { Labels } from './labels.ts';
 import { LAYERS, RAMPS, type Layer, type Rgb } from './layers.ts';
+import { NEWS_STRIDE, News, type Disc } from './news.ts';
+import { drawNewsAtlas } from './newsArt.ts';
+import { NEWS_FRAGMENT, NEWS_VERTEX } from './newsShaders.ts';
 import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, lookYear, patches, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
 import { goodColour, laneAt, straitMarks, tradeLines, type StraitMark } from './trade.ts';
 import {
@@ -39,7 +44,8 @@ import {
   WAR_VERTEX,
 } from './shaders.ts';
 import { Router, type Way } from './route.ts';
-import { WAR_STRIDE, WAY_SAMPLES, WarMemory, armsLike, battleMarks, frontStations, markAt, quietWars, refugeCell, standoffAt, standoffs, warAlpha, warQuads, warSize, type BattleMark, type FrontStation, type Ground, type ShownBattle, type Standoff } from './war.ts';
+import { Streams, movesBetween } from './streams.ts';
+import { MARK_LIFT, MARK_RADIUS, WAR_STRIDE, WAY_SAMPLES, WarMemory, armsLike, battleMarks, frontStations, markAt, quietWars, refugeCell, standoffAt, standoffs, warAlpha, warQuads, warSize, type BattleMark, type FrontStation, type Ground, type ShownBattle, type Standoff } from './war.ts';
 import { drawWarAtlas } from './warArt.ts';
 
 const MASK_WIDTH = 4096;
@@ -52,6 +58,15 @@ const ROUTE_MILLISECONDS = 3;
 const RENAME_SECONDS = 1.5;
 /** While more are being found, the art takes up the new ones this often. */
 const REBUILD_SECONDS = 0.15;
+/** While land changes hands the ground is painted this often, and less where that is hard work. */
+const SWEEP_SECONDS = 1 / 30;
+const SWEEP_SLOW_SECONDS = 1 / 12;
+/** Frames stopped for this long, as behind another tab: what happened meanwhile is not news. */
+const ASLEEP_SECONDS = 2.5;
+/** History counts as running while the last update is no older than this. */
+const RUNNING_SECONDS = 1.2;
+/** What has been on the map is explained for this long after. */
+const EXPLAIN_SECONDS = 20;
 
 export interface Pick {
   lon: number;
@@ -157,6 +172,31 @@ export class AtlasMap {
   private builtAt = 0;
   /** The ways the war art follows, one to a row. */
   private readonly warWays: WebGLTexture;
+  /** Change the map lets you see (see growth.ts, borders.ts, streams.ts and news.ts). */
+  private readonly fields = new Fields();
+  private readonly towns = new Towns();
+  private readonly borders = new Borders();
+  private readonly streams = new Streams();
+  private readonly news = new News();
+  private told: ChronicleEvent[] = [];
+  /** The pending world does not follow from the one on show by years that were watched. */
+  private jump = true;
+  private lived = false;
+  /** When the last watched years were taken in, and when the moving borders were last painted. */
+  private livedAt = -Infinity;
+  private sweptAt = 0;
+  /** The moving borders as the shader has them: when they were written, when the last of them arrives and until when there is something to see. */
+  private sweep = { stamp: -1, settled: -Infinity, until: -Infinity };
+  /** The frame before took in a good part of a new world, so that it says nothing of what a paint costs. */
+  private laden = false;
+  private readonly before = new Uint16Array(WIDTH * HEIGHT);
+  /** States that are gone but whose land still shows, and the colours there were before the last change of them. */
+  private ghostly: ReadonlySet<number> = new Set();
+  private readonly ghostColours = new Uint8Array(256 * 256 * 4);
+  private statesInPalette = false;
+  private bordersKept = false;
+  private readonly quiet = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  private readonly seen = { streams: -Infinity, news: -Infinity, taken: -Infinity };
   private routeMark = -1;
   /** When the names across the countries were last placed, and whether the world has moved on since. */
   private namedAt = -Infinity;
@@ -191,8 +231,14 @@ export class AtlasMap {
   private readonly warAtlas: WebGLTexture;
   private readonly warBuffer: QuadBuffer;
   private readonly warVao: WebGLVertexArrayObject;
+  private readonly newsMarks: Shader;
+  private readonly newsAtlas: WebGLTexture;
+  private readonly newsBuffer: QuadBuffer;
+  private readonly newsVao: WebGLVertexArrayObject;
   private readonly tex: {
     mask: Texture;
+    before: Texture;
+    flip: Texture;
     base: Texture;
     terrain: Texture;
     human: Texture;
@@ -266,6 +312,22 @@ export class AtlasMap {
     gl.bindTexture(gl.TEXTURE_2D, this.warWays);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    this.newsMarks = new Shader(gl, NEWS_VERTEX, NEWS_FRAGMENT);
+    this.newsAtlas = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.newsAtlas);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawNewsAtlas(document.createElement('canvas')));
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.newsBuffer = new QuadBuffer(gl, NEWS_STRIDE);
+    this.newsVao = this.newsBuffer.layout([
+      [0, 4],
+      [1, 4],
+      [2, 4],
+    ]);
     this.warBuffer = new QuadBuffer(gl, WAR_STRIDE);
     this.warVao = this.warBuffer.layout([
       [0, 4],
@@ -291,6 +353,8 @@ export class AtlasMap {
       noise: new Texture(gl, { width: 256, height: 256, ...rgba, repeatX: true, repeatY: true, mipmaps: true }, bakeNoise(256)),
       palette: new Texture(gl, { width: 256, height: 256, ...rgba, filter: gl.NEAREST }, this.palette),
       polity: new Texture(gl, { ...cells, ...ids }, this.packer.polity),
+      before: new Texture(gl, { ...cells, ...ids }, this.packer.polity),
+      flip: new Texture(gl, { ...cells, internal: gl.R8, format: gl.RED, type: gl.UNSIGNED_BYTE }, this.borders.flip),
       category: new Texture(gl, { ...cells, ...ids }, this.packer.category),
       paths: null,
       text: new Texture(gl, { width: ATLAS, height: ATLAS, ...rgba }, null),
@@ -314,11 +378,11 @@ export class AtlasMap {
       [1, 4],
       [2, 4],
     ]);
-    this.labelBuffer = new QuadBuffer(gl, 10);
+    this.labelBuffer = new QuadBuffer(gl, 11);
     this.labelVao = this.labelBuffer.layout([
       [0, 4],
       [1, 4],
-      [2, 2],
+      [2, 3],
     ]);
 
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -384,11 +448,42 @@ export class AtlasMap {
     return true;
   }
 
-  /** Shows a snapshot. The work is spread over the next few frames. */
-  setWorld(snapshot: WorldSnapshot): void {
+  /**
+   * Shows a snapshot. The work is spread over the next few frames. `lived` says that it follows from
+   * the one before by years that were watched going by: only then is what differs shown as change.
+   * Otherwise the view has jumped, to another year or another world, and nothing in it is new.
+   */
+  setWorld(snapshot: WorldSnapshot, lived = false): void {
     if (snapshot === this.world || snapshot === this.pending) return;
     this.pending = snapshot;
     this.stage = 0;
+    if (lived) return;
+    this.jump = true;
+    this.told = [];
+    this.news.clear();
+    this.seen.streams = this.seen.news = this.seen.taken = -Infinity;
+  }
+
+  /** Puts the mark of a piece of news over its place, and lets it tell who set out and where to. */
+  tell(event: ChronicleEvent, lon: number, lat: number): void {
+    this.told.push(event);
+    this.news.add(event, lon, lat);
+    this.redraw = true;
+  }
+
+  /** The news whose mark is under a point of the screen, if any. */
+  newsAt(x: number, y: number): ChronicleEvent | null {
+    return this.news.at(this.camera, x, y);
+  }
+
+  /** Whether settlers, news or land just taken have been on the map lately, so that the legend explains them. */
+  lately(what: 'streams' | 'news' | 'taken'): boolean {
+    return this.last - this.seen[what] < EXPLAIN_SECONDS;
+  }
+
+  /** Whether things are to change without moving. */
+  private get still(): boolean {
+    return this.quiet?.matches ?? false;
   }
 
   setLayer(layer: Layer): void {
@@ -552,7 +647,7 @@ export class AtlasMap {
     const far = standoffs(world, world.cells.polity, this.statics.land, this.earth.flags, quiet, fronts, this.wars);
     this.warFronts = [...fronts, ...far.touching];
     this.wars = far.apart;
-    if (this.warShown.length > 0 || this.wars.length > 0) this.router.setRoads(world.routes, canalsOf(world));
+    if (this.warShown.length > 0 || this.wars.length > 0 || this.streams.shown.length > 0) this.router.setRoads(world.routes, canalsOf(world));
     this.buildWar(world);
   }
 
@@ -586,7 +681,12 @@ export class AtlasMap {
       const stops = [at(war.from), at(war.to)];
       war.way = this.router.way(stops, age, false, true) ?? this.router.before(stops, false, true);
     }
-    const quads = warQuads(this.battles, this.warFronts, world, age, this.wars);
+    for (const stream of this.streams.shown) {
+      const stops = [at(stream.from), at(stream.to)];
+      // Families keep to dry land where they can; a voyage goes by sea.
+      stream.way = this.router.way(stops, stream.great ? 'motor' : '', !stream.great, stream.great) ?? this.router.before(stops, !stream.great, stream.great);
+    }
+    const quads = warQuads(this.battles, this.warFronts, world, age, this.wars, this.streams.shown, this.still);
     this.warBuffer.set(quads.data, quads.count);
     this.warUnder = quads.under;
     const gl = this.gl;
@@ -604,7 +704,7 @@ export class AtlasMap {
     gl.bindTexture(gl.TEXTURE_2D, this.warWays);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.warAtlas);
-    s.i('uSprites', 0).i('uWays', 1).f('uTime', this.last).f('uPx', this.camera.px).f('uDpr', this.dpr).f('uSize', warSize(this.camera.px)).f('uAlpha', alpha);
+    s.i('uSprites', 0).i('uWays', 1).f('uTime', this.last).f('uPx', this.camera.px).f('uDpr', this.dpr).f('uSize', warSize(this.camera.px)).f('uAlpha', alpha).f('uStill', this.still ? 1 : 0);
     gl.bindVertexArray(this.warVao);
     this.warBuffer.draw(first, count);
   }
@@ -620,6 +720,8 @@ export class AtlasMap {
   };
 
   private uploadCategory(world: WorldSnapshot): void {
+    if (this.statesInPalette) this.ghostColours.set(this.palette);
+    this.statesInPalette = this.layer !== 'faith' && this.layer !== 'culture';
     // The states keep their colours whatever is shown: their armies and names wear them.
     mapColours.settle(world, 'political', this.statics.land);
     if (this.layer === 'faith' || this.layer === 'culture') {
@@ -632,6 +734,8 @@ export class AtlasMap {
     } else {
       fillPalette(this.palette, world.polities, 'political');
     }
+    // A state that has fallen keeps its colour until its land has faded or been taken over.
+    if (this.statesInPalette) for (const id of this.ghostly) if (this.palette[id * 4 + 3] === 0) this.palette.set(this.ghostColours.subarray(id * 4, id * 4 + 4), id * 4);
     this.tex.palette.set(this.palette);
   }
 
@@ -644,6 +748,7 @@ export class AtlasMap {
       const camps = layer === 'political' && this.camps ? campColours(world) : null;
       this.labels.setTerritories(
         stateShapes(world, this.statics.land).map(({ polity, ...shape }) => ({ ...shape, key: `s${polity.id}`, text: polity.name, kind: 'state' as const, color: camps?.get(polity.id) ?? mapColours.rgb('political', polity) })),
+        this.lived,
       );
       return;
     }
@@ -666,34 +771,63 @@ export class AtlasMap {
     if (!next) return false;
     switch (this.stage++) {
       case 0:
+        this.lived = !this.jump && this.world !== null;
         this.packer.packHuman(next);
         this.packer.packSocial(next);
-        this.packer.packAhead(next);
         return true;
       case 1:
+        this.labels.still = this.borders.still = this.still;
+        // The packing that follows carries the glow out over the shore with the rest.
+        this.fields.update(next.cells.farmed, this.statics.land, this.packer.ahead, this.lived ? this.last - this.livedAt : null);
+        this.livedAt = this.lived ? this.last : -Infinity;
+        this.packer.packAhead(next);
+        this.setOut(next);
+        return true;
+      case 2:
+        this.moveBorders(next);
+        return true;
+      case 3:
         this.packer.packIds(next.cells.polity, this.packer.polity);
+        // Told first who held the land before, the map looks no different until the new owners follow.
+        if (this.borders.stamp !== this.sweep.stamp) {
+          this.packer.packIds(this.borders.before, this.before);
+          this.packer.carry(this.borders.flip);
+          this.tex.before.set(this.before);
+          this.tex.flip.set(this.borders.flip);
+        }
+        this.sweep = { stamp: this.borders.stamp, settled: this.borders.settled, until: this.borders.until };
+        return true;
+      case 4:
         this.tex.human.set(this.packer.human);
         this.tex.social.set(this.packer.social);
         this.tex.density.set(this.packer.density);
         this.tex.ahead.set(this.packer.ahead);
+        return true;
+      case 5:
         this.tex.polity.set(this.packer.polity);
         this.uploadCategory(next);
         this.world = next;
         this.groundDirty = true;
         return true;
-      case 2: {
+      case 6: {
         this.placed = placeCities(next.cities, lookYear(next), geographyOf(this.earth));
         if (this.spriteData.length < this.placed.length * 12) this.spriteData = new Float32Array(this.placed.length * 24);
-        this.spriteBuffer.set(this.spriteData, citySprites(this.placed, this.spriteData));
+        this.towns.update(next.cities, this.last, this.lived);
+        // All that remembers the world before has seen this one now: what comes next may be told as change.
+        this.jump = false;
+        this.spriteBuffer.set(this.spriteData, citySprites(this.placed, this.spriteData, this.towns));
         this.labels.setCities(this.placed);
-        // Finding where faiths and cultures lie takes a little work: in a running world it waits its turn.
-        if (this.layer === 'faith' || this.layer === 'culture') this.namesDue = true;
-        else this.nameCountries(next);
         this.stats.cities = this.placed.length;
         this.redraw = true;
         return true;
       }
-      case 3:
+      case 7:
+        // Finding where faiths and cultures lie takes a little work: in a running world it waits its turn.
+        if (this.layer === 'faith' || this.layer === 'culture') this.namesDue = true;
+        else this.nameCountries(next);
+        this.redraw = true;
+        return true;
+      case 8:
         this.placeWar(next);
         this.layTrade();
         this.redraw = true;
@@ -709,6 +843,58 @@ export class AtlasMap {
         return false;
       }
     }
+  }
+
+  /** Who set out since the last picture, and where to. */
+  private setOut(next: WorldSnapshot): void {
+    if (this.lived && this.world) this.streams.update(movesBetween(this.world, next, this.told, this.statics.land), this.last);
+    else this.streams.clear();
+    this.told = [];
+    if (this.streams.shown.length > 0) this.seen.streams = this.last;
+  }
+
+  /** Lets the land that changed hands go over to its new owners. */
+  private moveBorders(next: WorldSnapshot): void {
+    const { borders } = this;
+    if (this.layer !== 'political') {
+      // No other map shows them. They are taken up again from the world on show when this one does.
+      borders.until = borders.settled = -Infinity;
+      this.ghostly = new Set();
+      this.bordersKept = false;
+      return;
+    }
+    if (!this.lived) borders.reset(next.cells.polity);
+    else {
+      if (!this.bordersKept) borders.reset(this.world!.cells.polity);
+      borders.update(next.cells.polity, this.statics.land, this.last, new Map(next.polities.map((p) => [p.id, p.capital])));
+    }
+    this.bordersKept = true;
+    this.ghostly = borders.ghosts();
+    if (this.last < borders.until) this.seen.taken = this.last;
+  }
+
+  /** The battle marks on screen, which news keeps clear of. */
+  private battleDiscs = (): Disc[] => {
+    const px = this.camera.px;
+    const size = warSize(px);
+    return this.battles.flatMap((mark) => {
+      if (mark.covered || px < mark.minPx * 0.93) return [];
+      const at = this.camera.locate(mark.lon, mark.lat);
+      return at.facing > 0.08 ? [{ x: at.x, y: at.y - MARK_LIFT * size, r: (MARK_RADIUS + 4) * size }] : [];
+    });
+  };
+
+  private drawNews(alpha: number): void {
+    const gl = this.gl;
+    const target = this.target!;
+    const s = this.newsMarks.use();
+    this.common(s, target.width, target.height, this.dpr);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.newsAtlas);
+    s.i('uFaces', 0).f('uTime', this.last).f('uDpr', this.dpr).f('uSize', warSize(this.camera.px)).f('uAlpha', alpha).f('uStill', this.still ? 1 : 0);
+    this.newsBuffer.set(this.news.data, this.news.count);
+    gl.bindVertexArray(this.newsVao);
+    this.newsBuffer.draw();
   }
 
   private setRoutes(world: WorldSnapshot): void {
@@ -729,7 +915,7 @@ export class AtlasMap {
   private govern(dt: number): void {
     this.sinceDrop += dt;
     // A paint's cost shows in the time until the frame after it.
-    if (!this.paintedLast) return;
+    if (!this.paintedLast || this.laden) return;
     if (dt > 0.021) {
       this.fast = 0;
       if (++this.slow >= 4 && this.quality > 0.5) {
@@ -768,6 +954,7 @@ export class AtlasMap {
     this.common(s, width, height, (width / target.width) * this.dpr);
     s.f('uPx', this.camera.px).f('uQuality', (width / target.width) * this.dpr).f('uSky', this.sky.x, this.sky.y);
     s.i('uLayer', LAYERS.indexOf(this.layer)).f('uEra', eraOf(this.world ? lookYear(this.world) : -9999));
+    s.f('uSince', this.last < this.sweep.until ? this.last - this.sweep.stamp : -1).f('uStill', this.still ? 1 : 0);
     const ramp = this.layer === 'wealth' ? RAMPS.wealth : RAMPS.population;
     s.fv(
       'uRamp',
@@ -787,6 +974,8 @@ export class AtlasMap {
       ['uPolity', t.polity],
       ['uCategory', this.layer === 'faith' || this.layer === 'culture' ? t.category : t.polity],
       ['uAhead', t.ahead],
+      ['uBefore', t.before],
+      ['uFlip', t.flip],
     ];
     units.forEach(([name, texture], unit) => {
       texture.bind(unit);
@@ -842,11 +1031,17 @@ export class AtlasMap {
   frame(now: number): void {
     if (this.disposed || this.gl.isContextLost()) return;
     const seconds = now / 1000;
+    if (this.last && seconds - this.last > ASLEEP_SECONDS && this.world) {
+      this.jump = true;
+      this.told = [];
+      this.news.clear();
+    }
     const dt = this.last ? Math.min(0.1, seconds - this.last) : 0.016;
     this.last = seconds;
     this.stats.frames++;
     const resized = this.resize();
     const moved = this.camera.update(dt) || resized;
+    const laden = this.pending !== null;
     this.absorb();
     if (this.namesDue && this.world && seconds - this.namedAt > RENAME_SECONDS) this.nameCountries(this.world);
     if (this.router.busy) this.found ||= this.router.work(ROUTE_MILLISECONDS);
@@ -864,17 +1059,32 @@ export class AtlasMap {
       sky.lat = camera.lat;
     }
     this.govern(dt);
+    this.laden = laden;
     this.paintedLast = false;
+    // Borders on the move are part of the ground. Once more at the end, for how they came to lie.
+    const pace = this.quality < 1 || seconds > this.sweep.settled ? SWEEP_SLOW_SECONDS : SWEEP_SECONDS;
+    if (this.layer === 'political' && this.sweptAt < this.sweep.until && seconds - this.sweptAt > pace) {
+      this.sweptAt = seconds;
+      this.groundDirty = true;
+    }
 
     const c = this.camera;
     const px = c.px;
     const gl = this.gl;
     const night = this.layer === 'night';
     const plain = this.layer === 'natural';
+    const warFade = warAlpha(px);
+    const newsBusy = this.news.update(c, seconds, dt, seconds - this.livedAt < RUNNING_SECONDS, this.battleDiscs);
+    if (this.news.moved) {
+      this.news.moved = false;
+      this.labels.setNotes(this.news.discs());
+    }
+    if (this.news.count > 0) this.seen.news = seconds;
+    const lively = newsBusy || seconds < this.towns.until;
     const labelsBusy = this.labels.update(c, now, dt, !night);
     const hasMarkers = (this.stats.markers > 0 || this.traded !== null) && this.motion > 0;
     const hasRipples = this.ripples.length > 0;
-    const warShows = this.warBuffer.count > 0 && !(this.mute & 16) ? warAlpha(px) : 0;
+    const warShows = this.warBuffer.count > 0 && !(this.mute & 16) ? warFade : 0;
     const hasWar = warShows > 0;
     const cover = this.closeUp?.(now) ?? null;
     // Once more after the cover goes, to clear it away.
@@ -892,7 +1102,7 @@ export class AtlasMap {
       this.paintedLast = true;
       this.groundDirty = false;
       this.sharpenAt = this.quality < 1 ? seconds + 0.2 : Infinity;
-    } else if (!hasMarkers && !hasRipples && !labelsBusy && !hasWar && !this.redraw) {
+    } else if (!hasMarkers && !hasRipples && !labelsBusy && !hasWar && !lively && !this.redraw) {
       return;
     }
     this.redraw = false;
@@ -950,7 +1160,7 @@ export class AtlasMap {
     if (this.spriteBuffer.count > 0 && !(this.mute & 2) && !hidden) {
       const s = this.sprites.use();
       this.common(s, target.width, target.height, this.dpr);
-      s.f('uPx', px).f('uDpr', this.dpr).f('uEra', eraOf(this.world ? lookYear(this.world) : -9999)).f('uGlow', night ? 1 : 0);
+      s.f('uPx', px).f('uDpr', this.dpr).f('uEra', eraOf(this.world ? lookYear(this.world) : -9999)).f('uGlow', night ? 1 : 0).f('uTime', seconds).f('uStill', this.still ? 1 : 0);
       gl.bindVertexArray(this.spriteVao);
       this.spriteBuffer.draw();
     }
@@ -1024,6 +1234,7 @@ export class AtlasMap {
     }
     // The marks of battle lie over the names: they are there to be clicked.
     if (warShows > 0) this.drawWar(this.warUnder, this.warBuffer.count - this.warUnder, warShows);
+    if (this.news.count > 0 && warFade > 0) this.drawNews(warFade);
     gl.bindVertexArray(null);
   }
 

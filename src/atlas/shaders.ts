@@ -5,19 +5,21 @@
  * Zoomed far out the map curls into a planet. The sums that do it are the ones in `globe.ts`:
  * `place` below puts a point on screen, and the ground shader works the same way backwards.
  */
+import { FADE_SECONDS, FLIP_BACK, FLIP_SPAN, FRESH_SECONDS } from './borders.ts';
 import { FLAT } from './globe.ts';
+import { FIELD_GAIN, FIELD_POWER, FLOURISH_SECONDS } from './growth.ts';
 import { ORBIT_HEIGHT } from './scene.ts';
 import { MARK_LIFT, MarkLook, Quad, RIBBON_PIECES, Ribbon, SPRITES, WAY_SAMPLES } from './war.ts';
 import { SPRITE_COLUMNS } from './warArt.ts';
 
-const HEAD = `#version 300 es
+export const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
 `;
 
 /** Shared by everything that places a point of the world on the screen. */
-const PROJECT = `
+export const PROJECT = `
 uniform vec2 uCenter;
 uniform vec2 uScale;
 uniform vec2 uView;
@@ -108,8 +110,13 @@ uniform sampler2D uNoise;
 uniform sampler2D uPalette;
 uniform usampler2D uPolity;
 uniform usampler2D uCategory;
-/** Share under the risen sea, and how far the future has taken hold. */
+/** Share under the risen sea, how far the future has taken hold, poisoned ground, and the glow of new fields. */
 uniform sampler2D uAhead;
+/** Land changing hands (see borders.ts): who held it, when it goes over, and seconds since that was written, or -1 for none. */
+uniform usampler2D uBefore;
+uniform sampler2D uFlip;
+uniform float uSince;
+uniform float uStill;
 uniform float uCurl;
 uniform vec3 uSun;
 /** How far the stars have drifted as the planet was turned, in screen pixels. */
@@ -299,14 +306,18 @@ void main() {
   float cleared = max(0.0, base.a - human.g);
   float built = human.b;
   float standing = min(base.a, human.g);
-  vec3 ahead = texture(uAhead, at).rgb;
+  vec4 ahead = texture(uAhead, at);
 
   vec3 color;
   if (uLayer == NATURAL) {
     ground *= 1.0 + (broad.b - 0.5) * 0.07 + (fine.a - 0.5) * 0.06 * fineFade;
     ground = mix(ground, vec3(0.74, 0.73, 0.51), cleared * 0.7);
     vec3 farmTone = mix(vec3(0.80, 0.75, 0.48), vec3(0.68, 0.74, 0.44), broad.a);
-    vec3 distant = mix(ground, farmTone, min(1.0, farmed * 1.15) * 0.8);
+    // From afar a few fields to a square already show, as a warm gold of their own that no
+    // steppe or desert has; a country all under the plough is as pale as it ever was.
+    float fields = min(1.0, ${FIELD_GAIN.toFixed(3)} * pow(farmed, ${FIELD_POWER.toFixed(3)}));
+    vec3 firstFields = mix(vec3(0.93, 0.66, 0.16), vec3(0.88, 0.71, 0.20), broad.a);
+    vec3 distant = mix(ground, mix(firstFields, farmTone, smoothstep(0.05, 0.4, farmed)), fields * mix(0.9, 0.72, smoothstep(0.05, 0.4, farmed)));
     if (uPx > 150.0) {
       // Close up: fields as a patchwork, each one farmed or not, so that a half farmed cell
       // reads as scattered plots and not as a paler green. Plots gather in clumps, the way
@@ -337,7 +348,8 @@ void main() {
     builtTone = mix(builtTone, vec3(0.72, 0.84, 0.92), ahead.g);
     ground = mix(ground, builtTone * (0.92 + (fine.a - 0.5) * 0.3 * fineFade), clamp(built * 1.8, 0.0, 0.85));
     ground = shade > 0.0 ? mix(ground, vec3(1.0, 0.98, 0.92), shade * 0.38) : ground * (1.0 + shade * 0.62);
-    color = ground;
+    // Land cleared a moment ago glows until it has settled in.
+    color = mix(ground, vec3(1.0, 0.90, 0.55), ahead.a * 0.72 * (0.75 + 0.5 * mix(0.5, middle.b, midFade)));
   } else if (night) {
     vec3 dark = vec3(0.066, 0.082, 0.112) * (1.0 + shade * 0.7);
     float glow = textureLod(uHuman, uv, 2.5).a;
@@ -368,11 +380,28 @@ void main() {
   float lineFade = smoothstep(1.2, 3.5, cellPx);
   if (uLayer == POLITICAL) {
     vec4 fill = swatch(state);
+    float standsOut = 0.0;
+    if (uSince >= 0.0) {
+      float leadBefore;
+      uint before = majority(uBefore, cellAt, leadBefore);
+      if (before != state) {
+        // The new colour comes over it like a tide; land without a state fades.
+        float age = uSince + ${FLIP_BACK.toFixed(2)} - texture(uFlip, at).r * ${FLIP_SPAN.toFixed(2)};
+        float taken = state == 0u ? smoothstep(0.0, ${FADE_SECONDS.toFixed(2)}, age) : smoothstep(-0.03, mix(0.12, 0.9, uStill), age);
+        vec4 old = swatch(before);
+        vec4 both = mix(vec4(old.rgb * old.a, old.a), vec4(fill.rgb * fill.a, fill.a), taken);
+        fill = vec4(both.rgb / max(both.a, 0.001), both.a);
+        if (taken < 0.5) toBorder = leadBefore * 0.5 * cellPx;
+        if (state != 0u) standsOut = taken * (1.0 - smoothstep(0.35, ${FRESH_SECONDS.toFixed(2)}, age)) * (0.42 + 0.4 * exp(-max(age, 0.0) * 9.0));
+      }
+    }
     float band = 1.0 - smoothstep(0.0, 9.0, toBorder);
     color = mix(color, fill.rgb * (1.0 + shade * 0.25), fill.a * (0.78 + 0.16 * band * lineFade));
     // Borders are what the map is about: they show from further off than elsewhere.
     float line = (1.0 - smoothstep(0.5, 1.5, toBorder)) * smoothstep(0.5, 2.2, cellPx);
     color = mix(color, fill.a > 0.0 ? fill.rgb * 0.38 : vec3(0.35, 0.32, 0.3), line * 0.92);
+    // Land just taken is brighter for a moment.
+    color = mix(color, vec3(1.0, 0.97, 0.86), standsOut);
   } else if (uLayer == FAITH || uLayer == CULTURE) {
     float own;
     uint group = majority(uCategory, cellAt, own);
@@ -611,6 +640,9 @@ layout(location = 1) in vec4 aLook;
 layout(location = 2) in vec4 aColor;
 uniform float uPx;
 uniform float uDpr;
+/** The map's clock, and 1 where things are to change without moving. */
+uniform float uTime;
+uniform float uStill;
 out vec2 vLocal;
 out vec4 vLook;
 out vec4 vColor;
@@ -618,23 +650,40 @@ out float vRadius;
 out float vGrown;
 out float vAlpha;
 out float vNight;
+/** For a settlement: the radius it has as a mere dot, how much more than that it is, and how far its arrival and its growth have got (1 is over). */
+out vec4 vLife;
 void main() {
   // aPlace: lon, lat, symbol radius in screen pixels, footprint radius in degrees.
   // aLook: kind, flags, seed, the zoom at which it appears.
+  // aColor, for a settlement: the radius of its dot from afar, when it arrived and when it grew, or 0, and how small to draw it from afar.
   float symbol = aPlace.z * uDpr;
   float foot = aPlace.w * uScale.y;
   float kind = aLook.x;
-  float radius = kind >= 8.0 ? symbol : max(symbol, foot * 1.25);
+  bool settled = kind < 8.0;
+  float shown = settled ? smoothstep(aLook.w * 0.86, aLook.w + 0.001, uPx) : 1.0;
+  float came = settled && aColor.y > 0.0 ? clamp((uTime - aColor.y) / ${FLOURISH_SECONDS.toFixed(1)}, 0.0, 1.0) : 1.0;
+  float rose = settled && aColor.z > 0.0 ? clamp((uTime - aColor.z) / ${FLOURISH_SECONDS.toFixed(1)}, 0.0, 1.0) : 1.0;
+  // Over the whole world only the rise of a city is told, not of every market town.
+  if (shown <= 0.0 && kind < 2.5) rose = 1.0;
+  // From afar a place is a dot. It grows a little as the view comes nearer, until its symbol has room.
+  float speck = settled ? aColor.x * uDpr * mix(aColor.w, 1.0, smoothstep(5.0, 18.0, uPx)) * (1.0 + 0.15 * clamp(log2(uPx / 3.5), 0.0, 4.0)) : 0.0;
+  // A town that has become a greater one swells for a moment.
+  if (settled) symbol *= 1.0 + 0.55 * sin(min(1.0, rose * 1.6) * 3.1416) * (1.0 - rose) * (1.0 - uStill);
+  float radius = !settled ? symbol : max(symbol, foot * 1.25);
   vec2 corner = CORNERS[gl_VertexID & 3] * 2.0 - 1.0;
   vec3 here = place(east(aPlace.x), aPlace.y, 0.0);
   vNight = nightfall();
-  vec2 p = here.xy + corner * (radius + 2.0);
-  vLocal = corner * (radius + 2.0);
+  float most = shown > 0.0 ? radius : speck;
+  if (came < 1.0) most = max(most, 13.0 * uDpr);
+  if (rose < 1.0) most = max(most, radius + 11.0 * uDpr);
+  vec2 p = here.xy + corner * (most + 2.0);
+  vLocal = corner * (most + 2.0);
+  vLife = vec4(speck, shown, came, rose);
   vLook = aLook;
   vColor = aColor;
   vRadius = radius;
   vGrown = kind >= 8.0 ? 0.0 : smoothstep(1.15, 2.2, foot * 1.25 / symbol);
-  vAlpha = (kind >= 8.0 ? 1.0 : smoothstep(aLook.w * 0.86, aLook.w, uPx)) * horizon(here.z);
+  vAlpha = (shown > 0.0 || speck > 0.0 ? 1.0 : 0.0) * horizon(here.z);
   gl_Position = vAlpha <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(p / (0.5 * uView), 0.0, 1.0);
 }`;
 
@@ -649,6 +698,8 @@ in float vRadius;
 in float vGrown;
 in float vAlpha;
 in float vNight;
+in vec4 vLife;
+uniform float uStill;
 out vec4 outColor;
 
 float hash(vec2 p) {
@@ -699,6 +750,30 @@ void main() {
   vec3 ink = mix(vec3(0.17, 0.13, 0.10), vec3(0.9, 0.86, 0.74), lamp);
   vec3 paper = mix(vec3(0.97, 0.94, 0.86), vec3(1.0, 0.9, 0.62), lamp);
   vec3 accent = vec3(0.70, 0.17, 0.13);
+
+  // Underneath: the light a new place arrives in, and the ring of one that has become a greater one.
+  vec4 under = vec4(0.0);
+  if (vLife.z < 1.0) {
+    float t = vLife.z;
+    float left = (1.0 - t) * (1.0 - t);
+    float warm = (1.0 - smoothstep(0.0, 8.0 * u, r)) * 0.75 * left;
+    float round_ = ring(r - mix(11.0 * u * (1.0 - (1.0 - t) * (1.0 - t)), 6.0 * u, uStill), 1.5 * u) * left * 0.9;
+    under = vec4(mix(vec3(1.0, 0.82, 0.42), vec3(1.0, 0.95, 0.78), round_), 1.0) * max(warm, round_);
+  }
+  if (vLife.w < 1.0) {
+    float t = vLife.w;
+    float d = r - vRadius - mix(1.5 + 6.0 * (1.0 - (1.0 - t) * (1.0 - t)), 3.0, uStill) * u;
+    float gold = ring(d, 1.9 * u) * (1.0 - t * t);
+    float rim = ring(d, 3.6 * u) * (1.0 - t * t) * 0.55;
+    under = mix(under, vec4(0.16, 0.11, 0.06, 1.0), rim * (1.0 - gold));
+    under = mix(under, vec4(1.0, 0.83, 0.36, 1.0), gold);
+  }
+  if (vLife.y <= 0.0) {
+    // Too small for a symbol at this zoom: a dot, so that the many add up to a country filling with people.
+    float dot_ = clamp(vLife.x + 0.5 - r, 0.0, 1.0) * min(1.0, vLife.x * 1.1) * (1.0 - uGlow) * 0.7;
+    outColor = (under * (1.0 - dot_) + vec4(ink, 1.0) * dot_) * vAlpha;
+    return;
+  }
 
   // The map symbol, for when the place is too small on screen to show its streets.
   vec4 symbol;
@@ -829,7 +904,8 @@ void main() {
     mixed = mix(mixed, vec4(0.10, 0.08, 0.07, 1.0), fill(r - reach) * 0.82);
     mixed = mix(mixed, vec4(0.93, 0.45, 0.14, 1.0), ring(r - reach, 1.5 * u));
   }
-  outColor = vec4(mixed.rgb, 1.0) * (mixed.a * vAlpha);
+  float covers = mixed.a * vLife.y;
+  outColor = (under * (1.0 - covers) + vec4(mixed.rgb, 1.0) * covers) * vAlpha;
 }`;
 
 /** Names: quads cut from a picture of rendered text. */
@@ -839,20 +915,21 @@ ${PROJECT}
 layout(location = 0) in vec4 aAnchor;
 /** Where the text sits in the picture, in pixels: x, y, width, height. */
 layout(location = 1) in vec4 aRect;
-/** Opacity, rotation in radians. */
-layout(location = 2) in vec2 aStyle;
+/** Opacity, rotation in radians, and how large it is against its picture. */
+layout(location = 2) in vec3 aStyle;
 uniform vec2 uAtlas;
 out vec2 vUv;
 out float vAlpha;
 void main() {
   vec2 corner = CORNERS[gl_VertexID & 3];
-  vec2 local = (corner - 0.5) * aRect.zw;
+  vec2 size = aRect.zw * aStyle.z;
+  vec2 local = (corner - 0.5) * size;
   float c = cos(aStyle.y);
   float s = sin(aStyle.y);
   vec3 here = place(east(aAnchor.x), aAnchor.y, 0.0);
   vec2 middle = here.xy + aAnchor.zw;
   // Upright text is snapped to whole pixels so that it stays sharp.
-  if (aStyle.y == 0.0) middle = floor(middle + 0.5 * uView - 0.5 * aRect.zw + 0.5) - 0.5 * uView + 0.5 * aRect.zw;
+  if (aStyle.y == 0.0 && aStyle.z == 1.0) middle = floor(middle + 0.5 * uView - 0.5 * aRect.zw + 0.5) - 0.5 * uView + 0.5 * aRect.zw;
   vec2 p = middle + vec2(local.x * c - local.y * s, local.x * s + local.y * c);
   vUv = (aRect.xy + vec2(corner.x, 1.0 - corner.y) * aRect.zw) / uAtlas;
   vAlpha = aStyle.x * horizon(here.z);
@@ -941,7 +1018,7 @@ void main() {
   float seed = aKind.w;
   float x = east(aPlace.x);
   vec3 here = place(x, aPlace.y, 0.0);
-  bool follows = kind == ${Quad.Arrow} || kind == ${Quad.March} || kind == ${Quad.Return};
+  bool follows = kind == ${Quad.Arrow} || kind == ${Quad.March} || kind == ${Quad.Return} || kind == ${Quad.Settle};
 
   float age = uTime - aOff.z;
   float alive = 1.0 - smoothstep(aOff.w - 1.0, aOff.w, uTime);
@@ -951,7 +1028,8 @@ void main() {
   float pop = 1.0 + 0.6 * (1.0 - smoothstep(0.0, 0.7, age));
 
   vec2 corner = CORNERS[gl_VertexID & 3] * 2.0 - 1.0;
-  float half_ = 0.5 * aKind.z * u;
+  // Settlers are small figures over the whole world, where their row of beads tells the way.
+  float half_ = 0.5 * aKind.z * u * (kind == ${Quad.Settle} ? mix(0.62, 1.0, smoothstep(5.0, 16.0, uPx)) : 1.0);
   vec2 mid = here.xy;
   vec2 local = corner * half_;
   vec2 p;
@@ -966,18 +1044,19 @@ void main() {
     ex = x;
     float long_ = max(1.0, aPlace.w * uScale.y);
     // The way is drawn at least long enough to be seen, and no longer than the eye can follow.
-    stretch = max(1.0, 54.0 * u / long_);
+    stretch = max(1.0, (kind == ${Quad.Settle} || (kind == ${Quad.Arrow} && int(aKind.y) == ${Ribbon.Settle}) ? 38.0 : 54.0) * u / long_);
     total = long_ * stretch;
     // Those who flee are followed only for the start of their road.
+    bool settlers = look == ${Ribbon.Settle} || kind == ${Quad.Settle};
     bool civil = look == ${Ribbon.Flight} || (look < 0 && (int(aKind.y) == ${SPRITES.indexOf('walker')} || int(aKind.y) == ${SPRITES.indexOf('cart')}));
     float reach = texelFetch(uWays, ivec2(0, row), 0).w * uScale.y * stretch;
     // Where fights crowd, an arrow and its column are no longer than there is room for.
     float room = texelFetch(uWays, ivec2(${WAY_SAMPLES - 1}, row), 0).w * uScale.y * 1.5;
-    float most = look == ${Ribbon.War} ? 2600.0 * u : civil ? 190.0 * u : clamp(room, 80.0 * u, 560.0 * u);
+    float most = look == ${Ribbon.War} || settlers ? 2600.0 * u : civil ? 190.0 * u : clamp(room, 80.0 * u, 560.0 * u);
     float shown = min(total, max(most, reach + 140.0 * u));
     if (kind == ${Quad.Arrow}) {
       // Close enough to show the clash, the arrow stops short of it.
-      float tip = look == ${Ribbon.War} ? 2.0 * u : look == ${Ribbon.Flight} ? 14.0 * u : mix(9.0, 24.0, smoothstep(6.0, 11.0, uPx)) * u;
+      float tip = look == ${Ribbon.War} ? 2.0 * u : look == ${Ribbon.Flight} ? 14.0 * u : look == ${Ribbon.Settle} ? 5.0 * u : mix(9.0, 24.0, smoothstep(6.0, 11.0, uPx)) * u;
       float span = max(1.0, shown - tip);
       float hw = aKind.z * u;
       if (look == ${Ribbon.Flight}) alpha *= smoothstep(8.0, 14.0, uPx);
@@ -1005,13 +1084,13 @@ void main() {
       }
     } else {
       // The column stops short of the fighting, so that the two do not pile up.
-      float span = max(1.0, shown - 32.0 * u);
+      float span = max(1.0, shown - (settlers ? 4.0 : 32.0) * u);
       // One clear of the next, and only as many as the way has room for.
       float gap = min(aKind.z * 0.8 * u / span, 0.45);
       if (aOff.x > 1.0 && aOff.x * gap > 0.7) alpha = 0.0;
       // A steady pace on screen. A beaten army and those who flee go back along the way.
       bool back = kind == ${Quad.Return};
-      float t = back ? fract(seed - uTime * 12.0 * u / span + aOff.x * gap) : fract(uTime * 15.0 * u / span + seed - aOff.x * gap);
+      float t = back ? fract(seed - uTime * 12.0 * u / span + aOff.x * gap) : fract(uTime * (settlers ? 13.0 + span / u * 0.05 : 15.0) * u / span + seed - aOff.x * gap);
       float d = shown - t * span;
       vec4 at = onWay(d);
       vec2 dir = heading(onWay(d + 5.0 * u).xy, onWay(max(0.0, d - 5.0 * u)).xy);
@@ -1019,7 +1098,7 @@ void main() {
       mid.y += half_ * 0.45 + abs(sin(uTime * 8.0 + seed * 40.0 + aOff.x * 2.1)) * 1.2 * u;
       face = (back ? -dir.x : dir.x) < -0.05 ? -1.0 : 1.0;
       // Far out an army is only its arrow.
-      alpha *= horizon(at.z) * smoothstep(0.0, 0.1, t) * (1.0 - smoothstep(0.9, 1.0, t)) * smoothstep(6.0, 11.0, uPx);
+      alpha *= horizon(at.z) * smoothstep(0.0, 0.1, t) * (1.0 - smoothstep(0.9, 1.0, t)) * (settlers ? 1.0 : smoothstep(6.0, 11.0, uPx));
       // Over water everyone goes by ship.
       if (at.w > 0.5) picture_ = ${SPRITES.indexOf('ship')}.0;
       p = mid + local;
@@ -1091,6 +1170,7 @@ void main() {
 export const WAR_FRAGMENT = `${HEAD}
 uniform sampler2D uSprites;
 uniform float uTime;
+uniform float uStill;
 in vec2 vLocal;
 in vec2 vUv;
 in vec3 vColor;
@@ -1138,6 +1218,13 @@ void ribbon() {
     float d = max(y - wide, x - (span - 9.0 * u * scale));
     float flow = smoothstep(0.55, 0.75, fract((x - uTime * 17.0 * u) / (13.0 * u)));
     outColor = inked(d, mix(vColor, PALE, flow * 0.45), 1.5 * u) * (vAlpha * smoothstep(0.0, min(span * 0.28, 110.0 * u), x) * 0.95);
+    return;
+  }
+  if (look == ${Ribbon.Settle}) {
+    // A row of small beads that run on to the new land, with a ring waiting at the end.
+    float bead = mod(x - uTime * 9.0 * u * (1.0 - uStill), 7.0 * u) - 3.5 * u;
+    float d = length(vec2(bead, y)) - 1.25 * u;
+    outColor = inked(d, mix(vColor, PALE, 0.35), 1.0 * u) * (vAlpha * smoothstep(0.0, span * 0.25, x) * (1.0 - smoothstep(span - 3.0 * u, span, x)) * 0.92);
     return;
   }
   if (look == ${Ribbon.Flight}) {
@@ -1206,7 +1293,7 @@ void mark() {
 void main() {
   float u = vArgs.z;
   float r = length(vLocal);
-  if (vKind == ${Quad.March} || vKind == ${Quad.Return} || vKind == ${Quad.Stand} || vKind == ${Quad.Fly}) {
+  if (vKind == ${Quad.March} || vKind == ${Quad.Settle} || vKind == ${Quad.Return} || vKind == ${Quad.Stand} || vKind == ${Quad.Fly}) {
     outColor = picture(vUv, vColor) * vAlpha;
     return;
   }
