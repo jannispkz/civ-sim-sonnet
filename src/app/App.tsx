@@ -9,6 +9,7 @@ import { useMountEffect, useStore } from './hooks.ts';
 import { JourneyBar, JourneyView } from './Journey.tsx';
 import { MapView } from './MapView.tsx';
 import { NearBar, NearNews, NearPerson } from './Near.tsx';
+import { OtherwiseSheet } from './Otherwise.tsx';
 import { PowerBar } from './Powers.tsx';
 import { SidePanel } from './Panels.tsx';
 import { StartScreen, Today, Tour } from './Screens.tsx';
@@ -152,6 +153,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
       {session.sheet === 'people' && <PeopleSheet session={session} />}
       {session.sheet === 'help' && <HelpSheet session={session} />}
       {session.sheet === 'compare' && <CompareSheet session={session} shell={shell} />}
+      {session.sheet === 'otherwise' && <OtherwiseSheet session={session} />}
       {session.sheet === 'menu' && <MenuSheet session={session} shell={shell} />}
       <Find session={session} />
       <Today session={session} shell={shell} />

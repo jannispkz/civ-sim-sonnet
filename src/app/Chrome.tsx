@@ -416,12 +416,32 @@ export function Herald({ session }: { session: Session }) {
   useStore(session.ui);
   const event = session.herald;
   if (!event) return null;
-  return (
-    <button class={`herald panel${event.fork ? ' fork' : ''}${event.act ? ` you g-${event.group ?? 'wrath'}` : ''}`} onClick={() => session.visit(event)} title="See what happened">
+  const act = session.actOf(event);
+  const told = (
+    <>
       {event.fork && <span class="eyebrow">The world takes a turn</span>}
       {event.act && <span class="eyebrow">What you did</span>}
       <span class="herald-year">{formatYear(event.year)}</span>
       {event.text}
+    </>
+  );
+  const kind = `herald panel${event.fork ? ' fork' : ''}${event.act ? ` you g-${event.group ?? 'wrath'}` : ''}`;
+  // What the user did can also be asked about, so there are two things to press.
+  if (act) {
+    return (
+      <div class={kind}>
+        <button class="herald-text" onClick={() => session.visit(event)} title="See what happened">
+          {told}
+        </button>
+        <button class="small quiet" onClick={() => session.askOtherwise(act)} title="Run the history again without it, and compare the two here">
+          What would have happened otherwise?
+        </button>
+      </div>
+    );
+  }
+  return (
+    <button class={kind} onClick={() => session.visit(event)} title="See what happened">
+      {told}
     </button>
   );
 }

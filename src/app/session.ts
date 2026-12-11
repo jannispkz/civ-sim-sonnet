@@ -39,7 +39,7 @@ export class Store {
 }
 
 export type CardKind = 'state' | 'faith' | 'culture';
-export type Sheet = 'wars' | 'stats' | 'people' | 'help' | 'menu' | 'compare';
+export type Sheet = 'wars' | 'stats' | 'people' | 'help' | 'menu' | 'compare' | 'otherwise';
 export type Importance = 1 | 2 | 3;
 
 export interface Selection {
@@ -144,6 +144,8 @@ export class Session {
   planRange: Range | null = null;
   /** An act is on its way to the history. */
   acting = false;
+  /** The act the user asks about: what would have happened without it. */
+  questioned: ActRecord | null = null;
   /** The box for finding a place or a year is open. */
   finding = false;
   /** History is running flat out to a year asked for, or to the next big moment, and can be stopped. */
@@ -1141,6 +1143,27 @@ export class Session {
   /** What the user has done to this world, oldest first. */
   get acts(): readonly ActRecord[] {
     return this.live.acts ?? [];
+  }
+
+  /** Asks what would have happened without an act, centred on the place it touched. */
+  askOtherwise(record: ActRecord): void {
+    this.stopRace();
+    this.endJourney(false);
+    this.clearPower();
+    this.leaveReplay(false);
+    this.today = false;
+    this.tour = null;
+    // The map is behind the sheet, and shows the place when it is closed.
+    const event = this.eventOf(record);
+    if (event && !this.near.close) this.visit(event);
+    this.questioned = record;
+    this.sheet = 'otherwise';
+    this.ui.emit();
+  }
+
+  /** The act a piece of news tells of, if it tells of one. */
+  actOf(event: ChronicleEvent): ActRecord | undefined {
+    return event.act ? this.acts.find((a) => a.event === event.id) : undefined;
   }
 
   /** The chronicle event of an act, to visit. */

@@ -25,6 +25,16 @@ export function ActList({ session, last, leave }: { session: Session; last: numb
               {record.title}
             </button>
             <span>{formatYear(record.year)}</span>
+            <button
+              class="link ask"
+              title="Run the history again without it, and compare the two"
+              onClick={() => {
+                leave?.();
+                session.askOtherwise(record);
+              }}
+            >
+              What otherwise?
+            </button>
             {before && (
               <button
                 class="link undo"

@@ -15,7 +15,8 @@ const { createRegister } = await import('../src/street/index.ts');
 const { readEarth } = await import('../src/earth/node.ts');
 const { formatYear } = await import('../src/shared/time.ts');
 const { secondsAt, yearAtSeconds } = await import('../src/app/timeline.ts');
-const { cellLat, cellLon } = await import('../src/shared/grid.ts');
+const { cellLat, cellLon, distanceKm } = await import('../src/shared/grid.ts');
+const { Twins, contrast } = await import('../src/app/otherwise.ts');
 
 const earth = readEarth();
 const history = (options: Parameters<typeof connect>[1]) => connect(new Worker(new URL('../scripts/history-worker-bun.ts', import.meta.url)) as unknown as Parameters<typeof connect>[0], options);
@@ -239,6 +240,103 @@ describe('news that can be followed up', () => {
     session().closeStory();
     expect(errors).toEqual([]);
   });
+});
+
+describe('what would have happened otherwise', () => {
+  /** The two greatest towns, far enough apart that a blow on one misses the other. */
+  const towns = () => {
+    const standing = [...session().live.cities].filter((c) => !c.ruined).sort((a, b) => b.population - a.population);
+    return [standing[0], standing.find((c) => distanceKm(c.cell, standing[0].cell) > 3000)!];
+  };
+  const sizeIn = (cities: { id: number; population: number; ruined: boolean }[], id: number) => {
+    const city = cities.find((c) => c.id === id);
+    return city && !city.ruined ? city.population : 0;
+  };
+  let first: ReturnType<typeof towns>[number];
+  let second: ReturnType<typeof towns>[number];
+
+  test('is one button on the news of an act, and leaves the world watched as it was', async () => {
+    [first, second] = towns();
+    session().setPace('paused');
+    expect((await session().history.act({ kind: 'meteor', cell: first.cell, size: 'city' })).ok).toBe(true);
+    await until(() => button('What would have happened otherwise?'));
+    const before = await session().history.fingerprint();
+    await click('What would have happened otherwise?');
+    expect(find('.otherwise .bar')).not.toBeNull();
+    await until(() => find('.otherwise .verdict'), 120_000);
+
+    expect(find('.otherwise .verdict')!.textContent).toContain(`Without it, ${first.name} would be home to`);
+    expect(find('.sheet .sub')!.textContent).toContain(first.name);
+    const row = all('.otherwise tbody tr').find((r) => r.querySelector('th')!.textContent === first.name)!;
+    expect([...row.querySelectorAll('td')].map((d) => d.textContent)).toEqual(['In ruins', expect.stringContaining('people')]);
+    expect(all('.otherwise-maps canvas').length).toBe(2);
+    // The first act in a world like ours also let it off its course, and that is said.
+    expect(find('.otherwise')!.textContent).toContain('steering');
+    expect(await session().history.fingerprint()).toEqual(before);
+
+    const compared = find('.sheet')!.textContent!.match(/Compared in ([^.]+)\./)![1];
+    await click('Look 100 years further');
+    await until(() => find('.otherwise .verdict') && !find('.otherwise .bar'), 120_000);
+    expect(find('.sheet')!.textContent).not.toContain(`Compared in ${compared}.`);
+    find('.otherwise .actions .quiet')!.click();
+    await page.frames(3);
+    expect(find('.otherwise')).toBeNull();
+    // The map is left on the place.
+    await until(() => Math.abs(shell.camera.lat - cellLat(first.cell)) < 8);
+    expect(await session().history.fingerprint()).toEqual(before);
+  }, 240_000);
+
+  test('answers for meddling with states, and for the sea, which touches no one place', () => {
+    const world = session().live;
+    const state = [...world.polities].sort((a, b) => b.population - a.population)[0];
+    const gone = { ...world, polities: world.polities.filter((p) => p.id !== state.id) };
+    const record = { year: world.year, step: 0, event: 0, title: '', result: '' };
+    const war = contrast({ ...record, act: { kind: 'war', cell: state.capital, other: state.capital } }, gone, world, session().keyframes.land, [state]);
+    expect(war.said).toBe(`Without it, ${state.name} would still stand. As things are it is gone.`);
+    expect(war.rows[0]).toMatchObject({ label: state.name, with: 'Gone' });
+    const sea = contrast({ ...record, act: { kind: 'sea', metres: 20 } }, world, world, session().keyframes.land);
+    expect(sea.cell).toBe(-1);
+    expect(sea.rows.map((r) => r.label)).toEqual(['People in the world', 'States in the world']);
+    expect(sea.said).toBe('The world holds about as many people either way.');
+  });
+
+  test('keeps everything else that was done, before and after', async () => {
+    await runTo(session().status.year + 10);
+    expect((await session().history.act({ kind: 'meteor', cell: second.cell, size: 'city' })).ok).toBe(true);
+    await until(() => session().acts.length === 2);
+    const [a, b] = session().acts;
+
+    const earlier = new Twins(session(), a);
+    await earlier.start();
+    expect(earlier.failed).toBeNull();
+    expect(earlier.dropped).toBe(0);
+    expect(earlier.worlds!.with.year).toBe(earlier.worlds!.without.year);
+    expect(earlier.result!.year).toBeGreaterThanOrEqual(a.year + 99);
+    expect(sizeIn(earlier.worlds!.without.cities, first.id)).toBeGreaterThan(sizeIn(earlier.worlds!.with.cities, first.id));
+    // The blow struck later falls in both: at most a village has come back where the town stood.
+    for (const world of [earlier.worlds!.with, earlier.worlds!.without]) expect(sizeIn(world.cities, second.id)).toBeLessThan(second.population / 2);
+    earlier.dispose();
+
+    const later = new Twins(session(), b);
+    await later.start();
+    expect(later.failed).toBeNull();
+    expect(sizeIn(later.worlds!.without.cities, second.id)).toBeGreaterThan(sizeIn(later.worlds!.with.cities, second.id));
+    // The one struck first is struck either way.
+    for (const world of [later.worlds!.with, later.worlds!.without]) expect(sizeIn(world.cities, first.id)).toBeLessThan(first.population / 2);
+    later.dispose();
+
+    // The list of what was done asks the same.
+    await key('g');
+    all('.powers-done button')
+      .find((x) => x.textContent === 'What otherwise?')!
+      .click();
+    await page.frames(3);
+    expect(session().sheet).toBe('otherwise');
+    await key('Escape');
+    expect(session().sheet).toBeNull();
+    session().closeStory();
+    expect(errors).toEqual([]);
+  }, 240_000);
 });
 
 describe('skipping to the next big moment', () => {

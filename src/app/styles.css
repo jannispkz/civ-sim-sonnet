@@ -478,6 +478,21 @@ button.link:hover:not(:disabled) {
   font-size: 15px;
   border-color: var(--act);
 }
+.herald .herald-text {
+  display: block;
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 0;
+  font-style: italic;
+  line-height: inherit;
+  text-align: center;
+}
+.herald .small {
+  font-style: normal;
+}
+.herald .herald-text:hover:not(:disabled) {
+  background: none;
+}
 .herald.you .eyebrow {
   display: block;
   margin-bottom: 3px;
@@ -1760,6 +1775,7 @@ kbd {
 .powers-done button.link {
   font-size: 13px;
 }
+.turns button.link.ask,
 .turns button.link.undo {
   color: var(--muted);
   font-size: 12px;
@@ -2324,4 +2340,29 @@ kbd {
   margin: 9px 0 14px;
   color: var(--muted);
   font-size: 12.5px;
+}
+
+/* What would have happened otherwise: the two worlds at the place. */
+.otherwise-maps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.otherwise-maps figcaption {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.otherwise-maps canvas {
+  display: block;
+  width: 100%;
+  border-radius: 7px;
+}
+.otherwise .note {
+  margin: 10px 0;
+}
+/* The card of the act waits behind, out of the way of the answer. */
+.app:has(.sheet .otherwise) .side.right {
+  visibility: hidden;
 }

@@ -16,6 +16,7 @@ export function StoryCard({ session }: { session: Session }) {
   const placed = event.cell >= 0;
   const state = placed ? session.polity(session.shown.cells.polity[event.cell]) : undefined;
   const where = placed ? placeOf(session, event.cell) : '';
+  const act = session.actOf(event);
   // Long after, the lines on the map are other people's.
   const then = Math.abs(session.year - event.year) <= 10;
   return (
@@ -51,13 +52,18 @@ export function StoryCard({ session }: { session: Session }) {
           )}
         </p>
         <div class="actions">
+          {act && (
+            <button class="primary" onClick={() => session.askOtherwise(act)} title="Run the history again without it, and compare the two here">
+              What would have happened otherwise?
+            </button>
+          )}
           {watch && (
-            <button class="primary" onClick={() => session.watchEvent(event)} title="Go down among them while it is going on">
+            <button class={act ? 'quiet' : 'primary'} onClick={() => session.watchEvent(event)} title="Go down among them while it is going on">
               Watch it there
             </button>
           )}
           {follow && (
-            <button class={watch ? 'quiet' : 'primary'} onClick={() => session.meet(event.cell)} title="Follow one person who lives there now">
+            <button class={watch || act ? 'quiet' : 'primary'} onClick={() => session.meet(event.cell)} title="Follow one person who lives there now">
               Follow someone there
             </button>
           )}
