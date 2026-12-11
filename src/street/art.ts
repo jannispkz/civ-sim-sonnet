@@ -82,7 +82,7 @@ function enclosure(c: Brush, w: number, d: number) {
   for (let i = 0; i <= w; i += 5) rect(c, '#786348', -i, -i / 2 - 5, 1, 5);
   for (let i = 0; i <= d; i += 5) rect(c, '#786348', i, -i / 2 - 5, 1, 5);
 }
-const SCALE: Partial<Record<Prop['kind'], number>> = {
+export const SCALE: Partial<Record<Prop['kind'], number>> = {
   field: 2,
   temple: 1.75,
   shrine: 1.45,

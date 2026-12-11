@@ -28,6 +28,23 @@ export function leaves(r: Rand): Float32Array[] {
   });
 }
 
+/** A hot wind over dry ground: thin, with husks and grit ticking along in it. */
+export function parched(r: Rand): Float32Array[] {
+  const long = 12 + OVERLAP;
+  return stereo(() => {
+    const gust = drift(r, 0.22);
+    const out = sweep(pink(long, r), 'band', (t) => 900 + 700 * gust(t), 0.6);
+    shape(out, (t) => 0.08 + 0.7 * gust(t) ** 3);
+    const husk = filter(white(0.02, r), 'band', 3600, 3);
+    shape(husk, pluck(0.001, 0.004));
+    for (let i = 0; i < 150; i++) {
+      const at = r() * long;
+      add(out, husk, at, gust(at) ** 2 * between(r, 0.2, 0.9));
+    }
+    return out;
+  });
+}
+
 /** Wind finding its way through empty shells of houses. */
 export function hollow(r: Rand): Float32Array[] {
   const long = 13 + OVERLAP;

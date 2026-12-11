@@ -976,3 +976,23 @@ export function farDrums(r: Rand): Float32Array[] {
   for (const [at, f] of [[0, 1], [0.4, 0.6], [0.8, 1], [1.6, 1], [2, 0.6], [2.4, 1], [2.8, 0.7]]) add(out, drumHit(r, pitch, 0.6), at, f);
   return room(lean(filter(out, 'low', 360)), 2, 0.55, 0.65);
 }
+
+/** A wooden scoop going round the bottom of an empty bin. */
+export function scoop(r: Rand): Float32Array {
+  const out = silence(1.2);
+  add(out, knock(r, between(r, 190, 250)), 0, 0.8);
+  const drag = sweep(white(0.45, r), 'band', (t) => 700 + 900 * Math.sin((t / 0.45) * Math.PI), 2.2);
+  add(out, shape(drag, swell(0.08, 0.2, 0.17)), 0.14, 0.7);
+  add(out, knock(r, between(r, 150, 200)), between(r, 0.68, 0.8), 0.5);
+  return out;
+}
+
+/** The two notes of an ambulance, some streets off. */
+export function ambulance(r: Rand): Float32Array {
+  const out = silence(3);
+  const low = between(r, 420, 460);
+  for (let i = 0; i < 5; i++) {
+    add(out, tone(0.48, () => (i % 2 ? low : low * 1.33), swell(0.05, 0.36, 0.07), [1, 0.35, 0.18]), i * 0.5, 0.8 - Math.abs(i - 2) * 0.16);
+  }
+  return soften(room(filter(out, 'low', 1100), 0.9, 0.4)[0], 0.05, 0.3);
+}

@@ -130,20 +130,28 @@ export function vault(c: Brush, w: number, d: number, h: number, rise: number, t
   c.stroke();
 }
 
-/** Windows and a door on the two faces that can be seen. */
-export function openings(c: Brush, w: number, d: number, h: number, glass: string, trim: string, form: 'square' | 'arch' | 'slit' | 'band' | 'tall', door = true) {
+export type Opening = 'square' | 'arch' | 'slit' | 'band' | 'tall';
+
+/** Where the windows of the two faces that can be seen go, the front face to the left (sign -1). */
+export function windows(w: number, d: number, h: number, form: Opening): { x: number; y: number; sign: number; wide: number; tall: number }[] {
   const gapY = form === 'band' ? 5 : 6, gapX = form === 'slit' ? 5 : form === 'tall' ? 4.5 : 5.5;
   const wide = form === 'slit' ? 1.1 : form === 'band' ? 4.4 : form === 'tall' ? 1.8 : 2.4;
   const tall = form === 'tall' ? 4 : form === 'slit' ? 3.2 : 2.6;
+  const found = [];
   for (let row = 0; row < h - 5; row += gapY) {
     for (const [face, sign] of [[w, -1], [d, 1]] as const) {
-      for (let i = form === 'band' ? 1 : 3; i < face - wide; i += gapX) {
-        const x = sign * i, y = -i / 2 - h + 2.5 + row;
-        poly(c, glass, x, y, x + sign * wide, y - wide / 2, x + sign * wide, y - wide / 2 + tall, x, y + tall);
-        if (form === 'arch') oval(c, glass, x + sign * wide / 2, y - wide / 4, wide / 2, 1.6);
-        else if (form === 'square') line(c, trim, 0.7, x, y + tall, x + sign * wide, y - wide / 2 + tall);
-      }
+      for (let i = form === 'band' ? 1 : 3; i < face - wide; i += gapX) found.push({ x: sign * i, y: -i / 2 - h + 2.5 + row, sign, wide, tall });
     }
+  }
+  return found;
+}
+
+/** Windows and a door on the two faces that can be seen. */
+export function openings(c: Brush, w: number, d: number, h: number, glass: string, trim: string, form: Opening, door = true) {
+  for (const { x, y, sign, wide, tall } of windows(w, d, h, form)) {
+    poly(c, glass, x, y, x + sign * wide, y - wide / 2, x + sign * wide, y - wide / 2 + tall, x, y + tall);
+    if (form === 'arch') oval(c, glass, x + sign * wide / 2, y - wide / 4, wide / 2, 1.6);
+    else if (form === 'square') line(c, trim, 0.7, x, y + tall, x + sign * wide, y - wide / 2 + tall);
   }
   if (!door) return;
   poly(c, blend(trim, '#241a14', 0.45), -3, -1.5, -6.2, -3.1, -6.2, -8.4, -3, -6.8);
