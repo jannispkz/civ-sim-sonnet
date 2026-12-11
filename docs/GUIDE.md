@@ -265,6 +265,32 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
 All of it is synthesized in `src/sound` with the Web Audio API. It reads the view and changes
 nothing in the world.
 
+### The map as it changes
+
+What the history works out is shown on the map of the world while it happens.
+
+- **Growth.** Land just cleared for farming glows for a few seconds and then settles into the
+  colour of fields. A new town arrives with a ring of light, and a place that has become a town, a
+  city or a metropolis is ringed once. From afar every settlement is a dot sized by its people, so
+  the land fills in over the millennia.
+- **People on the move.** A line of beads with a few walkers and a cart, or a boat over water, goes
+  where settlers went: to land nobody lived on, to land nobody had farmed, over the sea with a
+  voyage the chronicle tells of, or from a motherland to its new colony. The history says where
+  they arrived; for families the map takes the nearest land of their own people, or the nearest
+  older fields, as the place they came from. No more than six such streams show at once.
+- **Borders.** On the map of states, land that changes hands is swept over from the side of its new
+  owner, or outwards from the capital of a new state, and stays lighter for about three seconds.
+  The land and name of a fallen state fade. A state's name is lettered by the size of its land.
+- **News.** Each kind of news has its own small picture over its place. Point at one to read it,
+  click it for its story. At most six show at once, two of a kind, the weightiest first. They go
+  after six to fourteen seconds of running history, and stay while it is paused. One of them the
+  chronicle does not have: the largest city there has ever been, which the page works out from the
+  worlds it has seen.
+
+Only years you watch go by are shown as change. Drag the timeline, return to the present or skip
+ahead, and the map is simply that of the new year. If your system asks for reduced motion, colours
+and marks still change, but nothing sweeps, walks or bobs.
+
 ### War on the map
 
 Every attack is drawn as it happens: an arrow in the colour of the attacking state from where the

@@ -3,6 +3,7 @@ import { useRef } from 'preact/hooks';
 import { whatIsThere, type Told } from './hover.ts';
 import { AtlasMap, webgl2 } from '../atlas/map.ts';
 import { battleWords, standoffWords } from '../atlas/war.ts';
+import { formatYear } from '../shared/time.ts';
 import { useMountEffect } from './hooks.ts';
 import type { Shell } from './session.ts';
 
@@ -15,7 +16,7 @@ const REREAD_MS = 250;
 function under(shell: Shell, x: number, y: number): Told | null {
   const session = shell.session;
   const map = shell.map;
-  if (!session || !map || session.aim || session.near.close || map.battleAt(x, y) || map.standoffAt(x, y)) return null;
+  if (!session || !map || session.aim || session.near.close || map.battleAt(x, y) || map.newsAt(x, y) || map.standoffAt(x, y)) return null;
   const land = map.landUnder(x, y);
   return land && whatIsThere(session, session.layer, land.cell, land.city?.city ?? null);
 }
@@ -139,9 +140,10 @@ export function MapView({ shell }: { shell: Shell }) {
       const element = holder.current!;
       const session = shell.session && !shell.session.aim ? shell.session : null;
       const battle = session && shell.map?.battleAt(x, y);
-      const war = session && !battle ? shell.map?.standoffAt(x, y) : null;
-      element.style.cursor = battle ? 'pointer' : '';
-      element.title = battle ? `${battleWords(session!.shown, battle)}. Click to watch.` : war ? `${standoffWords(session!.shown, war.war, war.wet)}.` : '';
+      const news = session && !battle ? shell.map?.newsAt(x, y) : null;
+      const war = session && !battle && !news ? shell.map?.standoffAt(x, y) : null;
+      element.style.cursor = battle || news ? 'pointer' : '';
+      element.title = news ? `${formatYear(news.year)}: ${news.text} Click for its story.` : battle ? `${battleWords(session!.shown, battle)}. Click to watch.` : war ? `${standoffWords(session!.shown, war.war, war.wet)}.` : '';
       resting.current = event.pointerType === 'touch' ? null : { x, y };
       if (tip.current) tell(tip.current, resting.current && under(shell, x, y), x, y);
       return;
@@ -181,6 +183,8 @@ export function MapView({ shell }: { shell: Shell }) {
     if (!map) return;
     const battle = map.battleAt(x, y);
     if (battle) return session.watchBattle(battle);
+    const news = map.newsAt(x, y);
+    if (news) return session.visit(news);
     const pick = map.pick(x, y);
     const city = town === null ? pick.city?.city : session.cityAt(town);
     if (city) session.selectCity(city, false);

@@ -10,6 +10,7 @@ import { Strife } from '../shared/world.ts';
 import type { StaticLayers } from './bake.ts';
 import { wrapLon } from './camera.ts';
 import { mapColours, type ColourKind } from './colours.ts';
+import { dotCrowding, dotRadius, type Towns } from './growth.ts';
 
 const RAD = Math.PI / 180;
 
@@ -353,8 +354,9 @@ function futureFlags(c: CityInfo): number {
 }
 
 /** Twelve floats an instance, as the sprite shader reads them. */
-export function citySprites(placed: readonly PlacedCity[], out: Float32Array): number {
+export function citySprites(placed: readonly PlacedCity[], out: Float32Array, towns?: Pick<Towns, 'born' | 'grown'>): number {
   let o = 0;
+  const crowding = dotCrowding(placed.length);
   for (const p of placed) {
     const c = p.city;
     out[o] = p.lon;
@@ -365,7 +367,10 @@ export function citySprites(placed: readonly PlacedCity[], out: Float32Array): n
     out[o + 5] = (c.capital ? 1 : 0) | (c.port ? 2 : 0) | (c.walled ? 4 : 0) | (c.ruined ? 8 : 0) | futureFlags(c) | (c.scorched ? 256 : 0);
     out[o + 6] = roll(c.id, 5);
     out[o + 7] = p.minPx;
-    out[o + 8] = out[o + 9] = out[o + 10] = out[o + 11] = 0;
+    out[o + 8] = dotRadius(c);
+    out[o + 9] = towns?.born.get(c.id) ?? 0;
+    out[o + 10] = towns?.grown.get(c.id) ?? 0;
+    out[o + 11] = crowding;
     o += 12;
   }
   return placed.length;
@@ -540,7 +545,7 @@ export class CellPacker {
   /** War, plague, famine, wealth. */
   readonly social = new Uint8Array(CELLS * 4);
   readonly density = new Uint8Array(CELLS);
-  /** Share under the risen sea, how far the ways of the future have taken hold, and poisoned ground. Zero before today and before an act. */
+  /** Share under the risen sea, how far the ways of the future have taken hold, and poisoned ground. Zero before today and before an act. The last of the four is the glow of new fields (see growth.ts). */
   readonly ahead = new Uint8Array(CELLS * 4);
   readonly polity = new Uint16Array(CELLS);
   readonly category = new Uint16Array(CELLS);
@@ -613,6 +618,11 @@ export class CellPacker {
       out[c * 4 + 2] = ash ? ash[c] : 0;
     }
     this.spread(out, 4);
+  }
+
+  /** Carries one byte a square out over the shore, as the rest is. */
+  carry(data: Uint8Array): void {
+    this.spread(data, 1);
   }
 
   packIds(source: Uint16Array, into: Uint16Array): void {
