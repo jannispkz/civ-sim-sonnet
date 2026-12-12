@@ -5,6 +5,8 @@
  */
 import { paintFigure } from './art.ts';
 import { type Brush, line, poly, rect } from './draw.ts';
+import type { Good } from '../shared/goods.ts';
+import { freight, paintGood } from './goods.ts';
 import { type Animal, type Boat, boats, type Chimney, chimneys, type Draught, heat, herds, type Rig, rigs, smoking } from './moving.ts';
 import type { Ground, Weather } from './place.ts';
 import type { Style } from './style.ts';
@@ -107,7 +109,7 @@ function wheel(c: Brush, at: At, t: number, w: number, r: number, frame: number)
 
 const LOADS = ['#cdb063', '#b4906a', '#8f6844'];
 
-export function paintCart(c: Brush, rig: Pick<Rig, 'kind' | 'beast' | 'heading' | 'frame'>, load: number, coat: string) {
+export function paintCart(c: Brush, rig: Pick<Rig, 'kind' | 'beast' | 'heading' | 'frame'>, load: number, coat: string, cargo: Good | null = null) {
   const at = lying(rig.heading);
   const { kind, beast, frame } = rig;
   const near = at(0, 1)[1] >= 0 ? 1 : -1;
@@ -125,7 +127,8 @@ export function paintCart(c: Brush, rig: Pick<Rig, 'kind' | 'beast' | 'heading' 
     const barrow = () => {
       wheel(c, at, 1, -near * 3.4, 2.8, frame);
       crate(c, at, -2.5, 5, -3, 3, 3, 6, '#96734b', '#7a5b3c', '#b8955f');
-      crate(c, at, -1.5, 3.5, -2, 2, 6, 8.5, LOADS[load], '#7a6040', LOADS[load]);
+      if (cargo) paintGood(c, cargo, ...at(1, 0, 6));
+      else crate(c, at, -1.5, 3.5, -2, 2, 6, 8.5, LOADS[load], '#7a6040', LOADS[load]);
       wheel(c, at, 1, near * 3.4, 2.8, frame);
     };
     const pusher = () => {
@@ -144,7 +147,8 @@ export function paintCart(c: Brush, rig: Pick<Rig, 'kind' | 'beast' | 'heading' 
   const wagon = () => {
     wheel(c, at, -6.5, -near * 4.4, 3.6, frame);
     crate(c, at, -11, -1.5, -3.6, 3.6, 3.6, 7, '#9a764c', '#7c5d3d', '#b99660');
-    crate(c, at, -10.2, -5, -2.8, 2.8, 7, 10, LOADS[load], '#8d7144', LOADS[(load + 1) % 3]);
+    if (cargo) for (const t of [-9.4, -6.2]) paintGood(c, cargo, ...at(t, 0, 7));
+    else crate(c, at, -10.2, -5, -2.8, 2.8, 7, 10, LOADS[load], '#8d7144', LOADS[(load + 1) % 3]);
     person(c, at, -3, 0, 7, coat, true);
     wheel(c, at, -6.5, near * 4.4, 3.6, frame);
   };
@@ -386,7 +390,8 @@ export class Movers {
         if (!inView(rig.x, rig.y, 30)) continue;
         const load = rig.key % 3;
         const coat = [ground.style.accent, ground.style.second, ground.style.roof.front][rig.key % 3];
-        const s = sprite(`rig:${rig.kind}:${rig.beast}:${rig.heading}:${rig.frame}:${load}:${coat}`, 60, 52, 30, 36, (c) => paintCart(c, rig, load, coat));
+        const cargo = rig.kind === 'rider' ? null : freight(ground.place, rig.key);
+        const s = sprite(`rig:${rig.kind}:${rig.beast}:${rig.heading}:${rig.frame}:${cargo ?? load}:${coat}`, 60, 52, 30, 36, (c) => paintCart(c, rig, load, coat, cargo));
         list.push({ bucket: bucket(rig.depth + 0.4), image: s.image, x: Math.round(rig.x) - s.x, y: Math.round(rig.y) - s.y, alpha: 1 });
         this.drawn.rigs++;
       }

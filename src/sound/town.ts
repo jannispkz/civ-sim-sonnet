@@ -4,6 +4,7 @@
  * what its age can make, and what is happening to it.
  */
 import type { Walker } from '../street/day.ts';
+import { tender } from '../street/goods.ts';
 import { boats, herds, rigs } from '../street/moving.ts';
 import type { Building, Ground, Point } from '../street/place.ts';
 import type { Stage } from '../street/stage.ts';
@@ -117,7 +118,7 @@ interface Bustle {
 }
 
 /** Looks over the people of a town. A great city is sampled, not counted. */
-function bustle(walkers: readonly Walker[]): Bustle {
+function bustle(walkers: readonly Walker[], money: SoundName): Bustle {
   const stride = Math.max(1, Math.floor(walkers.length / 500));
   const cells = new Map<number, { x: number; y: number; n: number; children: number }>();
   const working = new Map<SoundName, Place[]>();
@@ -127,7 +128,8 @@ function bustle(walkers: readonly Walker[]): Bustle {
     const hour = w.plan[w.index];
     if (!hour || hour.kind === 'sleep') continue;
     if (hour.kind === 'work') {
-      for (const sound of AT_WORK[w.work.title] ?? []) {
+      for (const at of AT_WORK[w.work.title] ?? []) {
+        const sound = at === 'coins' ? money : at;
         const list = working.get(sound);
         if (!list) working.set(sound, [[w.x, w.y, stride]]);
         else if (list.length < 12) list.push([w.x, w.y, stride]);
@@ -195,7 +197,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
   // People: as many voices as there are people about.
   // Those who have taken shelter, or keep indoors, are not heard in the street.
   const abroad = battle && !broken ? stage.walkers.filter((w) => !siege!.shelters(w.p.key, w.u, w.v, told)) : stage.walkers;
-  const people = bustle(abroad.filter((w) => !ordeal?.keepsIn(w.p.key, lived) && !revolt?.keepsIn(w.p.key, risen)));
+  const people = bustle(abroad.filter((w) => !ordeal?.keepsIn(w.p.key, lived) && !revolt?.keepsIn(w.p.key, risen)), tender(place));
   const spirit = (ordeal || revolt ? 0.35 + 0.65 * trade : plague || famine ? 0.55 : 1) * (ruined ? 0.2 : 1) * (clock.paused ? 0.35 : 1) * (weather.sky === 'Rain' || weather.sky === 'Snow' ? 0.65 : 1);
   if (people.out > 0) {
     for (const knot of people.knots) {
@@ -231,7 +233,7 @@ export function townSources(stage: Stage, clock: Clock): Source[] {
     loop('market', markets, battle ? 0 : ground.modern ? stalls * 0.65 : stalls);
     if (moving && !battle) {
       now('vendor', markets, 7, trade < 0.55 ? 0 : war || plague ? 0.2 : stalls);
-      now('coins', markets, 6, stalls * 0.8);
+      now(tender(place), markets, 6, stalls * 0.8);
     }
     loop('kiln', few(props.get('kiln'), 3), 0.3 + 0.6 * hours);
     const works = few(props.get('factory'), 5);

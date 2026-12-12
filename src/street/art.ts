@@ -1,3 +1,4 @@
+import { paintGood, paintQuay, wares } from './goods.ts';
 import { Biome } from '../shared/earth.ts';
 import { mix, roll } from '../shared/rng.ts';
 import { block, type Brush, gable, line, openings, oval, pane, poly, rect, top } from './draw.ts';
@@ -310,6 +311,7 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     block(c, 7, 4, 20, 10, 2, '#846c4d', '#735d46', '#b19467');
     for (let i = 0; i < 20; i += 2) line(c, '#93794f', 0.7, 7 - i, 2 - i / 2, 17 - i, -3 - i / 2);
     for (let i = 0; i < 3; i++) block(c, i * 3 - 5, -3 - i, 3, 3, 3, '#a7804d', '#80643f', '#c6a674');
+    paintQuay(c, g.place, key);
     return;
   }
   if (k === 'field') {
@@ -387,7 +389,10 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
           poly(c, n % 2 ? '#e8d7a4' : accent, x - 9 + n * 3, y - 13 - n, x - 6 + n * 3, y - 14 - n, x + 1 + n * 3, y - 9 - n, x - 2 + n * 3, y - 8 - n);
         }
       }
-      for (let a = 0; a < 3; a++) rect(c, ['#c9974e', '#a8613e', '#87914f'][a], x - 4 + a * 2, y - 5, 2, 2);
+      // What the trade brings lies out where anybody can see it. Food from near by fills the rest.
+      const out = wares(g.place, key, i);
+      for (let a = 0; a < 3; a++) if (a >= out.length) rect(c, ['#c9974e', '#a8613e', '#87914f'][a], x - 4 + a * 2, y - 5, 2, 2);
+      out.forEach((good, a) => paintGood(c, good, x - 4.5 + a * 4.6, y - 3.4 + (a === 1 ? 0.6 : 0) - Math.abs(a - 1) * 0.8));
     }
     return;
   }

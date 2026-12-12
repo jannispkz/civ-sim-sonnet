@@ -159,7 +159,8 @@ const ease = new Float32Array(65536);
 function hauls(w: World, haul: Float32Array): void {
   const geo = w.geo;
   fighting.fill(0);
-  ease[0] = BARTER;
+  // Nothing may be left here from another reckoning, or from another world.
+  ease.fill(BARTER);
   for (const id of w.s.alive) {
     const pol = w.s.polities[id - 1];
     if (pol.wars.length) fighting[id] = 1;

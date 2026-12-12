@@ -4,6 +4,7 @@
  */
 import type { Walker } from '../street/day.ts';
 import { ageAt } from '../street/lives.ts';
+import { tender } from '../street/goods.ts';
 import type { Ground, Weather } from '../street/place.ts';
 import type { Stage } from '../street/stage.ts';
 import { Biome } from '../shared/earth.ts';
@@ -75,7 +76,7 @@ function working(stage: Stage, walker: Walker): { deeds: Deed[]; beds: [SoundNam
     'Weaver': [['loom', 2.35, 1, true]],
     'Builder': [['hammer', 2.8], ['saw', 5.5]],
     'Porter': [['thud', 2.8], ['creak', 6, 0.6]],
-    'Merchant': [['coins', 3.2], ['talk', 3], ['bowl', 6, 0.5]],
+    'Merchant': [[tender(place), 3.2], ['talk', 3], ['bowl', 6, 0.5]],
     'Soldier': [['clink', 3.5], ['cloth', 5, 0.6]],
     'Faith keeper': [['prayer', 9], ['cloth', 6, 0.5], ['chime', 8, 0.5]],
     'Scribe': [['scratch', 1.7], ['paper', 5.5]],
@@ -163,7 +164,7 @@ export function personSounds({ stage, walker, moving, paused }: Followed): Close
       deed(['chime', 9, 0.6]);
     } else if (/at the market/i.test(hour.title)) {
       bed('market', 0.4);
-      deed(['coins', 5, 0.6]);
+      deed([tender(place), 5, 0.6]);
     } else if (/ration|gathering/i.test(hour.title)) {
       // No stalls and no money: a camp's gathering or a queue for food is only people.
       bed('murmur', 0.4);

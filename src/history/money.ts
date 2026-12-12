@@ -55,7 +55,7 @@ export function easeOf(w: World, pol: Polity): number {
 
 /** How deep a crash cuts into what a state's people earn: nothing where there is none. */
 export function slumpOf(pol: Polity, year: number, ind: number): number {
-  return pol.money?.crash !== undefined && pol.money.crash > year ? 1 - 0.3 * Math.min(1, 0.25 + ind) : 1;
+  return pol.money?.crash !== undefined && pol.money.crash > year ? 1 - 0.2 * Math.min(1, 0.25 + ind) : 1;
 }
 
 /** How much of a state's calm bad money takes, 0 to 1. */
@@ -172,6 +172,8 @@ function purse(w: World, pol: Polity, money: Money, silver: number, years: numbe
     // Coins can only be watered so fast. A press knows no such limit.
     const fast = now >= 4 ? (pol.stability < 0.4 && pol.exhaustion > 0.5 ? 0.25 : 0.03) : now === 3 ? 0.006 : 0.012;
     money.worth = clamp(money.worth / (1 + years * fast * need), now >= 4 ? 0.02 : 0.15, 1);
+    // People grow used to a price in the end: a generation after a press has stopped, two centuries after a mint has.
+    money.worth += (1 - money.worth) * clamp(years / (now >= 4 ? 30 : 200), 0, 1);
     const able = pol.exhaustion < 0.25 && pol.stability > 0.45;
     if (money.worth < 0.95 && able && w.roll(SALT_MEND, pol.id) < (years / 30) * (0.4 + pol.admin)) {
       if (money.worth < 0.5 && weighty(w, pol)) w.log('trade', 1, `${pol.name} calls in its bad money and gives its people good.`, w.cellOfProvince(pol.capital));
@@ -181,7 +183,6 @@ function purse(w: World, pol: Polity, money: Money, silver: number, years: numbe
   if (before >= 0.4 && money.worth < 0.4 && weighty(w, pol)) {
     w.log('trade', 2, now >= 4 ? `${pol.name} prints money to pay for its wars, and prices run away.` : `A coin of ${pol.name} now holds less than half the silver it once did, and prices climb.`, w.cellOfProvince(pol.capital));
   }
-  // People grow used to a price in the end.
   const goal = money.silver / money.worth;
   money.prices = clamp(goal, 0.4, 50);
   delete money.why;
@@ -230,19 +231,19 @@ function crashes(w: World, partners: Map<number, Map<number, number>>, years: nu
     if ((money.crash ?? -Infinity) > s.year) continue;
     delete money.crash;
     // Credit runs after the machines it pays for; where there is little industry there is little of it.
-    money.credit = Math.min(2, money.credit + (years / 12) * (0.05 + w.ind[pol.capital]) * (0.5 + w.roll(SALT_CRASH, pol.id, 1)));
+    money.credit = Math.min(2, money.credit + (years / 18) * (0.05 + w.ind[pol.capital]) * (0.5 + w.roll(SALT_CRASH, pol.id, 1)));
     banked.push(pol);
   }
   for (const pol of banked) {
     const money = pol.money!;
-    if ((money.crash ?? -Infinity) > s.year || w.roll(SALT_CRASH, pol.id) >= ramp(money.credit!, 0.7, 2) * (years / 14)) continue;
+    if ((money.crash ?? -Infinity) > s.year || w.roll(SALT_CRASH, pol.id) >= ramp(money.credit!, 0.7, 2) * (years / 18)) continue;
     const hit: Polity[] = [];
     const queue = [pol];
     while (queue.length) {
       const fallen = queue.shift()!;
       const theirs = fallen.money!;
       if ((theirs.crash ?? -Infinity) > s.year) continue;
-      theirs.crash = s.year + 2 + 3 * theirs.credit! + 3 * w.roll(SALT_RUN, fallen.id);
+      theirs.crash = s.year + 1 + 1.5 * theirs.credit! + 2 * w.roll(SALT_RUN, fallen.id);
       theirs.credit = 0;
       hit.push(fallen);
       for (const [id, share] of partners.get(fallen.id) ?? []) {
