@@ -3,10 +3,11 @@ import { describe, expect, test } from 'bun:test';
 import { createCanvas } from '@napi-rs/canvas';
 import { heightOf, nearestSample, valueAxis } from '../src/app/chart.ts';
 import { Camera } from '../src/atlas/camera.ts';
-import { ColourBook, SWATCHES, swatchDistance } from '../src/atlas/colours.ts';
+import { ColourBook, SWATCHES, mapColours, swatchDistance, tooAlike } from '../src/atlas/colours.ts';
 import { LABEL_STRIDE, Labels } from '../src/atlas/labels.ts';
 import { patches } from '../src/atlas/scene.ts';
-import { MARK_LIFT, MARK_RADIUS, warSize, type BattleMark } from '../src/atlas/war.ts';
+import { MARK_LIFT, MARK_RADIUS, armyColor, warSize, type BattleMark } from '../src/atlas/war.ts';
+import { whereabouts } from '../src/app/Chrome.tsx';
 import { whatIsThere } from '../src/app/hover.ts';
 import type { Session } from '../src/app/session.ts';
 import { readEarth } from '../src/earth/node.ts';
@@ -48,14 +49,123 @@ describe('colours on the map', () => {
     expect(new Set(polities.map((p) => slotOf(book.rgb('political', p)))).size).toBe(5);
   });
 
-  test('stay with their owner when another overtakes it', () => {
+  test('stay with their owner whatever becomes of its rank, its name and its borders', () => {
     const first = row([900, 800, 700, 600]);
     const book = new ColourBook();
     book.settle(first.world, 'political', first.land, 0);
     const before = first.polities.map((p) => book.rgb('political', p));
-    const later = row([100, 200, 300, 400]);
+    const later = row([100, 200, 300, 400], [1, 1, 2, 4, 4]);
+    later.polities[0].name = 'Free State';
     book.settle(later.world, 'political', later.land, 5000);
     expect(later.polities.map((p) => book.rgb('political', p))).toEqual(before);
+  });
+
+  const states = (founded: number[]) => founded.map((year, i) => ({ id: i + 1, name: `State ${i + 1}`, hue: 120, founded: year }));
+  const holding = (ids: number[]) => new Map(ids.map((id) => [id, 1000 - id]));
+  const pair = (a: number, b: number) => a * 65536 + b;
+  /** States far apart, so many that some must share a colour, and two of those that do. */
+  function twins(book: ColourBook) {
+    const all = states(Array.from({ length: 30 }, (_, i) => 100 + i));
+    const sizes = holding(all.map((p) => p.id));
+    book.arrange('political', 200, all, sizes, []);
+    const colours = all.map((p) => book.rgb('political', p));
+    const young = all.findIndex((_, i) => colours.indexOf(colours[i]) < i);
+    return { all, sizes, colours, old: colours.indexOf(colours[young]), young };
+  }
+
+  test('change only when two of the very same one touch, and then for the one that has had it for less long', () => {
+    const book = new ColourBook();
+    const { all, sizes, colours, old, young } = twins(book);
+    // Size gives no right to a colour: the younger is the larger here.
+    sizes.set(all[young].id, 1e6);
+    book.arrange('political', 210, all, sizes, [pair(all[old].id, all[young].id)]);
+    const now = all.map((p) => book.rgb('political', p));
+    expect(now[young]).not.toEqual(colours[young]);
+    now.splice(young, 1);
+    expect(now).toEqual(colours.filter((_, i) => i !== young));
+  });
+
+  test('are chosen from those that neither neighbours nor their neighbours have', () => {
+    const book = new ColourBook();
+    const all = states([1, 1, 1, 1, 1, 1]);
+    const chain = [1, 2, 3, 4, 5].map((id) => pair(id, id + 1));
+    book.arrange('political', 10, all, holding([1, 2, 3, 4, 5, 6]), chain);
+    const slots = all.map((p) => slotOf(book.rgb('political', p)));
+    for (let i = 2; i < slots.length; i++) expect(slots[i]).not.toBe(slots[i - 2]);
+  });
+
+  test('never meet their like, even round one hemmed in by every colour there is', () => {
+    const book = new ColourBook();
+    const all = states(Array.from({ length: 40 }, (_, i) => i));
+    const sizes = holding(all.map((p) => p.id));
+    book.arrange('political', 100, all, sizes, []);
+    const hub = all[39];
+    const pairs = all.slice(0, 39).map((p) => pair(p.id, hub.id));
+    book.arrange('political', 110, all, sizes, pairs);
+    for (const p of all.slice(0, 39)) expect(book.rgb('political', p)).not.toEqual(book.rgb('political', hub));
+  });
+
+  test('are the same after a look at the past, which is shown in the ones it had', () => {
+    const book = new ColourBook();
+    book.write(200);
+    const { all, sizes, colours, old, young } = twins(book);
+    const touching = [pair(all[old].id, all[young].id)];
+    book.write(210);
+    book.arrange('political', 210, all, sizes, touching);
+    const present = all.map((p) => book.rgb('political', p));
+    book.arrange('political', 200, all, sizes, []);
+    expect(all.map((p) => book.rgb('political', p))).toEqual(colours);
+    // A clash nobody saw at the time is put right for that time only.
+    const other = all.findIndex((_, i) => i !== old && i !== young && present.indexOf(present[i]) < i);
+    const its = present.indexOf(present[other]);
+    book.arrange('political', 190, all, sizes, [pair(all[its].id, all[other].id)]);
+    expect(book.rgb('political', all[its])).not.toEqual(book.rgb('political', all[other]));
+    book.arrange('political', 210, all, sizes, touching);
+    expect(all.map((p) => book.rgb('political', p))).toEqual(present);
+  });
+
+  test('are kept with a saved world, and a branch forgets the ones of the years after it', () => {
+    const book = new ColourBook();
+    const { all, sizes, colours, old, young } = twins(book);
+    book.arrange('political', 210, all, sizes, [pair(all[old].id, all[young].id)]);
+    const present = all.map((p) => book.rgb('political', p));
+    const notes = structuredClone(book.notes());
+    const opened = (year: number) => {
+      const again = new ColourBook();
+      again.open(structuredClone(notes));
+      again.write(year);
+      return again;
+    };
+    const resumed = opened(210);
+    resumed.arrange('political', 210, all, sizes, []);
+    expect(all.map((p) => resumed.rgb('political', p))).toEqual(present);
+    const branch = opened(205);
+    branch.write(220);
+    branch.arrange('political', 220, all, sizes, []);
+    expect(all.map((p) => branch.rgb('political', p))).toEqual(colours);
+  });
+
+  test('that are alike in the legend come with the name of a town', () => {
+    const { all } = twins(mapColours);
+    const cells = { polity: new Uint16Array(CELLS) };
+    const cities = all.flatMap((p) => [
+      { cell: p.id * 2, name: `Great ${p.id}`, population: 900 },
+      { cell: p.id * 2 + 1, name: `Small ${p.id}`, population: 90 },
+    ]);
+    for (const city of cities) cells.polity[city.cell] = city.cell >> 1;
+    const session = { shown: { cells, cities } } as unknown as Session;
+    const rgb = all.map((p) => mapColours.rgb('political', p));
+    const same = all.filter((_, i) => rgb.filter((other) => other === rgb[i]).length > 1).slice(0, 1);
+    const twin = all.find((p, i) => p !== same[0] && rgb[i] === rgb[same[0].id - 1])!;
+    const clear = all.find((p, i) => !tooAlike(rgb[i], rgb[same[0].id - 1]))!;
+    expect([...whereabouts(session, 'political', [same[0], twin, clear])]).toEqual([[same[0].id, `Great ${same[0].id}`], [twin.id, `Great ${twin.id}`]]);
+    expect(whereabouts(session, 'political', [same[0], clear]).size).toBe(0);
+    mapColours.open();
+  });
+
+  test('are worn by the armies of a state too', () => {
+    for (const swatch of SWATCHES) expect(armyColor(swatch)).toEqual(swatch);
+    for (const swatch of SWATCHES) expect(tooAlike(armyColor(swatch), armyColor(swatch, true))).toBe(false);
   });
 });
 
