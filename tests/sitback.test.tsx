@@ -2,8 +2,9 @@
  * Sitting back, through the interface: how it is offered, what the app does with the camera, and
  * that the first touch gives everything back. In a page without WebGL, on a clock turned by hand.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { openPage } from './dom.ts';
+import type { Lead } from '../src/app/director.ts';
 import type { ChronicleEvent, HistoryClient, Pace, Watching } from '../src/shared/world.ts';
 
 const page = openPage(1280, 720);
@@ -73,7 +74,7 @@ beforeAll(async () => {
   await page.frames(2);
   find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   const began = Date.now();
-  while (!find('.sit-bar') && Date.now() - began < 30_000) await page.frames(2);
+  while (!find('.choosing') && Date.now() - began < 30_000) await page.frames(2);
 }, 60_000);
 
 afterAll(async () => {
@@ -85,7 +86,11 @@ afterAll(async () => {
 });
 
 describe('sitting back', () => {
-  test('is offered when a world begins, and can be refused', async () => {
+  afterEach(() => session().rooting.leave());
+
+  test('is offered when a world begins, once it is settled whom to follow, and can be refused', async () => {
+    expect(find('.sit-bar')).toBeNull();
+    await press('Nobody', '.choosing');
     expect(text('.sit-bar')).toContain('Would you like to sit back?');
     expect(sitback().on).toBe(false);
     await press('Not now', '.sit-bar');
@@ -118,6 +123,24 @@ describe('sitting back', () => {
     await press('Sit back again', '.sit-bar');
     expect(sitback().on).toBe(true);
   }, 120_000);
+
+  test('puts what happens to whoever is followed before the rest, and keeps them in view', async () => {
+    const own = session().live.polities[0];
+    expect(session().rooting.follow({ kind: 'state', id: own.id })).toBe(true);
+    const heard: Lead[] = [];
+    const { director } = sitback();
+    const hear = director.hear.bind(director);
+    director.hear = (leads, at) => heard.push(...leads);
+    tell({ kind: 'state', importance: 1, cell: own.capital, text: `${own.name} has a new law.` });
+    tell({ kind: 'disaster', importance: 1, cell: -1, text: 'A mountain smokes.' });
+    await pass(6, () => heard.some((l) => l.text.includes('mountain smokes')));
+    director.hear = hear;
+    const theirs = (part: string) => heard.find((l) => l.text.includes(part))?.threads.some((t) => director.followed.has(t));
+    expect([theirs('has a new law'), theirs('mountain smokes')]).toEqual([true, false]);
+    expect(find('.strip')).not.toBeNull();
+    // Nobody is asked to guess while the app shows the story.
+    expect(find('.guess')).toBeNull();
+  }, 30_000);
 
   test('flies to what happens, on the layer that explains it, and says what it is', async () => {
     const { camera } = shell;

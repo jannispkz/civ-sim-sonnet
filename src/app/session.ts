@@ -23,6 +23,8 @@ import { factsOf, type WorldFacts } from './miniature.ts';
 import { download, fileName, fromFile, toFile } from './parcel.ts';
 import { CityRecord } from './records.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
+import { choicesOf, rootingFor, type Choice } from './follow.ts';
+import type { Rooting } from './rooting.ts';
 import type { Hit } from './search.ts';
 import { Series } from './series.ts';
 import type { Shared } from './share.ts';
@@ -39,7 +41,7 @@ const METEOR_WEIGHT = { city: 0.88, country: 1, extinction: 1.22 };
 export { Store };
 
 export type CardKind = 'state' | 'faith' | 'culture';
-export type Sheet = 'wars' | 'stats' | 'people' | 'help' | 'menu' | 'compare' | 'otherwise';
+export type Sheet = 'wars' | 'stats' | 'people' | 'help' | 'menu' | 'compare' | 'otherwise' | 'tale';
 export type Importance = 1 | 2 | 3;
 
 /** Gone from the Earth: which world, which settlement the view is down at, and what was pointed out there. */
@@ -141,6 +143,13 @@ export class Session {
   sawToday = false;
   /** A turning point that just happened, shown for a few seconds. */
   herald: ChronicleEvent | null = null;
+  /** The people, state or town the viewer roots for, and how it has fared (see `rooting.ts`). */
+  readonly rooting: Rooting;
+  /** News of them, and of the wagers made on wars. */
+  readonly tidings = new Store();
+  /** The peoples a new world offers to follow, until one is taken or the offer is let go. */
+  choices: Choice[] | null = null;
+  private crier: ReturnType<typeof setInterval> | undefined;
   /** The least importance the chronicle lists. */
   filter: Importance = 2;
   savedAt = 0;
@@ -273,6 +282,8 @@ export class Session {
       closeChanged: (close) => this.onClose(close),
       changed: () => this.onNear(),
     });
+    this.rooting = rootingFor(this, saved?.data.rooting, () => this.tidings.emit(), () => this.changes++);
+    this.crier = setInterval(() => !this.replay && !this.race && this.rooting.tick(this.status.pace === 'paused'), 250);
     this.sitback = new SitBack(this);
     this.absorb(history.events, false);
     this.ui.subscribe(() => this.markAim());
@@ -348,9 +359,11 @@ export class Session {
       }
       this.world.emit();
     }
+    // What is told as theirs need not be told again as the world's.
+    const theirs = this.hearTidings(update);
     if (update.events?.length) {
       this.alignPeople();
-      this.absorb(update.events, true);
+      this.absorb(update.events, true, theirs);
       this.chronicle.emit();
     }
     this.headline(update.status.news);
@@ -362,6 +375,21 @@ export class Session {
     this.reachToday();
     if (stopped) void this.save();
     this.clock.emit();
+  }
+
+  /** Chronicle entries that came without a snapshot to see them in. */
+  private unheard: ChronicleEvent[] = [];
+
+  private hearTidings(update: HistoryUpdate): Set<number> | undefined {
+    if (update.events) this.unheard.push(...update.events);
+    if (!update.snapshot) return;
+    const { pace } = this.status;
+    // A guess is asked for only of someone who is watching, with nothing else in front of them.
+    const asks = (pace === 'watch' || pace === 'fast') && !this.race && !this.replay && !this.held && !this.sitback.on && !this.choices && this.tour === null && !this.sheet && !(this.card && this.shell.camera.width < 1100);
+    const theirs = this.rooting.hear(update.snapshot, this.unheard, asks);
+    this.unheard = [];
+    this.tidings.emit();
+    return theirs;
   }
 
   /** The first time history gets to today it is said so, once, and never over someone's day. */
@@ -394,7 +422,7 @@ export class Session {
     this.map?.tell(news, at.lon, at.lat);
   }
 
-  private absorb(events: readonly ChronicleEvent[], fresh: boolean): void {
+  private absorb(events: readonly ChronicleEvent[], fresh: boolean, theirs?: ReadonlySet<number>): void {
     let herald: ChronicleEvent | null = null;
     for (const event of events) {
       if (event.importance >= 2) this.notable.push(event);
@@ -402,7 +430,7 @@ export class Session {
         this.turning.push(event);
         // A turn of the whole world is not pushed aside by a lesser one that came with it.
         // What the user did is never pushed aside by anything.
-        if (event.act || (!herald?.act && (!herald?.fork || event.fork))) herald = event;
+        if (!theirs?.has(event.id) && (event.act || (!herald?.act && (!herald?.fork || event.fork)))) herald = event;
       }
       if (fresh && !this.replay && event.act && event.cell >= 0) {
         const at = this.spot(event.cell);
@@ -562,10 +590,10 @@ export class Session {
         this.selectCity(city, false);
         this.flyNear(this.selection!, 60);
       }
-    } else if (hit.kind === 'state') {
+    } else if (hit.kind === 'state' || hit.kind === 'culture') {
       this.clearSelection();
-      this.openCard('state', hit.id);
-      this.showOnMap('state', hit.id);
+      this.openCard(hit.kind, hit.id);
+      this.showOnMap(hit.kind, hit.id);
     } else {
       this.near.unfollow();
       this.clearSelection();
@@ -1082,8 +1110,8 @@ export class Session {
     const camera = this.shell.camera;
     const narrow = camera.width < 1100;
     if (this.sitback?.on) {
-      // Nothing beside the map, and what is told of the scene over its foot.
-      camera.inset = { top: 56, bottom: narrow ? 190 : 176, left: 0, right: 0 };
+      // Nothing beside the map, what is told of the scene over its foot, and whoever is followed over its top.
+      camera.inset = { top: this.rooting.tale ? (narrow ? 214 : 110) : 56, bottom: narrow ? 190 : 176, left: 0, right: 0 };
       return;
     }
     const beside = this.selection || this.card || this.story || this.near?.following || this.near?.busy;
@@ -1098,6 +1126,7 @@ export class Session {
     else if (this.plan || this.aim) return this.cancelPower(), true;
     else if (this.today) this.today = false;
     else if (this.sheet) this.sheet = null;
+    else if (this.choices && !this.away && !this.outThere) return this.endChoices(), true;
     else if (this.race) return this.stopRace(), true;
     else if (this.card) this.card = null;
     else if (this.story) return this.closeStory(), true;
@@ -1114,6 +1143,13 @@ export class Session {
     this.applyInsets();
     this.ui.emit();
     return true;
+  }
+
+  /** Whom to follow has been settled, or let go by: now the other way to watch may be offered. */
+  endChoices(): void {
+    this.choices = null;
+    this.ui.emit();
+    if (this.status.pace !== 'paused') this.sitback.offer();
   }
 
   // ---------------------------------------------------------------- powers
@@ -1615,7 +1651,7 @@ export class Session {
       const meta = this.meta;
       const world = {
         meta,
-        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.sitback.ownLayer, sawToday: this.sawToday, colours: mapColours.notes() },
+        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.sitback.ownLayer, sawToday: this.sawToday, colours: mapColours.notes(), rooting: this.rooting.data() },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
       };
@@ -1654,6 +1690,7 @@ export class Session {
     this.closed = true;
     this.sitback.close();
     clearInterval(this.autosave);
+    clearInterval(this.crier);
     clearTimeout(this.heraldTimer);
     this.near.dispose();
     this.shell.camera.tracked = null;
@@ -1770,6 +1807,7 @@ export class Shell {
       const name = seed.trim() || 'hearth';
       const history = await this.sources.createHistoryClient({ seed: name, mode });
       const session = new Session(this, history, this.sources.createRegister(name), null);
+      session.choices = choicesOf(session);
       // From the planet behind the start screen, which unrolls into the map.
       this.camera.flyTo(18, 22, this.camera.minScale * 1.02, this.map && !prefersStill() ? 2 : 0);
       // Kept from its first moment, so that a reload straight away does not lose it.

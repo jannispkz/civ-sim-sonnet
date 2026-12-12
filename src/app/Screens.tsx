@@ -113,7 +113,8 @@ function NewWorld({ shell }: { shell: Shell }) {
               session.tour = 0;
               session.ui.emit();
             }
-            session.sitback.offer();
+            // Whom to follow is asked first, and this when that is settled.
+            if (!session.choices?.length) session.sitback.offer();
           });
         }}
       >

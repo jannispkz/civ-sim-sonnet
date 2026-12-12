@@ -11,6 +11,7 @@ import { isPicture } from './miniature.ts';
 import type { SeriesData } from './series.ts';
 import type { Codec } from './squeeze.ts';
 import type { CheckpointRef, Parent, SavedWorld, Vault, WorldData, WorldMeta } from './storage.ts';
+import { rootingOf } from './tale.ts';
 
 const MARK = 'HEARTH\r\n';
 const VERSION = 1;
@@ -150,9 +151,10 @@ async function read(file: Blob, codec: Codec): Promise<SavedWorld & { checkpoint
   const view = number(data.view?.lon) && number(data.view.lat) && number(data.view.scale) ? data.view : { lon: 10, lat: 20, scale: 0 };
   const layer: Layer = LAYERS.includes(data.layer) ? data.layer : 'natural';
   const colours = coloursOf(data.colours);
+  const rooting = rootingOf(data.rooting);
   return {
     meta,
-    data: { id: meta.id, history, register: data.register, series: { years: data.series.years, values }, view, layer, sawToday: data.sawToday === true, ...(colours ? { colours } : null) },
+    data: { id: meta.id, history, register: data.register, series: { years: data.series.years, values }, view, layer, sawToday: data.sawToday === true, ...(colours ? { colours } : null), ...(rooting ? { rooting } : null) },
     frames: kept,
     routes: ways,
     checkpoints: moments,

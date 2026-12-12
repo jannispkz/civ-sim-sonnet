@@ -787,6 +787,8 @@ export interface WorldSnapshot {
   leagues?: League[];
   /** Revolts of the last few years. */
   uprisings?: Uprising[];
+  /** How many belong to each of `cultures`, in their order. Only in pictures kept of the past, whose cells hold people too coarsely to add them up. */
+  folk?: number[];
 }
 
 /** Everything needed to build a street in one cell at one moment. */

@@ -17,6 +17,7 @@ import { Strife, type Battle, type Body, type ChronicleEvent, type EventKind, ty
 import { peopleOn, settlements } from '../space/settlements.ts';
 import { reasons } from './diplomacy.ts';
 import { Director, placeOfScene, URGENT, type Lead, type Scene, type Stand } from './director.ts';
+import { concernOf } from './follow.ts';
 import { count } from './format.ts';
 import type { Session } from './session.ts';
 import { Store } from './store.ts';
@@ -38,6 +39,9 @@ export interface Caption {
  * user has just taken it back, and is told so.
  */
 export type SitMode = 'off' | 'offer' | 'on' | 'yours';
+
+/** The story of whoever the viewer follows, which the director puts before others of the same weight. */
+const THEIRS = 'theirs';
 
 const OFFER_SECONDS = 40;
 const YOURS_SECONDS = 14;
@@ -141,6 +145,7 @@ export class SitBack extends Store {
 
   constructor(private readonly session: Session) {
     super();
+    this.director.followed.add(THEIRS);
   }
 
   get on(): boolean {
@@ -291,6 +296,8 @@ export class SitBack extends Store {
     if (war) threads.push(...storyOf(war));
     const holder = cell >= 0 ? live.cells.polity[cell] : 0;
     if (holder && !threads.includes(`state:${holder}`) && kind !== 'voyage') threads.push(`state:${holder}`);
+    // What only happened in their land is theirs if it is of some account.
+    if (concernOf(this.session, event) >= (event.importance >= 2 ? 1 : 2)) threads.push(THEIRS);
     return {
       id: `event:${event.id}`,
       year,
@@ -357,7 +364,7 @@ export class SitBack extends Store {
           ? `${attacker} marches against ${defender}.`
           : `${attacker} marches on ${place}, which ${defender} holds.`,
       text: wild ? (b.repelled ? `${defender} beats off ${attacker}.` : `${attacker} takes the land from ${defender}.`) : b.repelled ? `${defender} beats off ${attacker} at ${place}.` : `${attacker} takes ${place} from ${defender}.`,
-      threads: [...(war ? storyOf(war) : [`war:${b.war}`]), `state:${b.winner}`, `state:${b.loser}`],
+      threads: [...(war ? storyOf(war) : [`war:${b.war}`]), `state:${b.winner}`, `state:${b.loser}`, ...(session.rooting.standing?.realms.some((r) => r.id === b.winner || r.id === b.loser) ? [THEIRS] : [])],
       drama: { what: 'battle', years: FRESH_YEARS },
     };
   }

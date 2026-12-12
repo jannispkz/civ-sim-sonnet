@@ -10,6 +10,7 @@ import type { Mode } from '../shared/world.ts';
 import type { Keyframe } from './keyframes.ts';
 import type { SeriesData } from './series.ts';
 import { inPlace, type Codec } from './squeeze.ts';
+import type { RootingData } from './tale.ts';
 
 /**
  * An exact moment of a world kept for going back (see `checkpoints.ts`). The engine save is a
@@ -68,6 +69,8 @@ export interface WorldData {
   layer: Layer;
   /** Whether the "Today" screen has already been shown for this world. */
   sawToday: boolean;
+  /** Whom the viewer follows through history, and the wagers made. Absent from worlds saved before there was such a thing. */
+  rooting?: RootingData;
   /** Which colour everything had on the map, and since when. Left out by worlds saved before it was kept. */
   colours?: ColourNotes;
 }
