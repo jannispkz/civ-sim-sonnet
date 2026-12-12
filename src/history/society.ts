@@ -270,9 +270,9 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     13 * germ +
     11 * drugs +
     2 * u(lo, hi, K_FERTILISER) +
-    18.5 * ramp(log10(income), 3.0, 4.35) +
+    17 * ramp(log10(income), 3.0, 4.25) +
     7 * w.elec[p] * ramp(income, 3000, 20000) +
-    3 * u(lo, hi, K_COMPUTING);
+    2.5 * u(lo, hi, K_COMPUTING);
   if (later) life = Math.min(99, life + longevity(w, p));
   if (wild && w.ashUntil[p] > year) life -= 14;
   w.e0[p] += (life - w.e0[p]) * near(dt, 0.04);

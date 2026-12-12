@@ -1286,18 +1286,21 @@ function order(w: World, dt: number): void {
       continue;
     }
     if (pol.provinces >= 8 && pol.rebel >= 0 && w.owner[pol.rebel] === pol.id) {
-      // Once strangers read and hear of peoples that rule themselves, no road holds them. And the far
-      // end of a country as wide as a continent, with its own towns and markets, begins to ask why
-      // it is ruled from the other.
-      const strange = w.culture[pol.rebel] !== pol.culture ? 1 : ramp(pol.area, CONTINENT, 24e6);
-      const awake = w.uses(pol.rebel, T.radio) ? strange * ramp(w.literacy[pol.rebel], 0.25, 0.7) : 0;
+      // Once strangers read and hear of peoples that rule themselves, no road holds them.
+      const awake = w.culture[pol.rebel] !== pol.culture && w.uses(pol.rebel, T.radio) ? ramp(w.literacy[pol.rebel], 0.25, 0.7) : 0;
       // The more peoples a state holds, the more places a rising can start.
       const hazard = dt * 0.018 * (1 - pol.stability) * (2 * (pol.far / pop) + 2 * nation * (pol.foreign / pop) + 0.1) * Math.min(4, 1 + Math.max(0, pol.provinces - 800) / 600) *
         // Roads, couriers and written law hold distant peoples that custom alone would lose.
         (w.uses(pol.capital, T.roads) ? 0.15 + 2 * awake : 1) *
         // The more of mankind one government holds, the more of it wants out.
         (1 + 20 * ramp(pop / Math.max(1, s.worldPop), 0.12, 0.3));
-      if (w.roll(SALT_SECEDE, pol.id, 1) < hazard && !secede(w, pol, pol.rebel) && awake && pol.area > CONTINENT) secede(w, pol, farEnd(w, pol));
+      if (w.roll(SALT_SECEDE, pol.id, 1) < hazard) secede(w, pol, pol.rebel);
+    }
+    // The far end of a country as wide as a continent has towns and markets of its own. Once its
+    // people read and hear the news, they begin to ask why they are ruled from the other end.
+    if (pol.area > CONTINENT && w.uses(cap, T.radio) && w.roll(SALT_SECEDE, pol.id, 2) < dt * 0.05 * (1 - pol.stability) * ramp(pol.area, CONTINENT, 24e6)) {
+      const end = farEnd(w, pol);
+      if (end >= 0) secede(w, pol, end);
     }
     // No one government keeps hold of a quarter of mankind for long.
     if (!elected && pol.provinces >= VAST_FROM && w.roll(SALT_COLLAPSE, pol.id, 2) < dt * 0.03 * ramp(pop / Math.max(1, s.worldPop), TOO_VAST, 0.4)) {
@@ -1397,10 +1400,13 @@ function free(w: World, colony: Polity, lord: Polity | undefined): void {
 /** A country wider than this, in square kilometres, has a far end with towns and markets of its own. */
 const CONTINENT = 14e6;
 
-/** The peopled province of a state's own folk that lies longest from its capital. */
+/** The province of a state's own folk, peopled and able to read, that lies longest from its capital; -1 without one. */
 function farEnd(w: World, pol: Polity): number {
-  let far = pol.capital;
-  for (let p = 0; p < w.geo.P; p++) if (w.owner[p] === pol.id && w.culture[p] === pol.culture && w.pPop[p] > 1000 && w.days[p] < 1e8 && w.days[p] > w.days[far]) far = p;
+  let far = -1;
+  for (let p = 0; p < w.geo.P; p++) {
+    if (w.owner[p] !== pol.id || p === pol.capital || w.culture[p] !== pol.culture || w.pPop[p] < 10_000 || w.literacy[p] < 0.3 || w.days[p] > 1e8) continue;
+    if (far < 0 || w.days[p] > w.days[far]) far = p;
+  }
   return far;
 }
 
