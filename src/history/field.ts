@@ -262,7 +262,7 @@ export function spreadFarming(w: World, dt: number): void {
         // Boats took farming to many a far shore, the wider the water the more rarely.
         if (from >= 0 || w.pPop[p] < 20 || kind > EdgeKind.Sail || w.edgeDays[e] > 1e8 || year - since < HOP_AFTER || !fitsProvince(w, p, q)) continue;
         const site = geo.sites[p * SITES];
-        const hop = (kind === EdgeKind.River ? 1 / 100 : 1 / 200) * pace[q] * sameSky(geo.edgeAlong[e], geo.pLat[p]) * overWater(geo, p, e) * wanting(geo, site) * thrive(w, q, site);
+        const hop = (kind === EdgeKind.River ? 1 / 100 : 1 / 200) * pace[q] * sameSky(geo.edgeAlong[e], geo.pLat[p]) * canoe(geo, p, e) * overWater(w, p, e) * wanting(geo, site) * thrive(w, q, site);
         if (w.roll(SALT_FRONT + 3, p, q) < dt * hop) from = q;
       }
       if (from >= 0) {
@@ -332,19 +332,31 @@ export function sameSky(along: number, lat: number): number {
 }
 
 /**
- * How much rarer than a move along one's own shore it is to take seed, beasts and children over
- * open water to another land: a few times rarer over a narrow strait, never in small boats over
- * more than a few days of sea.
+ * How often farmers take seed, beasts and children over open water to another land, against a
+ * move along their own shore: the wider the water the more rarely, more readily under sail, and
+ * never over more than a few days of sea.
  */
-export function overWater(geo: Geo, p: number, e: number): number {
-  const apart = geo.pLandmass[p] !== geo.pLandmass[geo.edgeTo[e]];
+export function overWater(w: World, p: number, e: number): number {
+  const geo = w.geo;
+  const q = geo.edgeTo[e];
+  if (geo.pLandmass[p] === geo.pLandmass[q]) return geo.edgeKind[e] > EdgeKind.Coast ? 0 : 1;
   const km = geo.edgeKm[e];
-  if (!apart) return geo.edgeKind[e] > EdgeKind.Coast ? 0 : 1;
-  return km > FAR_SHORE ? 0 : 0.5 / (1 + km / 250);
+  return km > FAR_SHORE ? 0 : (w.uses(q, T.sail) ? 1.5 : 0.7) / (1 + km / 400);
+}
+
+/**
+ * Seed corn must be kept dry and sown in its season, but the roots, bananas and coconuts of the
+ * hot countries grow from a cutting in the bottom of a canoe at any time of the year: there
+ * whole island worlds were settled by boat, faster than any forest was cleared on foot.
+ */
+function canoe(geo: Geo, p: number, e: number): number {
+  const kind = geo.edgeKind[e];
+  const hot = Math.abs(geo.pLat[p]) < 23.5 && Math.abs(geo.pLat[geo.edgeTo[e]]) < 23.5;
+  return hot && (kind === EdgeKind.Coast || kind === EdgeKind.Sail) ? 4 : 1;
 }
 
 /** The widest water farmers cross with all they need, in km from harbour to harbour. */
-const FAR_SHORE = 650;
+const FAR_SHORE = 640;
 
 /**
  * How ready those who live off a piece of land are for fields. Where the woods and above all the
@@ -353,9 +365,7 @@ const FAR_SHORE = 650;
  */
 export function wanting(geo: Geo, cell: number): number {
   const wild = geo.forage[cell] / geo.area[cell];
-  if (wild <= LEAN) return 1;
-  const share = LEAN / wild;
-  return share * share;
+  return Math.min(1, LEAN / wild);
 }
 
 /** Foragers a square kilometre that plain inland forest feeds. */

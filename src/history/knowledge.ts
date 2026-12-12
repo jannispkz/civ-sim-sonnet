@@ -542,7 +542,7 @@ function spreadTo(w: World, p: number, dt: number, pace: number): void {
         if (w.s.wild && shut(w, t)) continue;
         if (t === T.farming) {
           if (geo.edgeKind[e] > EdgeKind.Coast || !(w.crops[q] & cropsFor(w, p))) continue;
-          ease = 0.1 * sameSky(geo.edgeAlong[e], geo.pLat[p]) * overWater(geo, p, e) * wanting(geo, geo.sites[p * SITES]);
+          ease = 0.1 * sameSky(geo.edgeAlong[e], geo.pLat[p]) * overWater(w, p, e) * wanting(geo, geo.sites[p * SITES]);
         }
         if (w.roll(SALT_SPREAD + t * 131, p, q) >= pace * c * ease) continue;
         if (t < 32) lo |= 1 << t;
