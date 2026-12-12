@@ -382,6 +382,21 @@ export class Camera {
     flight.to = [flight.to[0] - (fx - x) / (target * Camera.stretch(target, lat)), lat, flight.to[2]];
   }
 
+  /** Brings a place that a panel covers into what the panels leave free, and comes no closer. */
+  uncover(lon: number, lat: number): void {
+    if (this.flight) return;
+    const { x, y } = this.locate(lon, lat);
+    const { inset } = this;
+    const room = 24;
+    if (x >= inset.left + room && x <= this.width - inset.right - room && y >= inset.top + room && y <= this.height - inset.bottom - room) return;
+    if (!this.planet) return this.flyTo(lon, lat, this.scale, 0.6);
+    this.velocity = { x: 0, y: 0 };
+    this.aim = this.zoomAnchor = null;
+    this.goal = this.scale;
+    const [fx, fy] = this.focus;
+    this.turn = this.holding({ x: fx, y: fy, lon, lat }, this.scale);
+  }
+
   flyTo(lon: number, lat: number, scale = this.scale, seconds = 1.6): void {
     const target = clamp(scale, this.outerScale, this.ceiling);
     this.tracked = null;

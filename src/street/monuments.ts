@@ -1,6 +1,7 @@
 /** Houses of gods and rulers, and the one thing every town is known for. */
 import { block, type Brush, cone, cylinder, dome, eaves, gable, hip, line, openings, oval, poly, rect, solid, top, vault } from './draw.ts';
-import type { Prop } from './place.ts';
+import { type Elder, paintElder } from './elder.ts';
+import type { Prop, Weather } from './place.ts';
 import { blend, type Style, type Tone, tone } from './style.ts';
 import { atLeast, type Craft, type Landmark } from './ways.ts';
 
@@ -93,7 +94,7 @@ function wreck(c: Brush, style: Style, kind: Landmark, p: Prop) {
   line(c, '#1c1714', 1.4, -9, 8, 4, 4);
 }
 
-export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
+export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop, elder: Elder, weather: Weather) {
   if (p.broken) return wreck(c, style, kind, p);
   const stone = stoneOf(style);
   top(c, '#2e2a1c38', 12, 11, 24, 32);
@@ -152,21 +153,11 @@ export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
       oval(c, '#fff0b8', 11, -64, 1.6, 1.6);
       break;
     }
-    case 'greattree': {
-      const leaf = style.climate === 'snow' ? ['#2f5b4a', '#3f7258', '#5f8f6c'] : style.climate === 'desert' ? ['#6f7d3a', '#89964a', '#a8b05c'] : p.key % 3 ? ['#3d6b34', '#55853c', '#7aa349'] : ['#a2405a', '#c65f70', '#e89092'];
+    case 'greattree':
       oval(c, stone.side, 0, -1, 17, 8.5);
       oval(c, '#6f5a3a', 0, -3, 14, 7);
-      poly(c, '#6b4a2e', -8, -2, -3, -14, -5, -34, 4, -34, 4, -14, 9, -2);
-      line(c, '#6b4a2e', 3.5, -2, -22, -18, -38);
-      line(c, '#6b4a2e', 3.5, 1, -26, 18, -42);
-      for (const [x, y, r] of [[-20, -40, 14], [20, -44, 14], [-8, -52, 17], [9, -56, 15], [0, -40, 16], [0, -66, 13]]) {
-        oval(c, leaf[0], x, y + 2, r, r * 0.72);
-        oval(c, leaf[1], x - 1, y - 1, r * 0.86, r * 0.6);
-        oval(c, leaf[2], x - r * 0.35, y - r * 0.25, r * 0.4, r * 0.25);
-      }
-      for (let i = 0; i < 7; i++) rect(c, i % 2 ? style.second : style.accent, -14 + i * 4.6, -14 - (i % 3) * 2, 2, 4);
+      paintElder(c, style, elder, weather);
       break;
-    }
     case 'rotunda': {
       cylinder(c, 0, 0, 22, 9, stone);
       cylinder(c, 0, -9, 18, 16, stone);

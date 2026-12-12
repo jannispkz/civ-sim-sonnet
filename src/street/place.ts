@@ -134,6 +134,8 @@ export function conditions(place: PlaceContext, earth: Earth, offset = 0): Weath
   };
 }
 
+/** The widest water a railway bridges, in steps. */
+const VIADUCT = 12;
 const SPREAD = [[1.7, 5.5], [2.3, 8], [3, 11.5], [3.7, 15], [4.3, 18.5], [5, 22], [6, 26], [7, 30]];
 
 /**
@@ -234,6 +236,8 @@ export class Ground {
   readonly paths: Paths;
   /** The middle of the burial ground, where the town has one clear of everything. */
   graveyard: Point | null = null;
+  /** From where to where the railway runs: it ends at the shore, and only crosses water that has a far bank. */
+  readonly track: [number, number] | null;
   /** Places along the railway where one can board. */
   stops: number[] = [];
   private cleared: { u: number; v: number; r: number }[] = [];
@@ -267,6 +271,7 @@ export class Ground {
     this.reach = Math.max(this.radius, place.population || this.ruined ? Math.max(past.reach, was) : 0);
     this.camp = !has('farming') && !this.ruined && this.radius < 9;
     this.rise = this.flood();
+    this.track = this.place.transport.rail ? this.trackbed() : null;
     this.seawall = Boolean(town?.seawall) && this.layout.water;
     // Once history looks ahead it names what each city has built; a ruin or a village has none of it.
     // Only a place that history says nothing about is left to what its people know how to build.
@@ -356,6 +361,19 @@ export class Ground {
   rail(t: number): Point {
     return this.layout.at(t, 4.6);
   }
+  private trackbed(): [number, number] | null {
+    const runs: [number, number][] = [];
+    for (let t = -EXTENT; t <= EXTENT; t += 0.5) {
+      const p = this.rail(t);
+      if (this.layout.depth(p.u, p.v) > -0.8) continue;
+      const last = runs[runs.length - 1];
+      if (last && t - last[1] <= VIADUCT) last[1] = t;
+      else runs.push([t, t]);
+    }
+    const away = ([from, to]: [number, number]) => Math.max(0, from, -to);
+    runs.sort((a, b) => away(a) - away(b) || b[1] - b[0] - (a[1] - a[0]));
+    return runs[0] && runs[0][1] - runs[0][0] >= 8 ? runs[0] : null;
+  }
   railAt(p: Point) {
     return this.layout.frame(p.u, p.v).s;
   }
@@ -421,8 +439,9 @@ export class Ground {
     }
     this.countryside();
     this.reachable();
-    if (p.transport.rail) {
+    if (this.track) {
       for (let s = -16; s <= 16; s += 4) {
+        if (s < this.track[0] || s > this.track[1]) continue;
         const at = this.rail(s);
         if (this.depth(at.u, at.v) < -0.6 && this.paths.node(at, 6) >= 0) this.stops.push(s);
       }
@@ -591,7 +610,7 @@ export class Ground {
       this.raise('market', { u: 1.7, v: -1.2 }, 'market');
       if (this.radius >= 16) this.raise('market', { u: -1.6, v: 1.4 }, 'market');
     }
-    if (p.transport.rail) {
+    if (this.track && this.track[0] <= 0 && this.track[1] >= 0) {
       const at = this.layout.at(0, 5.9);
       if (this.depth(at.u, at.v) < -1) this.raise('station', at, 'station');
     }
@@ -619,6 +638,8 @@ export class Ground {
     const along = (at: (s: number) => Point, from: number, to: number, step: number) => {
       for (let s = from; s < to; s += step) {
         const a = at(s), b = at(s + step), u = (a.u + b.u) / 2, v = (a.v + b.v) / 2;
+        // Along a broken shore the wall stands only where the water really comes.
+        if (l.real && sea && Math.abs(l.seaDepth(u, v) + this.rise + 0.7) > 1.5) continue;
         if (Math.hypot(u, v) > 34 || this.depth(u, v) > 0.2 && l.riverDepth(u, v) < -0.3) continue;
         if (!sea && bridges.some((p) => Math.hypot(p.u - u, p.v - v) < 1.2)) continue;
         // Where the river comes out, the wall carries a flood gate across it.
@@ -861,9 +882,13 @@ export class Ground {
         }
       }
       if (!sown) {
-        const at = layout.at(-this.radius - 1, 3);
-        this.add('field', at.u, at.v, { label: p.grows[0] });
-        this.addSite('field', at);
+        // Hemmed in by water, a town still tills the first dry corner beyond its houses.
+        const corners = [-1, 1].flatMap((side) => [1, 3, 5].flatMap((out) => [3, 0, 6, -3, 9].map((d) => layout.at(side * (this.radius + out), d))));
+        const at = corners.find((c) => this.depth(c.u, c.v) < -1.5);
+        if (at) {
+          this.add('field', at.u, at.v, { label: p.grows[0] });
+          this.addSite('field', at);
+        }
       }
     }
     const forest = Math.min(0.93, Math.max(0.06, p.land.forest)) * (poisoned ? 0.2 : 1);
@@ -873,7 +898,7 @@ export class Ground {
     for (let i = 0; i < 5400; i++) {
       const u = roll(this.key, i, 61) * 90 - 45, v = roll(this.key, i, 62) * 90 - 45;
       const d = Math.hypot(u, v);
-      if (d < inside || d > outside || this.wet(u, v) || (this.graveyard && this.shades(this.graveyard, { u, v }))) continue;
+      if (d < inside || d > outside || this.depth(u, v) > -0.5 || (this.graveyard && this.shades(this.graveyard, { u, v }))) continue;
       const grove = 0.55 + Math.sin(u * 0.33) * Math.sin(v * 0.27) * 0.45;
       if (roll(this.key, i, 63) < forest * grove) this.add('tree', u, v);
       else if (i % 24 === 0) this.add('rock', u, v);

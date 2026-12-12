@@ -1013,6 +1013,8 @@ export class Session {
     this.placeAskedAt = 0;
     this.refreshPlace();
     this.applyInsets();
+    // On a phone the panel that comes up now may lie over the very place that was tapped.
+    if (this.shell.camera.width < PHONE) this.shell.camera.uncover(lon, lat);
     this.ui.emit();
   }
 

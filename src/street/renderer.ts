@@ -396,12 +396,14 @@ export class TownArt {
   private traffic(c: Brush, minute: number) {
     const g = this.ground;
     if (g.ruined || g.radius <= 0) return;
-    if (g.place.transport.rail) {
+    if (g.track) {
+      const [first, end] = g.track;
       const rail = (t: number) => g.rail(t);
       for (const sign of [-1, 1]) {
         for (let n = 0; n < 3; n++) {
           const t = (((minute * sign / 1.5 + 16 * n) % 48) + 48) % 48 - 16;
-          if (t > 20) continue;
+          // A train is only on show where it has rails under it from end to end.
+          if (t > 20 || Math.min(t, t - 1.05 * sign) < first || Math.max(t, t - 1.05 * sign) + 1 > end) continue;
           for (let k = 0; k < 2; k++) this.vehicle(c, rail(t - k * 1.05 * sign), rail(t - k * 1.05 * sign + 1), 0.95, g.modern ? g.style.accent : '#69786f', 6);
           if (!g.modern && g.place.has.electricity < 0.5) {
             const head = rail(t), tail = rail(t - sign);

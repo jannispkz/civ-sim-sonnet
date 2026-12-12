@@ -6,6 +6,7 @@ import { cellAt, cellLat, cellLon, CELLS } from '../src/shared/grid.ts';
 import { TECHNIQUES, type Technique } from '../src/shared/world.ts';
 import { paintProp } from '../src/street/art.ts';
 import type { Brush } from '../src/street/draw.ts';
+import { ELDERS, elderOf, leavesOf } from '../src/street/elder.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { conditions, Ground, type Prop } from '../src/street/place.ts';
 import { houseStyle, type Style, styleFor } from '../src/street/style.ts';
@@ -182,6 +183,57 @@ describe('the shelters of foragers', () => {
     // A tent in a later town is canvas, wherever it stands.
     expect(warm('borneo', 'late')).toBe(false);
   });
+});
+
+describe('the elder tree', () => {
+  const at = (cell: number, key = 1) => elderOf(earth, cell, key);
+  test('is one that grows there', () => {
+    expect(at(spots.sahel)).toBe('baobab');
+    expect(at(cellAt(30, -18))).toBe('baobab');
+    expect(at(spots.congo)).toBe('kapok');
+    expect(at(spots.amazon)).toBe('kapok');
+    expect(at(spots.ganges)).toBe('banyan');
+    expect(at(spots.britain)).toBe('oak');
+    expect(at(spots.newYork)).toBe('maple');
+    expect(at(spots.russia)).toBe('spruce');
+    expect(at(spots.china)).toBe('ginkgo');
+    expect(new Set(Array.from({ length: 40 }, (_, key) => at(spots.japan, key)))).toEqual(new Set(['cherry', 'ginkgo']));
+  });
+
+  test('blossoms only where and when such trees do, and is never pink in Africa', () => {
+    const pink = (colour: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16));
+      return r > g && b > g;
+    };
+    for (const elder of ELDERS) {
+      for (const season of ['Spring', 'Summer', 'Autumn', 'Winter']) {
+        for (const temperature of [-5, 12, 28]) {
+          const leaves = leavesOf(elder, season, temperature);
+          expect([elder, season, Boolean(leaves?.some(pink))]).toEqual([elder, season, elder === 'cherry' && season === 'Spring']);
+        }
+      }
+    }
+    expect(leavesOf('oak', 'Winter', 0)).toBeNull();
+    expect(leavesOf('baobab', 'Winter', 20)).not.toBeNull();
+  });
+});
+
+test('a hospital carries no red cross', () => {
+  // In the industrial city and in the modern one.
+  for (const index of [4, 5]) {
+    const place = examplePlace(index), ground = new Ground(place, earth);
+    const paint = createCanvas(160, 160), c = paint.getContext('2d');
+    c.translate(80, 110);
+    paintProp(c as unknown as Brush, ground, { kind: 'hospital', u: 0, v: 0, key: 5, variant: 0.4 } as Prop, conditions(place, earth));
+    const { data } = c.getImageData(0, 0, 160, 160);
+    const count = (r: number, g: number, b: number) => {
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] === r && data[i + 1] === g && data[i + 2] === b) n++;
+      return n;
+    };
+    expect(count(0x35, 0x61, 0x8a)).toBeGreaterThan(20);
+    expect(count(0xa3, 0x53, 0x49)).toBe(0);
+  }
 });
 
 describe('what a town is known for', () => {
