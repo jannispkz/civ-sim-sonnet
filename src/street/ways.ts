@@ -248,10 +248,14 @@ export function sanctuaryOf(way: Way, craft: Craft, kind: FaithKind, nile = fals
 export const LANDMARKS = ['belltower', 'needle', 'colossus', 'greattree', 'rotunda', 'citadel', 'arch', 'pyramid', 'theatre', 'twins', 'lighthouse'] as const;
 export type Landmark = (typeof LANDMARKS)[number];
 
+/** Foragers of warm, green country sleep under leaves and grass; elsewhere they carry hides. */
+export const leafy = (way: Way, climate: Climate, craft: Craft) =>
+  craft === 'first' && climate !== 'desert' && climate !== 'snow' && (climate === 'rainforest' || ['monsoon', 'ganges', 'savanna', 'river'].includes(way));
+
 /** The craft it takes to raise each of them; the tree needs none. */
 export const FAMED_FROM: Record<Landmark, Craft> = {
-  greattree: 'first', pyramid: 'bronze', needle: 'bronze', colossus: 'bronze', citadel: 'bronze', lighthouse: 'bronze',
-  belltower: 'iron', rotunda: 'iron', arch: 'iron', theatre: 'iron', twins: 'iron',
+  greattree: 'first', pyramid: 'bronze', needle: 'bronze', colossus: 'bronze', lighthouse: 'bronze',
+  citadel: 'iron', rotunda: 'iron', arch: 'iron', theatre: 'iron', belltower: 'middle', twins: 'middle',
 };
 
 /** What a town in each kind of country may be known for, whatever its age. */

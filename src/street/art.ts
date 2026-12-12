@@ -8,6 +8,7 @@ import { civic, landmark, seat, wallPiece } from './monuments.ts';
 import { sacred } from './sanctuary.ts';
 import { GRAVEYARD, type Ground, type Prop, type Weather } from './place.ts';
 import { blend, type Style, tone } from './style.ts';
+import { leafy } from './ways.ts';
 import type { Work } from './work.ts';
 
 export { type Brush, poly };
@@ -352,6 +353,18 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     return;
   }
   top(c, '#55513a35', 6, 2, w + 2, d + 4);
+  if (k === 'tent' && leafy(style.way, style.climate, style.craft)) {
+    // Bent sticks under big leaves or grass: nobody needs warm hides where it never turns cold.
+    const leaf = [['#7c8a4a', '#9aa85c', '#63703a'], ['#8f8a4e', '#b0a864', '#716c3c'], ['#a3925a', '#c4b277', '#82744a'], ['#6f8246', '#8b9f58', '#586838']][key % 4];
+    const { size, turned } = tentPitch(key);
+    c.scale(turned ? -size : size, size);
+    poly(c, leaf[0], -12, -2, -11, -9, -6, -15, 0, -18, 6, -15, 11, -9, 12, -2, 2, 2);
+    poly(c, leaf[1], -12, -2, -11, -9, -6, -15, 0, -18, 3, -10, 2, 2);
+    for (const [x, y] of [[-10, -6], [-6, -10], [-1, -14], [4, -12], [7, -8], [9, -4], [-8, -2.5], [5, -5]]) line(c, leaf[2], 1, x - 2, y + 2, x, y - 1, x + 2, y + 2);
+    poly(c, pane('#4f4a33'), -3, 0, -2, -7, 1, -8, 4, -5, 4, 1);
+    line(c, '#6d5f49', 1, -3, 0, -2, -7, 1, -8, 4, -5, 4, 1);
+    return;
+  }
   if (k === 'tent') {
     // Hides of one beast or another, pitched whichever way the family likes.
     const hide = [['#b78d61', '#d7b780'], ['#a47a52', '#c29c6a'], ['#c4a075', '#e2c795'], ['#93714f', '#b89468']][key % 4];

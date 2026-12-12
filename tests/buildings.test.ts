@@ -9,7 +9,7 @@ import type { Brush } from '../src/street/draw.ts';
 import { examplePlace } from '../src/street/examples.ts';
 import { conditions, Ground, type Prop } from '../src/street/place.ts';
 import { houseStyle, type Style, styleFor } from '../src/street/style.ts';
-import { CRAFTS, craftOf, FAMED, FAMED_FROM, type Family, LANDMARKS, mannerOf, sanctuaryOf, WAYS, wayOf } from '../src/street/ways.ts';
+import { CRAFTS, craftOf, FAMED, FAMED_FROM, type Family, LANDMARKS, leafy, mannerOf, sanctuaryOf, WAYS, wayOf } from '../src/street/ways.ts';
 
 const earth = readEarth();
 const until = (last: Technique) => TECHNIQUES.slice(0, TECHNIQUES.indexOf(last) + 1) as Technique[];
@@ -171,6 +171,19 @@ describe('the houses of the gods', () => {
   });
 });
 
+describe('the shelters of foragers', () => {
+  test('are leaves and grass where it is warm and green, and hides elsewhere', () => {
+    const warm = (spot: Spot, craft: keyof typeof known = 'first') => {
+      const style = styleAt(spots[spot], craft);
+      return leafy(style.way, style.climate, style.craft);
+    };
+    for (const spot of ['borneo', 'congo', 'amazon', 'siam'] as const) expect([spot, warm(spot)]).toEqual([spot, true]);
+    for (const spot of ['britain', 'russia', 'steppe', 'mesopotamia', 'nile', 'japan', 'andes'] as const) expect([spot, warm(spot)]).toEqual([spot, false]);
+    // A tent in a later town is canvas, wherever it stands.
+    expect(warm('borneo', 'late')).toBe(false);
+  });
+});
+
 describe('what a town is known for', () => {
   test('suits its country, never changes, and waits until it can be built', () => {
     for (const way of WAYS) for (const landmark of FAMED[way]) expect(LANDMARKS).toContain(landmark);
@@ -182,6 +195,8 @@ describe('what a town is known for', () => {
       expect(stands).toBe(ground.famous);
       expect(stands).toBe(CRAFTS.indexOf(craft) >= CRAFTS.indexOf(FAMED_FROM[ground.landmark]));
     }
+    // Bell towers are a thing of the middle ages everywhere.
+    for (const landmark of ['belltower', 'twins'] as const) expect(FAMED_FROM[landmark]).toBe('middle');
     expect(wayOf(earth, spots.britain)).toBe('north');
     expect(wayOf(earth, spots.newYork)).toBe('bark');
   });
