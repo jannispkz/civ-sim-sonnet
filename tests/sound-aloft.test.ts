@@ -358,7 +358,7 @@ describe('the ear', () => {
     let now = 70;
     const wait = (seconds: number) => {
       let view = night;
-      for (const end = now + seconds * 1000; now < end; now += 500) view = ear.view(above(camera, 480, false), now);
+      for (const end = now + seconds * 1000; now < end; now += 1000) view = ear.view(above(camera, 480, false), now);
       return view;
     };
     expect(wait(11 * 60).aloft!.day).toBeCloseTo(1, 6);

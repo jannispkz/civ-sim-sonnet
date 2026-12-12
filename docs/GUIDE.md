@@ -285,6 +285,8 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
   trains and aircraft where there are such, and far drums or guns, a tolling or a dry wind where
   there is war, plague or famine. Over a whole region and out at the globe it grows thinner and
   quieter.
+  Night falls there too: an hour later for every fifteen degrees you go east, and always on the map
+  of lights after dark.
 - Paused, nobody walks or works. While the years race, nobody is followed by ear.
 - Each god power has a sound of its own.
 

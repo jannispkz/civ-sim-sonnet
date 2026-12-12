@@ -3,8 +3,11 @@
  * told the time, and books everything against that.
  *
  *   world (beds and single sounds, with the open air's echo) -> low cut -> water -> level -> duck -+
- *   the person followed (with a small room) --------------------------------------------------------+-> limiter -> volume
+ *   the person followed (with a small room) --------------------------------------------------------+-> drive -> limiter -> guard -> volume
  *   the user's powers ------------------------------------------------------------------------------+
+ *
+ * All making louder comes before the limiter. After it the volume only ever turns down, so nothing
+ * leaves above full scale.
  */
 import { recipe, type SoundName } from './bank.ts';
 import type { Buffers } from './buffers.ts';
@@ -19,6 +22,21 @@ const MOST_PERSON = 8;
 /** Under water nothing much above this is left. */
 const DEEP = 430;
 const OPEN = 20000;
+/** How hard the whole is driven into the limiter. */
+const DRIVE = 1.25;
+/** How loud the one followed and the user's powers are beside the world, which is kept well under full. */
+export const BUSES = { world: 0.7, person: 2.4, cues: 1.6 } as const;
+/** What the guard lets through at most, of full scale. */
+const TOP = 0.95;
+
+/** The last guard: what comes in up to 0.6 goes out as it is, and above that is bent over so that it never reaches full scale. */
+export const guarded = (x: number): number => {
+  const a = Math.abs(x);
+  return Math.sign(x) * (a < 0.6 ? a : 0.6 + (TOP - 0.6) * Math.tanh((a - 0.6) / (TOP - 0.6)));
+};
+
+/** The gain of the slider, 0 to 1. Loudness is heard by ratios, so it is squared. It never makes anything louder. */
+export const volumeGain = (slider: number): number => Math.max(0, Math.min(1, slider)) ** 2;
 
 interface Playing {
   source: AudioBufferSourceNode;
@@ -67,6 +85,7 @@ export class Engine {
   private readonly random = seeded(4271);
   private under = 0;
   private hush = 0;
+  private lift = 1;
   private last: number | null = null;
   private cutoff = OPEN;
   private stepAt: number | null = null;
@@ -84,14 +103,9 @@ export class Engine {
       return node;
     };
     this.volume = gain(1, c.destination);
-    // The last guard: nothing leaves above full scale however many things happen at once.
     const guard = c.createWaveShaper();
     const curve = new Float32Array(2049);
-    for (let i = 0; i < curve.length; i++) {
-      const x = (i / (curve.length - 1)) * 2 - 1;
-      const a = Math.abs(x);
-      curve[i] = Math.sign(x) * (a < 0.6 ? a : 0.6 + 0.35 * Math.tanh((a - 0.6) / 0.35));
-    }
+    for (let i = 0; i < curve.length; i++) curve[i] = guarded((i / (curve.length - 1)) * 2 - 1);
     guard.curve = curve;
     guard.connect(this.volume);
     const limiter = c.createDynamicsCompressor();
@@ -101,7 +115,7 @@ export class Engine {
     limiter.attack.value = 0.004;
     limiter.release.value = 0.28;
     limiter.connect(guard);
-    const mix = gain(1, limiter);
+    const mix = gain(DRIVE, limiter);
 
     this.duck = gain(1, mix);
     this.level = gain(1, this.duck);
@@ -122,10 +136,9 @@ export class Engine {
     lowCut.frequency.value = 75;
     lowCut.Q.value = -3;
     lowCut.connect(this.water[0]);
-    // The world is kept well under full, so that the one followed and the user's powers stand clear of it.
-    this.world = gain(0.7, lowCut);
-    this.person = gain(1.45, mix);
-    this.cues = gain(1.4, mix);
+    this.world = gain(BUSES.world, lowCut);
+    this.person = gain(BUSES.person, mix);
+    this.cues = gain(BUSES.cues, mix);
 
     const air = c.createConvolver();
     air.buffer = impulse(c, 1.7, seeded(11));
@@ -138,8 +151,7 @@ export class Engine {
 
   /** The user's volume, 0 to 1, eased so that it never clicks. */
   setVolume(value: number, now = this.context.currentTime): void {
-    // Loudness is heard by ratios, so the slider is squared.
-    this.volume.gain.setTargetAtTime(value * value * 1.6, now, 0.04);
+    this.volume.gain.setTargetAtTime(volumeGain(value), now, 0.04);
   }
 
   /** Brings what is playing into line with what should be heard from `now`. */
@@ -150,12 +162,14 @@ export class Engine {
     // Sinking and surfacing take a second or so.
     this.under += (scape.under - this.under) * (first ? 1 : 1 - Math.exp(-dt / 0.42));
     this.hush += (scape.hush - this.hush) * (first ? 1 : 1 - Math.exp(-dt / 1.2));
+    const lift = this.lift + (scape.lift - this.lift) * (first ? 1 : 1 - Math.exp(-dt / 0.8));
     const cutoff = Math.min(OPEN * Math.pow(DEEP / OPEN, this.under), OPEN * Math.pow(4200 / OPEN, this.hush));
-    if (first || Math.abs(cutoff - this.cutoff) > this.cutoff * 0.01) {
+    if (first || Math.abs(cutoff - this.cutoff) > this.cutoff * 0.01 || Math.abs(lift - this.lift) > 0.002) {
       this.cutoff = cutoff;
       for (const f of this.water) f.frequency.setTargetAtTime(cutoff, now, 0.06);
-      this.level.gain.setTargetAtTime(1 - 0.68 * this.under, now, 0.08);
+      this.level.gain.setTargetAtTime((1 - 0.68 * this.under) * lift, now, 0.08);
     }
+    this.lift = lift;
 
     const wanted = new Set<string>();
     for (const bed of scape.beds) this.sustain('world', bed, now, wanted);
