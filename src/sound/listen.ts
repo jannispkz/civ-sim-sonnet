@@ -3,7 +3,8 @@
  * of it, and whom it is following. It only ever looks.
  */
 import type { Camera } from '../atlas/camera.ts';
-import type { NearView } from '../street/near.ts';
+import type { Layer } from '../atlas/layers.ts';
+import { APPEAR, type NearView } from '../street/near.ts';
 import type { Weather } from '../street/place.ts';
 import { deadAt, livesAt } from '../street/lives.ts';
 import { Flag, type Earth } from '../shared/earth.ts';
@@ -13,17 +14,21 @@ import type { WorldSnapshot } from '../shared/world.ts';
 import type { Aloft } from './aloft.ts';
 import { heard, type Land, type View } from './mix.ts';
 import type { Followed } from './person.ts';
-import { eased, survey } from './survey.ts';
+import { eased, hourAt, survey } from './survey.ts';
 
 /** Milliseconds between one look over the country from above and the next, and seconds it takes to change. */
 const LOOK = 300;
 const SETTLE = 0.8;
+/** The hour heard while the map shows the lights people burn after dark. */
+const LATE = 23 * 60;
 
 export interface Listening {
   readonly earth: Earth;
   readonly camera: Camera;
   readonly near: NearView;
   readonly shown: WorldSnapshot;
+  /** What the map shows. */
+  readonly layer?: Layer;
 }
 
 export class Ear {
@@ -36,6 +41,8 @@ export class Ear {
   private below: Aloft | null = null;
   private lookedAt = -1e9;
   private easedAt = 0;
+  /** The time of day under the middle of the view, and where that is. */
+  private sun: { minute: number; lon: number } | null = null;
   /** Where the followed one was when last seen to have moved. */
   private seen = { id: '', u: 0, v: 0, moved: -1e9 };
 
@@ -64,8 +71,25 @@ export class Ear {
     };
   }
 
+  /**
+   * The hour to be heard from above. A day goes by there as it does in the streets, a minute each
+   * second, from the hour it was when the view left them, and it is another hour further round the
+   * Earth. As far down as towns are drawn it is the hour they are drawn at.
+   */
+  private hour(source: Listening, px: number, dt: number): { minute: number; meridian?: number } {
+    const { camera, near } = source;
+    const { lon } = camera;
+    const was = this.sun ?? { minute: near.minute, lon };
+    this.sun = near.close ? { minute: near.minute, lon } : { minute: hourAt(was.minute + dt, was.lon, lon), lon };
+    if (source.layer === 'night') return { minute: LATE };
+    return px >= APPEAR ? { minute: near.minute } : { minute: this.sun.minute, meridian: lon };
+  }
+
   /** What is under the camera while any of it is heard from above, eased so that nothing jumps. */
   private above(source: Listening, frame: Pick<View, 'width' | 'height' | 'focus'>, px: number, now: number): Aloft | null {
+    const dt = Math.max(0, Math.min(1, (now - this.easedAt) / 1000));
+    this.easedAt = now;
+    const hour = this.hour(source, px, dt);
     if (px >= 8000) {
       this.below = this.seenBelow = null;
       return null;
@@ -74,10 +98,8 @@ export class Ear {
       this.lookedAt = now;
       const { earth, camera, near, shown } = source;
       // The street view's own sky, so that what is heard is the weather it would show there.
-      this.seenBelow = survey({ earth, camera, shown, minute: near.minute, sky: (cell) => near['skyAt'](cell) }, frame);
+      this.seenBelow = survey({ earth, camera, shown, ...hour, sky: (cell) => near['skyAt'](cell) }, frame);
     }
-    const dt = Math.max(0, Math.min(1, (now - this.easedAt) / 1000));
-    this.easedAt = now;
     return (this.below = eased(this.below, this.seenBelow, 1 - Math.exp(-dt / SETTLE)));
   }
 

@@ -3,9 +3,10 @@ import { describe, expect, test } from 'bun:test';
 import { readEarth } from '../src/earth/node.ts';
 import { Biome, BEASTS } from '../src/shared/earth.ts';
 import { type PlaceContext, TECHNIQUES, type Technique } from '../src/shared/world.ts';
+import { NOTHING } from '../src/sound/aloft.ts';
 import { render, SOUNDS, type SoundName } from '../src/sound/bank.ts';
 import { Buffers } from '../src/sound/buffers.ts';
-import { Engine } from '../src/sound/engine.ts';
+import { Engine, guarded, volumeGain } from '../src/sound/engine.ts';
 import { heard, soundscape, type View } from '../src/sound/mix.ts';
 import { personSounds, underfoot } from '../src/sound/person.ts';
 import type { Scape } from '../src/sound/scape.ts';
@@ -282,6 +283,87 @@ function standIn() {
     },
   };
 }
+
+describe('how loud it all is', () => {
+  /** Follows what the engine wired up from the speakers back, noting what each step does to the level. */
+  function wiring() {
+    type Node = { kind: string; gain?: { value: number }; curve?: Float32Array | null; into: unknown[] };
+    const nodes: Node[] = [];
+    const { context } = standIn();
+    const real = context as unknown as Record<string, unknown>;
+    const watched = new Proxy(real, {
+      get(target, key: string) {
+        const made = target[key];
+        if (!key.startsWith('create') || typeof made !== 'function' || key === 'createBuffer') return made;
+        return (...args: unknown[]) => {
+          const node = (made as (...a: unknown[]) => Node).apply(target, args);
+          Object.assign(node, { kind: key.slice(6), into: [] as unknown[], connect: (to: unknown) => (node.into.push(to), to) });
+          nodes.push(node);
+          return node;
+        };
+      },
+    }) as unknown as BaseAudioContext;
+    const engine = new Engine(watched, new Buffers(watched));
+    const into = (to: unknown) => nodes.filter((n) => n.into.includes(to));
+    return { engine, into, speakers: context.destination };
+  }
+
+  test('nothing is made louder after the limiter', () => {
+    const { into, speakers } = wiring();
+    const [volume, ...more] = into(speakers);
+    expect(more).toEqual([]);
+    expect(volume.kind).toBe('Gain');
+    const [guard, ...others] = into(volume);
+    expect(others).toEqual([]);
+    expect(guard.kind).toBe('WaveShaper');
+    expect(Math.max(...guard.curve!)).toBeLessThan(1);
+    expect(into(guard).map((n) => n.kind)).toEqual(['DynamicsCompressor']);
+    // The boost stands before it.
+    const [drive] = into(into(guard)[0]);
+    expect(drive.gain!.value).toBeGreaterThan(1);
+  });
+
+  test('the slider only ever turns down, and the guard never lets full scale through', () => {
+    for (const slider of [-1, 0, 0.3, 0.7, 1, 4]) expect(volumeGain(slider)).toBeLessThanOrEqual(1);
+    expect(volumeGain(0)).toBe(0);
+    expect(volumeGain(1)).toBe(1);
+    let before = -1;
+    for (let x = -20; x <= 20; x += 0.01) {
+      const y = guarded(x);
+      expect(Math.abs(y)).toBeLessThanOrEqual(0.95);
+      expect(y).toBeGreaterThanOrEqual(before);
+      before = y;
+    }
+    expect(guarded(0.5)).toBe(0.5);
+  });
+
+  /** A rough sum of what a scene puts into the limiter, in decibels. The true levels are measured in a browser. */
+  const level = (s: Scape) => {
+    const power = s.beds.reduce((sum, b) => sum + (b.gain * SOUNDS[b.sound].gain) ** 2, 0);
+    return 10 * Math.log10(power * s.lift ** 2);
+  };
+
+  test('from far above it is softer than a town, but no longer lost beside it, and a battle stands above a market', () => {
+    const stage = medieval();
+    const town = soundscape(viewOf(stage));
+    expect(town.lift).toBe(1);
+    const aloft = { ...NOTHING, forest: 0.5, songbirds: 0.5, settled: 0.5, river: 0.4 };
+    const far = { towns: [], weather: null, land: null, aloft };
+    for (const px of [1500, 90]) {
+      const high = soundscape(viewOf(stage, { ...far, px }));
+      expect(high.lift).toBeGreaterThan(1.5);
+      expect(level(high)).toBeLessThan(level(town));
+      expect(level(high)).toBeGreaterThan(level(town) - 14);
+    }
+    const info: WarAt = { mode: 'storm', end: 'taken', arms: 'iron', bearing: 1, foe: { id: 2, name: 'Foe', hue: 10 }, own: { id: 1, name: 'Own', hue: 200 }, enemies: 1, frontKm: 20, key: 7 };
+    stage.war = new Siege(info, stage.ground);
+    stage.war.since = 0;
+    expect(soundscape(viewOf(stage, { warTime: 30 })).lift).toBeGreaterThan(1.3);
+    // Paused, or long over, it is a town like any other.
+    expect(soundscape(viewOf(stage, { warTime: 30, paused: true })).lift).toBe(1);
+    expect(soundscape(viewOf(stage, { warTime: 5000 })).lift).toBe(1);
+  });
+});
 
 describe('the sounds themselves', () => {
   test('every one can be made: audible, finite and never past full scale', () => {

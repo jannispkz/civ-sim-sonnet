@@ -13,7 +13,8 @@ import type { Prop } from './place.ts';
 import { bucket, type Veil } from './renderer.ts';
 import { ship, shipLength } from './shipArt.ts';
 import { Siege } from './siege.ts';
-import { alike, chief, colours, engine, fixture, handcart, loadedCar, refugee, SLATE, SLATE_DARK, soldier, type Sprite } from './warSprites.ts';
+import { chief, engine, fixture, handcart, loadedCar, refugee, SLATE, SLATE_DARK, soldier, type Sprite } from './warSprites.ts';
+import { alike, colours, type Dye, wearOf } from './wear.ts';
 
 const SIZE = 191;
 /** Seconds a volley's smoke and dust are still to be seen. */
@@ -33,7 +34,7 @@ interface Stamp {
 interface Flag {
   x: number;
   y: number;
-  hue: number;
+  dye: Dye;
   key: number;
   pale: boolean;
   white: boolean;
@@ -74,9 +75,10 @@ export class SiegeArt<B extends Battlefield = Battlefield> implements Veil {
     for (const row of this.wakes) row.length = 0;
     this.torches.length = 0;
     this.campfires.length = 0;
-    const hueOf = (side: Unit['side']) => (side === 'own' ? war.own.hue : war.foe.hue);
+    const own = wearOf(war.own), foe = wearOf(war.foe);
+    const dyeOf = (side: Unit['side']) => (side === 'own' ? own : foe);
     // Where both sides are in view and their colours run together, the defenders wear slate coats.
-    const pale = battle.plot !== null && alike(war.own.hue, war.foe.hue);
+    const pale = battle.plot !== null && alike(war.own, war.foe);
     const add = (depth: number, sprite: Sprite, x: number, y: number, alpha = 1) => this.rows[bucket(depth)].push({ sprite, x: Math.round(x), y: Math.round(y), alpha });
 
     for (const f of battle.fixtures) {
@@ -85,17 +87,17 @@ export class SiegeArt<B extends Battlefield = Battlefield> implements Veil {
       if (wrecked === 'gone') continue;
       const turned = f.turns !== undefined && time >= f.turns;
       const side = turned ? (f.side === 'own' ? 'foe' : 'own') : f.side;
-      const hue = hueOf(side);
+      const dye = dyeOf(side);
       if (wrecked) {
-        add(f.depth, fixture({ ...f, kind: 'rubble' }, war.arms, hue), f.x, f.y);
+        add(f.depth, fixture({ ...f, kind: 'rubble' }, war.arms, dye), f.x, f.y);
         continue;
       }
-      add(f.depth, fixture(f, war.arms, hue), f.x, f.y - f.lift);
+      add(f.depth, fixture(f, war.arms, dye), f.x, f.y - f.lift);
       if (f.kind === 'campfire') this.campfires.push(f);
       if (f.kind === 'banner' || f.kind === 'whiteflag') {
         // One flag is hauled down and the other run up.
         const low = f.turns === undefined ? 0 : 1 - clamp01(Math.abs(time - f.turns) / 1.5);
-        this.flags[bucket(f.depth)].push({ x: f.x, y: f.y - f.lift - 32 + low * 18, hue, key: f.key, pale: pale && side === 'own', white: f.kind === 'whiteflag' });
+        this.flags[bucket(f.depth)].push({ x: f.x, y: f.y - f.lift - 32 + low * 18, dye, key: f.key, pale: pale && side === 'own', white: f.kind === 'whiteflag' });
       }
     }
 
@@ -110,14 +112,14 @@ export class SiegeArt<B extends Battlefield = Battlefield> implements Veil {
         case 'gun':
         case 'officer':
         case 'bearer':
-          sprite = soldier(war.arms, hueOf(u.side), u.kind, u.frame, left, pale && u.side === 'own');
+          sprite = soldier(war.arms, dyeOf(u.side), u.kind, u.frame, left, pale && u.side === 'own');
           break;
         case 'chief':
-          sprite = chief(war.arms, hueOf(u.side), u.heading, u.frame);
+          sprite = chief(war.arms, dyeOf(u.side), u.heading, u.frame);
           break;
         case 'ship': {
           const flagship = u.index === 0 && 'kind' in war && Boolean(u.side === 'foe' ? (war as { leader?: boolean }).leader : (war as { lord?: boolean }).lord);
-          sprite = ship(war.arms, hueOf(u.side), u.heading, u.frame, flagship);
+          sprite = ship(war.arms, dyeOf(u.side), u.heading, u.frame, flagship);
           if (!u.sunk) this.wakes[bucket(u.depth)].push({ x: u.x, y: u.y, heading: u.heading, key: u.key, alpha: u.alpha });
           break;
         }
@@ -131,7 +133,7 @@ export class SiegeArt<B extends Battlefield = Battlefield> implements Veil {
           sprite = loadedCar(u.heading, u.key % 4);
           break;
         default:
-          sprite = engine(u.kind, war.arms, hueOf(u.side), u.heading, u.kind === 'catapult' || u.kind === 'walker' ? u.frame : 0);
+          sprite = engine(u.kind, war.arms, dyeOf(u.side), u.heading, u.kind === 'catapult' || u.kind === 'walker' ? u.frame : 0);
       }
       add(u.depth, sprite, u.x, u.y - u.lift, u.alpha);
       if (u.sunk) {
@@ -244,8 +246,8 @@ export class SiegeArt<B extends Battlefield = Battlefield> implements Veil {
     c.globalAlpha = alpha;
   }
 
-  private flag(c: Brush, { x, y, hue, key, pale, white }: Flag) {
-    const own = colours(hue);
+  private flag(c: Brush, { x, y, dye, key, pale, white }: Flag) {
+    const own = colours(dye);
     const coat = white ? '#f4f1e6' : pale ? SLATE : own.coat, light = white ? '#ffffff' : pale ? own.coat : own.light, dark = white ? '#c9c4b4' : pale ? SLATE_DARK : own.dark;
     const t = this.time * 3.2 + (key % 17);
     const wave = (i: number) => Math.sin(t - i * 1.1) * i * 0.7;
@@ -394,7 +396,7 @@ export class SiegeArt<B extends Battlefield = Battlefield> implements Veil {
       case 'bolt': {
         if (age < s.flight) {
           c.globalAlpha = alpha * (1 - age / s.flight);
-          line(c, colours(s.side === 'foe' ? this.battle.war.foe.hue : this.battle.war.own.hue).light, 2.6, x0, y0 - 6, x1, y1);
+          line(c, colours(wearOf(this.battle.war[s.side])).light, 2.6, x0, y0 - 6, x1, y1);
           line(c, '#f4ffff', 1, x0, y0 - 6, x1, y1);
           c.globalAlpha = alpha;
         } else burst(c, x1, y1, age - s.flight, s.key, 7, SMOKE_WHITE, 0.4);
@@ -440,7 +442,7 @@ export class SiegeArt<B extends Battlefield = Battlefield> implements Veil {
   private drones(c: Brush) {
     const { battle, time } = this;
     const [fx, fy] = battle.front, [cx, cy] = battle.camp;
-    const { light } = colours(battle.war.foe.hue);
+    const { light } = colours(wearOf(battle.war.foe));
     for (let i = 0; i < 16; i++) {
       const k = mix(battle.war.key, i, 7);
       const u = 0.5 - 0.7 * Math.cos(time * (0.18 + roll(k, 1) * 0.2) + roll(k, 2) * 6.28) * (0.6 + roll(k, 3) * 0.4);

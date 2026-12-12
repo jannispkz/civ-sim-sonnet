@@ -45,7 +45,7 @@ function wearOf(ground: Ground, w: Walker): Wear | undefined {
   const stoop = w.frail;
   if (w.dress === 'mourning') {
     // White is the colour of mourning in some lands, and undyed cloth or ash before there was black dye.
-    const coat = era === 'future' ? '#46586f' : ground.style.family === 'eaves' && !formal ? '#eceade' : formal ? '#2b2a30' : '#5f564c';
+    const coat = era === 'future' ? '#46586f' : ground.style.way === 'east' && !formal ? '#eceade' : formal ? '#2b2a30' : '#5f564c';
     return { coat, stoop };
   }
   if (w.dress === 'bride') return formal || era === 'future' ? { coat: '#f6f1e4', veil: true, stoop } : { coat: '#b3362e', flowers: true, stoop };
@@ -226,7 +226,7 @@ export class TownArt {
   *build(before?: TownArt, quiet = false): Generator<void, void> {
     const ground = this.ground, weather = this.weather;
     const style = ground.style;
-    const look = [style.family, style.wall.front, style.roof.front, style.accent].join();
+    const look = style.look;
     let flats = 0;
     for (const p of ground.props) if (flatKinds.has(p.kind)) flats++;
     this.terrainKey = [ground.layout.key, this.base.map(Math.round), look, ground.radius, ground.reach, ground.apron, ground.paved, ground.modern, ground.ruined, ground.scorch, ground.dark, ground.camp, ground.place.transport.rail, flats, weather.season, ground.rise, ground.props.filter((p) => p.kind === 'platform').length].join();

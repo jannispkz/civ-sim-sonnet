@@ -12,7 +12,7 @@ import { clamp01, smooth } from './dsp.ts';
 import { type Followed, personSounds } from './person.ts';
 import type { Bed, Due, Emitter, Scape, Spot } from './scape.ts';
 import { type Clock, type Source, townSources } from './town.ts';
-import { fieldSources, warShots } from './war.ts';
+import { fieldSources, storyTime, warShots } from './war.ts';
 import type { Battlefield } from '../street/battle.ts';
 import type { Field } from '../street/field.ts';
 
@@ -59,6 +59,10 @@ export interface View extends Clock {
   aloft?: Aloft | null;
   follow: Followed | null;
 }
+
+/** What the world is turned up by above the streets, so that coming down into a town is no shock, and in the thick of a fight. */
+const ABOVE = 2.2;
+const FIGHT = 1.7;
 
 const MOST_BEDS = 18;
 const MOST_EMITTERS = 26;
@@ -112,7 +116,9 @@ export function soundscape(view: View): Scape {
 
   // The towns in view, and whatever is being fought in the open between them.
   const shots: Due[] = [];
+  let fight = 0;
   const volleys = (battle: Battlefield, at: { x: number; y: number; z: number }) => {
+    if (battle.plot && view.warTime !== undefined && !view.paused && battle.fighting(storyTime(battle, view))) fight = Math.max(fight, heard(view, at.x, at.y, 1.5).gain * loud);
     for (const shot of warShots(battle, view)) {
       const from = heard(view, at.x + shot.at[0] * at.z, at.y + shot.at[1] * at.z, shot.carry);
       const gain = from.gain * loud * shot.level;
@@ -229,5 +235,6 @@ export function soundscape(view: View): Scape {
     person,
     under: person ? smooth(4200, 7600, view.px) : 0,
     hush,
+    lift: (1 + (ABOVE - 1) * (1 - ground)) * (1 + (FIGHT - 1) * fight),
   };
 }

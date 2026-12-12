@@ -60,6 +60,8 @@ export interface Scape {
   under: number;
   /** How much falling snow takes off the top of everything, 0 to 1. */
   hush: number;
+  /** What the world is turned up by, 1 for not at all: a height where everything is soft and seldom, or a battle. */
+  lift: number;
 }
 
-export const SILENT: Scape = { beds: [], emitters: [], person: null, under: 0, hush: 0 };
+export const SILENT: Scape = { beds: [], emitters: [], person: null, under: 0, hush: 0, lift: 1 };

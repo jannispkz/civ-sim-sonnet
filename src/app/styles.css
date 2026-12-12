@@ -3157,18 +3157,31 @@ kbd {
   .near-time > span {
     display: none;
   }
+  .near-time {
+    width: 100%;
+  }
+  .near-time .segmented {
+    display: flex;
+    max-width: 100%;
+    gap: 0;
+  }
   .near-time .segmented button {
-    padding: 4px 5px;
-    font-size: 11.5px;
+    padding: 4px clamp(2px, 1.1vw, 7px);
+    font-size: clamp(10px, 3vw, 12.5px);
   }
   /* A person's panel takes the timeline's place, and stops above the bar that rules the street's clock. */
   .app:has(.near-bar):has(.side) .timeline {
     display: none;
   }
-  .app:has(.near-bar) .side {
+  .app:has(.near-bar) .side.left,
+  .app:has(.near-bar) .side.right {
     top: auto;
-    bottom: 172px;
-    height: 46%;
+    bottom: 148px;
+    height: 38%;
+  }
+  /* Whoever is followed needs a piece of the map to be seen in. */
+  .app:has(.near-bar):has(.side) .layers {
+    display: none;
   }
   /* The speaker is not at the right edge here, so the volume hangs below its middle. */
   .sound-volume {

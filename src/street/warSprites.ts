@@ -9,6 +9,7 @@ import { crate, lying, paintCart } from './movingArt.ts';
 import { type Fixture, Pose, type Unit } from './battle.ts';
 import type { Style } from './style.ts';
 import { canvas } from './terrain.ts';
+import { colours, type Dye } from './wear.ts';
 
 export interface Sprite {
   image: HTMLCanvasElement;
@@ -32,28 +33,16 @@ export function sprite(id: string, wide: number, high: number, x: number, y: num
   return found;
 }
 
-/** A state's colours, strong enough to be told apart at the size of a man. */
-export function colours(hue: number) {
-  const h = Math.round(((hue % 360) + 360) % 360);
-  return { coat: `hsl(${h}, 68%, 47%)`, dark: `hsl(${h}, 62%, 29%)`, light: `hsl(${h}, 74%, 66%)` };
-}
-
 export const SLATE = '#55545e';
 export const SLATE_DARK = '#33323a';
 
 type Man = 'spear' | 'archer' | 'gun' | 'officer' | 'bearer';
 
-/** Whether two states' colours are too alike to tell their men apart. */
-export function alike(a: number, b: number): boolean {
-  const apart = Math.abs((((a - b) % 360) + 540) % 360 - 180);
-  return apart < 65;
-}
-
 const SKIN = '#c49873';
 
 /** A soldier who has gone down, lying with their things about them. */
-function paintFallen(c: Brush, arms: Arms, hue: number, man: Man, pale: boolean) {
-  const own = colours(hue);
+function paintFallen(c: Brush, arms: Arms, dye: Dye, man: Man, pale: boolean) {
+  const own = colours(dye);
   const coat = pale ? SLATE : own.coat;
   const dark = pale ? SLATE_DARK : own.dark;
   oval(c, '#1c1a1440', 0, 0, 10, 3.4);
@@ -74,8 +63,8 @@ function paintFallen(c: Brush, arms: Arms, hue: number, man: Man, pale: boolean)
 }
 
 /** Hands up with the weapon on the ground, the weapon shaken in triumph, or down on the knees. */
-function paintGivenUp(c: Brush, arms: Arms, hue: number, man: Man, frame: number, pale: boolean) {
-  const own = colours(hue);
+function paintGivenUp(c: Brush, arms: Arms, dye: Dye, man: Man, frame: number, pale: boolean) {
+  const own = colours(dye);
   const coat = pale ? SLATE : own.coat;
   const dark = pale ? SLATE_DARK : own.dark;
   const knees = frame === Pose.knees;
@@ -108,10 +97,10 @@ function paintGivenUp(c: Brush, arms: Arms, hue: number, man: Man, frame: number
 }
 
 /** One soldier facing right. `frame` is one of `Pose`. */
-function paintSoldier(c: Brush, arms: Arms, hue: number, man: Man, frame: number, pale: boolean) {
-  if (frame === Pose.down) return paintFallen(c, arms, hue, man, pale);
-  if (frame === Pose.yield || frame === Pose.cheer || frame === Pose.knees) return paintGivenUp(c, arms, hue, man, frame, pale);
-  const own = colours(hue);
+function paintSoldier(c: Brush, arms: Arms, dye: Dye, man: Man, frame: number, pale: boolean) {
+  if (frame === Pose.down) return paintFallen(c, arms, dye, man, pale);
+  if (frame === Pose.yield || frame === Pose.cheer || frame === Pose.knees) return paintGivenUp(c, arms, dye, man, frame, pale);
+  const own = colours(dye);
   const { light } = own;
   // A slate coat with the colour only as a sash, so two armies in like colours are not one crowd.
   const coat = pale ? SLATE : own.coat;
@@ -200,11 +189,10 @@ function paintSoldier(c: Brush, arms: Arms, hue: number, man: Man, frame: number
   }
 }
 
-export function soldier(arms: Arms, hue: number, man: Man, frame: number, left: boolean, pale = false): Sprite {
-  const h = Math.round(hue);
-  return sprite(`man:${arms}:${h}:${man}:${frame}:${left}:${pale}`, 40, 36, 20, 31, (c) => {
+export function soldier(arms: Arms, dye: Dye, man: Man, frame: number, left: boolean, pale = false): Sprite {
+  return sprite(`man:${arms}:${dye}:${man}:${frame}:${left}:${pale}`, 40, 36, 20, 31, (c) => {
     if (left) c.scale(-1, 1);
-    paintSoldier(c, arms, h, man, frame, pale);
+    paintSoldier(c, arms, dye, man, frame, pale);
   });
 }
 
@@ -214,8 +202,8 @@ function wheelAt(c: Brush, x: number, y: number, r: number) {
   oval(c, '#3a2a1c', x, y - r, 1, 1);
 }
 
-function paintEngine(c: Brush, kind: Unit['kind'], arms: Arms, hue: number, heading: number, frame: number) {
-  const { coat, dark, light } = colours(hue);
+function paintEngine(c: Brush, kind: Unit['kind'], arms: Arms, dye: Dye, heading: number, frame: number) {
+  const { coat, dark, light } = colours(dye);
   const at = lying(heading);
   const shadow = (l: number, b: number) => poly(c, '#1f1a1240', ...[at(-l, -b), at(l, -b), at(l, b), at(-l, b)].flat());
   if (kind === 'tank') {
@@ -288,9 +276,8 @@ function paintEngine(c: Brush, kind: Unit['kind'], arms: Arms, hue: number, head
   }
 }
 
-export function engine(kind: Unit['kind'], arms: Arms, hue: number, heading: number, frame: number): Sprite {
-  const h = Math.round(hue);
-  return sprite(`engine:${kind}:${arms}:${h}:${heading}:${frame}`, 64, 80, 32, 64, (c) => paintEngine(c, kind, arms, h, heading, frame));
+export function engine(kind: Unit['kind'], arms: Arms, dye: Dye, heading: number, frame: number): Sprite {
+  return sprite(`engine:${kind}:${arms}:${dye}:${heading}:${frame}`, 64, 80, 32, 64, (c) => paintEngine(c, kind, arms, dye, heading, frame));
 }
 
 /** Someone leaving, with what they could carry. */
@@ -329,10 +316,9 @@ export function loadedCar(heading: number, paint: number): Sprite {
 }
 
 /** A ruler there in person: mounted in a gold cloak under their own standard, or in an open car. */
-export function chief(arms: Arms, hue: number, heading: number, frame: number): Sprite {
-  const h = Math.round(hue);
-  return sprite(`chief:${arms}:${h}:${heading}:${frame}`, 64, 80, 32, 60, (c) => {
-    const { coat, dark, light } = colours(h);
+export function chief(arms: Arms, dye: Dye, heading: number, frame: number): Sprite {
+  return sprite(`chief:${arms}:${dye}:${heading}:${frame}`, 64, 80, 32, 60, (c) => {
+    const { coat, dark, light } = colours(dye);
     const at = lying(heading);
     const gold = '#f0c64a';
     const standard = (t: number, from: number) => {
@@ -378,14 +364,13 @@ export function chief(arms: Arms, hue: number, heading: number, frame: number): 
   });
 }
 
-export function fixture(f: Fixture, arms: Arms, hue: number): Sprite {
-  const { coat, dark, light } = colours(hue);
-  const h = Math.round(hue);
+export function fixture(f: Fixture, arms: Arms, dye: Dye): Sprite {
+  const { coat, dark, light } = colours(dye);
   const modern = arms === 'rifle' || arms === 'motor' || arms === 'drone';
   const variant = f.key % 4;
   switch (f.kind) {
     case 'tent':
-      return sprite(`tent:${arms}:${h}:${variant}`, 48, 40, 24, 30, (c) => {
+      return sprite(`tent:${arms}:${dye}:${variant}`, 48, 40, 24, 30, (c) => {
         const cloth = arms === 'drone' ? ['#dfe6ea', '#b4c0c8', '#f4f8f9'] : modern ? ['#8a8a62', '#6c6d4c', '#a3a374'] : ['#e6d9b8', '#b9a885', '#f6ecd0'];
         oval(c, '#241d1240', 3, 0, 18, 7);
         if (arms === 'drone') {
@@ -436,7 +421,7 @@ export function fixture(f: Fixture, arms: Arms, hue: number): Sprite {
         for (let i = 1; i < 7; i++) line(c, '#a88a5e', 1, -7 + i, 2 - i * 3.4, -1 + i, 2 - i * 3.4);
       });
     case 'wagon':
-      return sprite(`wagon:${h}:${f.heading}:${variant}`, 60, 52, 30, 36, (c) => {
+      return sprite(`wagon:${dye}:${f.heading}:${variant}`, 60, 52, 30, 36, (c) => {
         const at = lying(f.heading);
         const near = at(0, 1)[1] >= 0 ? 1 : -1;
         wheelAt(c, ...at(-6, -near * 5), 4);

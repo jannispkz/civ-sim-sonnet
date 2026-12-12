@@ -30,6 +30,7 @@ import { Series } from './series.ts';
 import type { Shared } from './share.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
+import { insets, PHONE } from './insets.ts';
 import type { Journey } from './journey.ts';
 import { SitBack } from './sitback.ts';
 import { Store } from './store.ts';
@@ -792,7 +793,7 @@ export class Session {
     const following = this.near.following;
     // A visit called off on the way leaves time as it was.
     if (this.held && !this.watching && !this.near.busy && !this.near.close) this.release();
-    const mark = `${following?.p.id ?? ''}:${this.near.busy}`;
+    const mark = `${following?.p.id ?? ''}:${this.near.busy}:${this.near.close}`;
     if (mark === this.nearMark) return;
     this.nearMark = mark;
     if (following && (this.selection || this.card || this.story)) {
@@ -1125,15 +1126,21 @@ export class Session {
 
   /** Tells the map which part of it the panels leave free, so that flights end in the open. */
   applyInsets(): void {
-    const camera = this.shell.camera;
-    const narrow = camera.width < 1100;
-    if (this.sitback?.on) {
-      // Nothing beside the map, what is told of the scene over its foot, and whoever is followed over its top.
-      camera.inset = { top: this.rooting.tale ? (narrow ? 214 : 110) : 56, bottom: narrow ? 190 : 176, left: 0, right: 0 };
-      return;
-    }
-    const beside = this.selection || this.card || this.story || this.near?.following || this.near?.busy;
-    camera.inset = { top: 56, bottom: 92, left: this.chronicleOpen && !narrow ? 350 : 0, right: beside && !narrow ? 372 : 0 };
+    const { camera } = this.shell;
+    const near = this.near;
+    const beside = Boolean(this.selection || this.card || this.story || near?.following || near?.busy);
+    camera.clear(
+      insets({
+        width: camera.width,
+        height: camera.height,
+        sitting: Boolean(this.sitback?.on),
+        chronicle: this.chronicleOpen,
+        // On the way to a place nobody is beside the map yet, unless someone is to be followed there.
+        beside: camera.width < PHONE ? Boolean(this.selection || this.card || this.story || near?.following || near?.meeting) : beside,
+        street: Boolean(near?.close || near?.busy),
+        followed: Boolean(this.rooting?.tale),
+      }),
+    );
   }
 
   /** Closes the topmost thing that is open. Returns whether there was one. */

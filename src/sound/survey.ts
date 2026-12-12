@@ -17,10 +17,18 @@ export interface Surveyed {
   readonly earth: Earth;
   readonly camera: Camera;
   readonly shown: WorldSnapshot;
-  /** The minute of the day the picture is drawn at. */
+  /** The minute of the day. */
   readonly minute: number;
+  /** The longitude where it is that time: the sun is further on to the east of it. Absent where it is that time everywhere. */
+  readonly meridian?: number;
   /** The weather of a cell on the day on show. */
   sky(cell: number): Weather;
+}
+
+/** The minute of the day at one longitude when it is `minute` at another: the sun takes four minutes to a degree. */
+export function hourAt(minute: number, from: number, to: number): number {
+  const east = ((((to - from + 180) % 360) + 360) % 360) - 180;
+  return (((minute + east * 4) % 1440) + 1440) % 1440;
 }
 
 const COLUMNS = 9;
@@ -81,7 +89,7 @@ function passing(routes: readonly Route[], lon: number, lat: number, reach: numb
 const engined = new WeakMap<readonly Route[], boolean>();
 
 export function survey(source: Surveyed, view: Pick<View, 'width' | 'height' | 'focus'>): Aloft {
-  const { earth, camera, shown, minute } = source;
+  const { earth, camera, shown, meridian } = source;
   const cells = shown.cells;
   const out: Aloft = { ...NOTHING };
 
@@ -106,6 +114,7 @@ export function survey(source: Surveyed, view: Pick<View, 'width' | 'height' | '
       // Every other point looks at the sky: enough to tell how much of the view it is raining on.
       if ((row + column) % 2 === 0) {
         const weather = source.sky(cell);
+        const minute = meridian === undefined ? source.minute : hourAt(source.minute, meridian, world[0]);
         season = weather.season;
         skies += w;
         if (weather.sky === 'Rain') rain.add(w, at.pan);

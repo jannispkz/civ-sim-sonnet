@@ -111,7 +111,7 @@ function picture(ground: Ground, s: Sorrow, medicine: boolean): Sprite {
   const style = ground.style;
   const variant = s.key % 36;
   const left = Math.cos((s.heading * Math.PI) / 4) - Math.sin((s.heading * Math.PI) / 4) < 0;
-  const dress = `${style.accent}:${style.family}:${ground.modern}:${medicine}`;
+  const dress = `${style.accent}:${style.look}:${ground.modern}:${medicine}`;
   const kept = (id: string, paint: (c: Brush) => void) => sprite(`ordeal:${id}:${dress}`, 44, 40, 22, 28, paint);
   switch (s.kind) {
     case 'leaving':

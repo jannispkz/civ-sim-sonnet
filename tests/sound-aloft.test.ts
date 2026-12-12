@@ -10,7 +10,7 @@ import { Ear, type Listening } from '../src/sound/listen.ts';
 import { soundscape, type View } from '../src/sound/mix.ts';
 import { personSounds } from '../src/sound/person.ts';
 import type { Scape } from '../src/sound/scape.ts';
-import { survey } from '../src/sound/survey.ts';
+import { hourAt, survey } from '../src/sound/survey.ts';
 import { conditions, type Weather } from '../src/street/place.ts';
 import { position } from '../src/street/day.ts';
 import { examplePlace } from '../src/street/examples.ts';
@@ -336,6 +336,57 @@ describe('the ear', () => {
     expect(strength(soundscape(globe), 'altitude')).toBeGreaterThan(0.2);
     camera.view = { lon: 0, lat: 20, scale: 20000 };
     expect(ear.view(listening(camera), 21000).aloft).toBeNull();
+  });
+
+  /** A summer sky everywhere, with the sun up from five to eight. */
+  const above = (camera: Camera, minute: number, close: boolean, layer?: Listening['layer']): Listening => {
+    const source = listening(camera);
+    return { ...source, layer, near: { ...source.near, minute, close, skyAt: () => MILD } as unknown as Listening['near'] };
+  };
+
+  test('night falls above the streets too', () => {
+    const ear = new Ear();
+    const camera = cameraAt('france', 20000);
+    ear.view(above(camera, 1380, true), 0);
+    // Up and away from a dark street: it is still night, though towns seen from above are drawn by day.
+    camera.view = { ...camera.view, scale: COUNTRY };
+    const night = ear.view(above(camera, 480, false), 70);
+    expect(night.aloft!.day).toBe(0);
+    expect(strength(soundscape(night), 'crickets')).toBeGreaterThan(0.1);
+    expect(strength(soundscape(night), 'songbird')).toBe(0);
+    // A minute goes by each second, so by ten the sun is up, and after another fifteen hours it is dark again.
+    let now = 70;
+    const wait = (seconds: number) => {
+      let view = night;
+      for (const end = now + seconds * 1000; now < end; now += 1000) view = ear.view(above(camera, 480, false), now);
+      return view;
+    };
+    expect(wait(11 * 60).aloft!.day).toBeCloseTo(1, 6);
+    expect(wait(15 * 60).aloft!.day).toBeCloseTo(0, 6);
+  });
+
+  test('it is another hour on the other side of the Earth', () => {
+    expect(hourAt(720, 0, 90)).toBe(1080);
+    expect(hourAt(720, 0, -90)).toBe(360);
+    expect(hourAt(60, 170, -170)).toBe(140);
+    const ear = new Ear();
+    const camera = cameraAt('france', COUNTRY);
+    expect(ear.view(above(camera, 720, false), 0).aloft!.day).toBe(1);
+    // Noon in France is night in Australia.
+    camera.view = { lon: 145, lat: -24, scale: COUNTRY };
+    let view = ear.view(above(camera, 720, false), 70);
+    for (let t = 570; t < 8000; t += 500) view = ear.view(above(camera, 720, false), t);
+    expect(view.aloft!.day).toBeLessThan(0.01);
+    // Back at the height where towns are drawn, by day, it sounds as it looks.
+    camera.view = { lon: 145, lat: -24, scale: 4000 };
+    for (let t = 8000; t < 16000; t += 500) view = ear.view(above(camera, 720, false), t);
+    expect(view.aloft!.day).toBeGreaterThan(0.99);
+  });
+
+  test('the map of lights after dark sounds like the dark', () => {
+    const camera = cameraAt('france', COUNTRY);
+    expect(new Ear().view(above(camera, 720, false, 'natural'), 0).aloft!.day).toBe(1);
+    expect(new Ear().view(above(camera, 720, false, 'night'), 0).aloft!.day).toBe(0);
   });
 });
 

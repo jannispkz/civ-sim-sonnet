@@ -140,6 +140,12 @@ minute to ten years each second). History waits while those controls are in char
 old pace when you zoom out. Dragging goes from town to town through open country. Dragging the
 timeline into the past brings the view back up to the map, which is all that is kept of the past.
 
+Houses follow the land they stand on: its climate and rain, the timber, stone and clay at hand, and
+what its people know how to build. Dry river lands have mud brick and flat roofs, wet ones thatch,
+reed and stilts, cold woods logs, and the north gets its beams and plaster only in its middle ages.
+Peoples who are kin share colours and trim, not houses. The great house of a faith is of its own
+region, age and kind of faith as well. A town keeps its looks until its craft changes.
+
 Looking never changes history: where you point the camera cannot decide who lives or dies.
 Acting does, and says so (see the next section).
 
@@ -279,6 +285,8 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
   trains and aircraft where there are such, and far drums or guns, a tolling or a dry wind where
   there is war, plague or famine. Over a whole region and out at the globe it grows thinner and
   quieter.
+  Night falls there too: an hour later for every fifteen degrees you go east, and always on the map
+  of lights after dark.
 - Paused, nobody walks or works. While the years race, nobody is followed by ear.
 - Each god power has a sound of its own.
 
