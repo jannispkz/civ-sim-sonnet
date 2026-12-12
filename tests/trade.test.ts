@@ -58,7 +58,7 @@ describe('where goods come from', () => {
   test('each is where it was in history, and not where it was not', () => {
     for (const [good, lon, lat] of [
       ['tin', -5, 50.3], ['amber', 20.5, 54.8], ['obsidian', 34.5, 38.3], ['spices', 127.5, 0], ['spices', 76, 10],
-      ['incense', 52, 17], ['silk', 119, 31], ['tea', 118, 28], ['coffee', 37, 7.5], ['cotton', 70, 28], ['furs', 100, 62], ['horses', 65, 48],
+      ['incense', 48, 14], ['silk', 119, 31], ['tea', 118, 28], ['coffee', 37, 7.5], ['cotton', 70, 28], ['furs', 100, 62], ['horses', 65, 48],
       ['oil', 49, 28], ['rubber', -60, -4], ['silver', -65.7, -19.6],
     ] as const) expect(`${good} ${near(good, lon, lat)}`).toBe(`${good} true`);
     expect(near('tin', 31, 28)).toBe(false);

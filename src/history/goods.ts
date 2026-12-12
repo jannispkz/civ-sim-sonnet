@@ -52,6 +52,8 @@ export interface GoodDef {
   bulk: number;
   /** Share of what people have over, after bread and a roof, that goes on it where it costs no more than at home. */
   share: number;
+  /** Dollars a year that go on it per person before people begin to have enough. Nobody spends more than twice that. Absent for what they never have enough of. */
+  enough?: number;
   /** The ore it is dug from. */
   ore?: Resource;
   /** Where it grows wild, or where its craft was first worked out. */
@@ -66,31 +68,31 @@ export interface GoodDef {
 const def = (good: Good, get: number[], want: number, bulk: number, share: number, rest: Partial<GoodDef> = {}): GoodDef => ({ good, get, want, until: -1, bulk, share, ...rest });
 
 export const GOOD_DEFS: GoodDef[] = [
-  def('salt', [], T.farming, 0.3, 0.02, { ore: 'salt' }),
+  def('salt', [], T.farming, 0.3, 0.02, { enough: 8, ore: 'salt' }),
   def('obsidian', [], -1, 0.09, 0.02, { until: T.bronze, home: [[34.6, 38.3, 1.2, 0.8], [42.3, 38.6, 1.4, 0.9], [24.4, 36.7, 0.6, 0.4], [14.95, 38.5, 0.6, 0.4], [8.7, 39.8, 0.6, 0.5], [21.5, 48.3, 0.8, 0.5], [-98.6, 20.1, 0.9, 0.7], [-90.2, 14.8, 1, 0.6], [-110.6, 44.8, 1, 0.8], [-121.3, 43.7, 1, 0.8], [36.2, -0.8, 1, 1], [138.3, 36.1, 0.8, 0.6], [143.3, 43.8, 1, 0.7], [150.1, -5.4, 1, 0.6], [-72.3, -15.4, 1.2, 0.8], [-19, 64, 1.5, 0.8]] }),
-  def('copper', [T.copper], T.copper, 0.1, 0.02, { ore: 'copper' }),
+  def('copper', [T.copper], T.copper, 0.1, 0.02, { enough: 40, ore: 'copper' }),
   // Cassiterite is worth digging only to those who smelt.
-  def('tin', [T.copper], T.copper, 0.05, 0.012, { ore: 'tin' }),
-  def('iron', [T.iron], T.iron, 0.25, 0.025, { ore: 'iron' }),
-  def('silver', [T.copper, T.masonry], T.masonry, 0.02, 0.025, { ore: 'silver' }),
-  def('gold', [T.copper], T.copper, 0.015, 0.018, { ore: 'gold' }),
-  def('amber', [], T.pottery, 0.03, 0.005, { home: [[20.5, 54.9, 1.8, 0.8], [96.7, 26.3, 1, 0.8]] }),
-  def('furs', [], T.weaving, 0.04, 0.012),
-  def('horses', [T.riding], T.riding, 0.06, 0.02, { until: T.automobile }),
-  def('ivory', [], T.masonry, 0.05, 0.006, { home: [[15, 0, 20, 13], [32, -5, 10, 20], [77, 12, 4, 5], [101, 15, 6, 6]] }),
-  def('incense', [T.herding], T.masonry, 0.05, 0.009, { home: [[54, 17.3, 2, 0.9], [48.5, 15.3, 2.5, 1.2], [47.5, 10.2, 3.5, 1.4]] }),
-  def('silk', [T.weaving, T.bronze], T.iron, 0.035, 0.03, { home: [[114, 33.5, 5, 4], [119.5, 31, 2.5, 3], [105, 30.3, 2.5, 1.8]], carried: 5000 }),
-  def('spices', [T.farming, T.boats], T.mathematics, 0.05, 0.026, { home: [[76, 11, 1.8, 3], [80.6, 7, 1.2, 1.4], [127.7, -0.8, 1.6, 2], [129.5, -4, 2.2, 1.2], [102, -1, 4, 4]], carried: 9000 }),
-  def('cotton', [T.weaving], T.weaving, 0.08, 0.03, { home: [[69.5, 28, 3.5, 4], [34, 16, 2.5, 2.5], [-89.5, 20.3, 1.6, 1.2], [-79.5, -7, 1.8, 4]], carried: 1500 }),
-  def('sugar', [T.farming, T.iron, T.coinage], T.iron, 0.12, 0.024, { home: [[83, 26, 6, 2]], carried: 1800 }),
-  def('tea', [T.farming, T.iron], T.paper, 0.05, 0.014, { home: [[102.5, 26, 3, 5], [105, 30, 2.5, 1.5], [96.5, 25.5, 1.5, 1.5]], carried: 5000 }),
-  def('coffee', [T.farming, T.iron, T.paper], T.printing, 0.06, 0.016, { home: [[36.3, 7.4, 1.6, 1.4], [44, 14.6, 0.9, 1.3]], carried: 3500 }),
-  def('porcelain', [T.pottery, T.iron, T.paper], T.iron, 0.12, 0.014, { home: [[117.2, 29.4, 1.8, 1.4], [114.5, 35.5, 1.8, 1.5], [118.3, 25.5, 1.2, 1.2]], carried: 4500 }),
-  def('coal', [T.iron], T.steam, 0.6, 0.05, { ore: 'coal' }),
+  def('tin', [T.copper], T.copper, 0.05, 0.012, { enough: 8, ore: 'tin' }),
+  def('iron', [T.iron], T.iron, 0.25, 0.025, { enough: 50, ore: 'iron' }),
+  def('silver', [T.copper, T.masonry], T.masonry, 0.02, 0.025, { enough: 14, ore: 'silver' }),
+  def('gold', [T.copper], T.copper, 0.015, 0.018, { enough: 16, ore: 'gold' }),
+  def('amber', [], T.pottery, 0.03, 0.005, { enough: 3, home: [[20.5, 54.9, 1.8, 0.8], [96.7, 26.3, 1, 0.8]] }),
+  def('furs', [], T.weaving, 0.04, 0.012, { enough: 8 }),
+  def('horses', [T.riding], T.riding, 0.06, 0.02, { enough: 25, until: T.automobile }),
+  def('ivory', [], T.masonry, 0.05, 0.006, { enough: 3, home: [[15, 0, 20, 13], [32, -5, 10, 20], [77, 12, 4, 5], [101, 15, 6, 6]] }),
+  def('incense', [], T.masonry, 0.05, 0.009, { enough: 5, home: [[54, 17.3, 2, 0.9], [48.5, 15.3, 2.5, 1.2], [47.5, 10.2, 3.5, 1.4]] }),
+  def('silk', [T.weaving, T.bronze], T.iron, 0.035, 0.03, { enough: 14, home: [[114, 33.5, 5, 4], [119.5, 31, 2.5, 3], [105, 30.3, 2.5, 1.8]], carried: 5000 }),
+  def('spices', [T.farming, T.boats], T.mathematics, 0.05, 0.026, { enough: 12, home: [[76, 11, 1.8, 3], [80.6, 7, 1.2, 1.4], [127.7, -0.8, 1.6, 2], [129.5, -4, 2.2, 1.2], [102, -1, 4, 4]], carried: 40000 }),
+  def('cotton', [T.weaving], T.weaving, 0.08, 0.03, { enough: 40, home: [[69.5, 28, 3.5, 4], [34, 16, 2.5, 2.5], [-89.5, 20.3, 1.6, 1.2], [-79.5, -7, 1.8, 4]], carried: 1500 }),
+  def('sugar', [T.farming, T.iron, T.coinage], T.iron, 0.12, 0.024, { enough: 25, home: [[83, 26, 6, 2]], carried: 1800 }),
+  def('tea', [T.farming, T.iron], T.paper, 0.05, 0.014, { enough: 10, home: [[102.5, 26, 3, 5], [105, 30, 2.5, 1.5], [96.5, 25.5, 1.5, 1.5]], carried: 5000 }),
+  def('coffee', [T.farming, T.iron, T.paper], T.printing, 0.06, 0.016, { enough: 14, home: [[36.3, 7.4, 1.6, 1.4], [44, 14.6, 0.9, 1.3]], carried: 3500 }),
+  def('porcelain', [T.pottery, T.iron, T.paper], T.iron, 0.12, 0.014, { enough: 10, home: [[117.2, 29.4, 1.8, 1.4], [114.5, 35.5, 1.8, 1.5], [118.3, 25.5, 1.2, 1.2]], carried: 4500 }),
+  def('coal', [T.iron], T.steam, 0.6, 0.05, { enough: 180, ore: 'coal' }),
   def('oil', [T.oil], T.oil, 0.4, 0.09, { ore: 'oil' }),
-  def('rubber', [T.science], T.factories, 0.08, 0.012, { home: [[-61, -4, 8, 5]], carried: 700 }),
+  def('rubber', [T.science], T.factories, 0.08, 0.012, { enough: 25, home: [[-61, -4, 8, 5]], carried: 700 }),
   def('machines', [T.factories], T.steam, 0.05, 0.16),
-  def('chips', [T.computing], T.computing, 0.004, 0.08),
+  def('chips', [T.computing], T.computing, 0.004, 0.05),
 ];
 GOOD_DEFS.forEach((d, i) => {
   if (GOODS[i] !== d.good) throw new Error(`goods out of order at ${d.good}`);
@@ -151,7 +153,7 @@ export function lodesOf(w: World): Lodes {
     grows('spices', cold > 20 && rain > 1500);
     grows('cotton', fertile && warm > 23 && cold > 0 && (rain > 450 || wet) && rain < 1800);
     grows('sugar', cold > 13 && (rain > 1100 || (wet && fertile)));
-    grows('tea', cold > 3 && cold < 22 && rain > 1100 && (geo.pRugged[p] > 0.1 || high > 250));
+    grows('tea', cold > 3 && cold < 22 && warm > 18 && rain > 1100 && (geo.pRugged[p] > 0.1 || high > 250));
     grows('coffee', cold > 12 && cold < 24 && rain > 900 && high > 350);
     grows('porcelain', fertile && geo.pRugged[p] > 0.06 && w.fixed(SALT_CLAY, p) < 0.12);
     grows('rubber', cold > 21 && rain > 1800);
@@ -175,6 +177,8 @@ export function yieldOf(w: World, p: number, good: number): number {
   const ind = w.ind[p];
   if (good === G.machines) return 4 * hands * ind * ind;
   if (good === G.chips) return 6 * hands * ramp(ind, 0.55, 0.95);
+  // A few people of the desert tap all the trees there are.
+  if (good === G.incense) return 25 * hands;
   return hands * (1 + 3 * ind);
 }
 
@@ -186,7 +190,7 @@ export function industryOf(w: World, p: number): number {
   const ind = w.ind[p];
   if (ind <= 0.3) return 0;
   const ahead = w.income[p] / w.s.stats.income;
-  return (ahead > 1.5 ? 1 << G.machines : 0) | (ind > 0.55 && ahead > 1.8 && w.fixed(SALT_CLAY, w.owner[p], 7) > 0.45 ? 1 << G.chips : 0);
+  return (ahead > 1.5 ? 1 << G.machines : 0) | (ind > 0.55 && ahead > 1.8 && w.fixed(SALT_CLAY, p, 7) < 0.2 ? 1 << G.chips : 0);
 }
 
 /** Whether a province keeps horses to sell: it has the herds and the open grass. */

@@ -387,6 +387,9 @@ function largestNear(w: World, p: number, size: Float32Array, haul: Float32Array
 
 const BULK = Float64Array.from(GOOD_DEFS, (d) => d.bulk);
 const SHARE = Float64Array.from(GOOD_DEFS, (d) => d.share);
+const ENOUGH = Float64Array.from(GOOD_DEFS, (d) => d.enough ?? Infinity);
+/** How much of what people with enough of the old goods do not spend on them goes on things made in factories. The rest they spend at home. */
+const ON_MACHINES = 0.5;
 const wants = { lo: -1, hi: -1, mask: 0 };
 
 /** Adds one province to the country of its mart. */
@@ -402,10 +405,17 @@ function country(w: World, p: number, m: number, M: number, offers: number, dist
     wants.hi = w.useHi[p];
     wants.mask = wantedBy(wants.lo, wants.hi);
   }
+  let kept = 0;
   for (let left = wants.mask; left; left &= left - 1) {
     const g = 31 - Math.clz32(left & -left);
-    wealth[g * M + m] += spare * SHARE[g];
+    const would = spare * SHARE[g];
+    const enough = pop * ENOUGH[g];
+    // Somebody ten times as rich does not eat ten times the pepper.
+    const spends = would <= enough ? would : enough * (2 - enough / would);
+    wealth[g * M + m] += spends;
+    kept += would - spends;
   }
+  if ((wants.mask >>> G.machines) & 1) wealth[G.machines * M + m] += kept * ON_MACHINES;
   for (let left = offers; left; left &= left - 1) {
     const g = 31 - Math.clz32(left & -left);
     const at = g * M + m;

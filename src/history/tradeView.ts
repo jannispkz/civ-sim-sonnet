@@ -4,7 +4,7 @@
  */
 import { GOODS, GOOD_COUNT, goodsIn, type Flow, type Lane, type Origin, type Purse, type Source, type StraitId, type TradeInfo, type WorldTrade } from '../shared/goods.ts';
 import { EdgeKind } from './geo.ts';
-import { yieldOf } from './goods.ts';
+import { wantedBy, yieldOf } from './goods.ts';
 import { LIVES_BY, crownOf } from './straits.ts';
 import { tradeOf, type Reckoning } from './trade.ts';
 import type { Polity, World } from './world.ts';
@@ -236,7 +236,8 @@ export function placeTrade(w: World, p: number): TradeInfo | undefined {
   const pol = w.polity(w.owner[p]);
   const m = r.mart[p];
   const money = purseOf(w, pol);
-  const sold = goodsIn(w.sold[p]);
+  // Things nobody here has a use for, or no longer, lie on no stall.
+  const sold = goodsIn(w.sold[p] & wantedBy(w.useLo[p], w.useHi[p]));
   if (m < 0) return { sells: [], buys: [], passing: 0, share: 0, sold, money };
   const { M } = r;
   const part = Math.min(1, (w.pPop[p] * w.income[p]) / Math.max(1, r.earned[m]));

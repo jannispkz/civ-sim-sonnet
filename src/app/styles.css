@@ -1679,9 +1679,14 @@ kbd {
 .goods .swatch {
   width: 9px;
   height: 9px;
+  /* Coal is as dark as the panel. */
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.28);
 }
 .goods-worth {
   margin-left: auto;
+}
+.legend-trade .key i.line {
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.28);
 }
 .legend-trade {
   display: flex;
