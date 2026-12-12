@@ -15,7 +15,7 @@ import { CARRIED, GOOD_DEFS, ORE_GOODS, ableTo, breedsHorses, industryOf, lodesO
 import { Heap } from './heap.ts';
 import { clamp, ramp } from './math.ts';
 import { coinage, easeOf, partnersOf } from './money.ts';
-import { LIVES_BY, crownOf, gatesOf, straits } from './straits.ts';
+import { LIVES_BY, crownOf, firstStraits, gatesOf, straits } from './straits.ts';
 import { T } from './techs.ts';
 import type { World } from './world.ts';
 
@@ -521,7 +521,7 @@ export function tradeOf(w: World): Reckoning | undefined {
 /** One step of trade: the straits are watched all the time, the rest is reckoned now and then. */
 export function trade(w: World, dt: number): void {
   const s = w.s;
-  s.straits ??= STRAITS.map((id) => ({ id, holder: 0, trade: 0, users: [] }));
+  s.straits ??= firstStraits(w);
   const t = (s.trade ??= { step: -1, at: -Infinity, total: 0, mines: {}, far: {} });
   if (straits(w, dt, t.total)) t.stale = true;
   const since = s.year - t.at;

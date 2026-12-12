@@ -151,6 +151,21 @@ export interface Strait {
   dug?: number;
 }
 
+/** The straits before anybody has looked at them. In a world from before trade was kept, canals it has long had the works for are there already. */
+export function firstStraits(w: World): Strait[] {
+  return STRAITS.map((id) => {
+    const strait: Strait = { id, holder: 0, trade: 0, users: [] };
+    if ((id === 'suez' || id === 'panama') && knowsHow(w, id, 40)) strait.dug = w.s.year;
+    return strait;
+  });
+}
+
+/** Whether the arts a canal takes have been known for so many years. */
+function knowsHow(w: World, id: 'suez' | 'panama', years: number): boolean {
+  const needs = id === 'suez' ? [T.railways] : [T.railways, T['germ-theory'], T.electricity];
+  return needs.every((tech) => w.s.techFirst[tech] !== null && w.s.year >= w.s.techFirst[tech]! + years);
+}
+
 /** A colony's shore is its mother country's. */
 export function crownOf(w: World, id: number): Polity | undefined {
   const pol = w.polity(id);
@@ -264,8 +279,7 @@ export function straits(w: World, dt: number, worldTrade: number): boolean {
 /** Whether a canal is finished this step: the Suez of the railway age, the Panama of an age that knows where fever comes from and has power to lift ships. */
 function digs(w: World, id: 'suez' | 'panama', holder: Polity | undefined, shores: number[], dt: number): boolean {
   const s = w.s;
-  const needs = id === 'suez' ? [T.railways] : [T.railways, T['germ-theory'], T.electricity];
-  if (needs.some((tech) => s.techFirst[tech] === null || s.year < s.techFirst[tech]! + 15)) return false;
+  if (!knowsHow(w, id, 15)) return false;
   // Nobody digs through a battlefield. The engineers may come from abroad.
   if (!holder || holder.stability < 0.25 || w.pPop[shores[0]] < 1 || w.warUntil[shores[0]] > s.year) return false;
   return w.roll(SALT_DIG, STRAITS.indexOf(id)) < dt / 12;

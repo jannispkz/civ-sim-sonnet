@@ -257,6 +257,19 @@ describe('a world that trades', () => {
     expect(other.hash()).toBe(copy.hash());
   }, 60_000);
 
+  test('another world reckoned in between leaves no trace', () => {
+    const before = createEngine(earth, 'hearth', engine.save());
+    for (let i = 0; i < 12; i++) before.step();
+    // A world where every state there ever was pays with numbers in machines, and all are at war.
+    const other = createEngine(earth, 'hearth', engine.save()).world;
+    for (const pol of other.s.polities) pol.money = { kind: 'electronic', since: 0, worth: 1, used: 1, silver: 1, prices: 1 };
+    other.s.alive = other.s.polities.map((pol) => pol.id);
+    reckon(other);
+    const after = createEngine(earth, 'hearth', engine.save());
+    for (let i = 0; i < 12; i++) after.step();
+    expect(after.hash()).toBe(before.hash());
+  }, 60_000);
+
   test('a world from before there was trade plays on, and begins to trade', () => {
     const old = createEngine(earth, 'hearth', engine.save());
     const s = old.world.s;
