@@ -2,6 +2,7 @@ import { paintGood, paintQuay, wares } from './goods.ts';
 import { Biome } from '../shared/earth.ts';
 import { mix, roll } from '../shared/rng.ts';
 import { block, type Brush, gable, line, openings, oval, pane, poly, rect, top } from './draw.ts';
+import { elderOf } from './elder.ts';
 import { eraOf } from './family.ts';
 import { arcology, biodome, farmTower, fusion, maglevSpan, pad, platform, scrubber, seawall } from './future.ts';
 import { type Age, house, modern, shack, tentPitch, villaGarden } from './houses.ts';
@@ -279,7 +280,7 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   if (k === 'seawall') return seawall(c, style, p.to!.u, p.to!.v, p.label === 'gate');
   const scale = SCALE[k];
   if (scale) c.scale(scale, scale);
-  if (k === 'landmark') return landmark(c, style, g.landmark, p);
+  if (k === 'landmark') return landmark(c, style, g.landmark, p, elderOf(g.earth, g.place.cell, g.layout.key), weather);
   if (k === 'temple' || k === 'shrine') return sacred(c, style, g.place.faith, k);
   if (k === 'civic') return civic(c, style);
   if (k === 'hall' || k === 'palace') return seat(c, style, k === 'palace');
@@ -445,9 +446,13 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     rect(c, '#eee1bc', -3, -h - 2, 4, 4);
     rect(c, '#475751', -1, -h - 2, 1, 2);
   } else if (k === 'hospital') {
-    rect(c, '#f2e7ca', -9, -h + 1, 6, 6);
-    rect(c, '#a35349', -7, -h + 2, 2, 4);
-    rect(c, '#a35349', -8, -h + 3, 4, 2);
+    // A white bed on a blue board: a sign that belongs to no faith and no society.
+    rect(c, '#e9edea', -11, -h - 1, 11, 8);
+    rect(c, '#35618a', -10, -h, 9, 6);
+    rect(c, '#f4f6f2', -9, -h + 1, 1, 4);
+    rect(c, '#f4f6f2', -9, -h + 3, 7, 1);
+    rect(c, '#f4f6f2', -3, -h + 3, 1, 2);
+    rect(c, '#f4f6f2', -7, -h + 2, 2, 1);
   } else {
     if (style.family !== 'flat') gable(c, w, d, h, 6 * style.pitch, style.roof, wall.top);
     rect(c, '#81765c', 6, -16, 1, 12);
