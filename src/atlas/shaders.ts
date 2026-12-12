@@ -68,12 +68,14 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
+/** The ground laid over the screen. uEdge is the middle of its last painted pixel: past it is what an older, sharper painting left behind. */
 export const BLIT_FRAGMENT = `${HEAD}
 uniform sampler2D uImage;
+uniform vec2 uEdge;
 in vec2 vUv;
 out vec4 outColor;
 void main() {
-  outColor = vec4(texture(uImage, vUv).rgb, 1.0);
+  outColor = vec4(texture(uImage, min(vUv, uEdge)).rgb, 1.0);
 }`;
 
 /** A picture drawn on a 2D canvas, laid over the map. Its first row is the top of the screen. */
@@ -250,18 +252,25 @@ void main() {
   float lon = mod(uCenter.x + dLon + 180.0, 360.0) - 180.0;
   vec2 uv = vec2((lon + 180.0) / 360.0, (90.0 - lat) / 180.0);
   vec2 q = vec2(lon, lat);
+  // How far the place moves from one pixel to the next, taken before the longitude is wrapped:
+  // after it, the step over the date line is the whole world, and the smallest mipmap drew a crack there.
+  vec2 run = vec2(uCenter.x + dLon, lat);
+  vec2 qx = dFdx(run);
+  vec2 qy = dFdy(run);
+  vec2 ux = qx * vec2(1.0 / 360.0, -1.0 / 180.0);
+  vec2 uy = qy * vec2(1.0 / 360.0, -1.0 / 180.0);
   float cellPx = 0.25 * uPx;
   bool night = uLayer == NIGHT;
 
   // Noise at three sizes. Mipmaps let each one fade to nothing when it would be finer than a pixel.
-  vec4 broad = texture(uNoise, q / 6.0);
-  vec4 middle = texture(uNoise, q / 1.2);
-  vec4 fine = texture(uNoise, q / 0.15 + 0.37);
+  vec4 broad = textureGrad(uNoise, q / 6.0, qx / 6.0, qy / 6.0);
+  vec4 middle = textureGrad(uNoise, q / 1.2, qx / 1.2, qy / 1.2);
+  vec4 fine = textureGrad(uNoise, q / 0.15 + 0.37, qx / 0.15, qy / 0.15);
   float midFade = smoothstep(2.0, 12.0, cellPx);
   float fineFade = smoothstep(30.0, 120.0, cellPx);
 
   // Coast: the drawn outline of the land, made ragged close up so that it never turns into a blur.
-  vec2 mask = texture(uMask, uv).rg;
+  vec2 mask = textureGrad(uMask, uv, ux, uy).rg;
   float nearCoast = 4.0 * mask.r * (1.0 - mask.r);
   float cover = mask.r + ((middle.b - 0.5) * 0.5 * midFade + (fine.b - 0.5) * 0.35 * fineFade) * nearCoast;
   float soft = max(fwidth(cover) * 0.8, 0.0005);
@@ -276,7 +285,7 @@ void main() {
   vec2 at = uv + wobble / GRID;
   vec4 terrain = texture(uTerrain, uv);
   vec4 base = texture(uBase, at);
-  vec4 human = texture(uHuman, at);
+  vec4 human = textureGrad(uHuman, at, ux, uy);
 
   float shade = (terrain.r - 0.502) * 2.0;
   float rugged = terrain.a;

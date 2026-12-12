@@ -4,6 +4,7 @@ import { Shell } from './session.ts';
 import { workerCodec } from './squeeze.ts';
 import { openVault } from './storage.ts';
 import './styles.css';
+import { sharedIn } from './share.ts';
 import { secondsAt, yearAtSeconds } from './timeline.ts';
 import { loadEarth } from './wiring.ts';
 
@@ -12,6 +13,8 @@ root.innerHTML = '<p class="loading">Drawing the Earth</p>';
 const earth = await loadEarth();
 const codec = workerCodec();
 const shell = new Shell(earth, openVault(codec), undefined, codec);
+// A link someone was sent (see `share.ts`): the start screen offers its world.
+shell.invited = sharedIn(location.search);
 root.textContent = '';
 render(<App shell={shell} />, root);
 

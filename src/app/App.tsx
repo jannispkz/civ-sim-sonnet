@@ -12,6 +12,7 @@ import { NearBar, NearNews, NearPerson } from './Near.tsx';
 import { OtherwiseSheet } from './Otherwise.tsx';
 import { PowerBar } from './Powers.tsx';
 import { SidePanel } from './Panels.tsx';
+import { SoundControl } from './SoundControl.tsx';
 import { SpacePanel, SpaceView, TravelBar } from './Space.tsx';
 import { StartScreen, Today, Tour } from './Screens.tsx';
 import type { Session, Shell } from './session.ts';
@@ -224,10 +225,19 @@ export function App({ shell }: { shell: Shell }) {
   });
   const session = shell.session;
   return (
-    <div class="app">
+    <div class={session ? 'app' : 'app starting'}>
       <MapView shell={shell} />
       <Working shell={shell} />
-      {session ? <World key={session.id} session={session} shell={shell} /> : <StartScreen shell={shell} />}
+      {session ? (
+        <World key={session.id} session={session} shell={shell} />
+      ) : (
+        <>
+          <StartScreen shell={shell} />
+          <div class="start-tools panel">
+            <SoundControl sound={shell.sound} />
+          </div>
+        </>
+      )}
     </div>
   );
 }
