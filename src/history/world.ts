@@ -4,6 +4,7 @@
  * save exact: write the arrays and the object, read them back, and the future is the same.
  */
 import type { Earth } from '../shared/earth.ts';
+import { landName, riverName, situated } from '../shared/places.ts';
 import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import type { ActRecord, Battle, Breakup, Fall, Jolt, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service, Tie, League, Uprising } from '../shared/world.ts';
@@ -401,6 +402,8 @@ export class World {
   /** Where a province that knows farming but has no field yet would clear its first one; -1 otherwise. */
   bestCell: Int32Array;
   farmSince: Float32Array;
+  /** How far the customs of a place have been opened to industry by trade, schooling and example, 0 to 1, on top of what its people and state began with. */
+  opened: Float32Array;
   /** Years each wild plant has been gathered on each landmass, at `crop * 1024 + landmass`. */
   gathered: Float32Array;
   cityAt: Int32Array;
@@ -453,6 +456,7 @@ export class World {
     this.tfr = new Float32Array(P).fill(5.2);
     this.literacy = new Float32Array(P);
     this.ind = new Float32Array(P);
+    this.opened = new Float32Array(P);
     this.elec = new Float32Array(P);
     this.car = new Float32Array(P);
     this.phone = new Float32Array(P);
@@ -622,24 +626,22 @@ export class World {
 
   /** The real river, island or region a province lies in, with its article; empty if unnamed. */
   realName(p: number): string {
+    const { features, riverName: rivers, region } = this.earth;
     const cell = this.cellOfProvince(p);
-    const river = this.earth.features[this.earth.riverName[cell]];
-    if (river?.name && !river.name.includes('.')) return `the ${river.name.replace(/ \(.*\)$/, '')}`;
-    const region = this.earth.features[this.earth.region[cell]];
-    if (!region?.name || region.name.includes('.')) return '';
-    const name = region.name.replace(/^horn/, 'Horn');
-    const bare = region.kind === 'island' ? !/(Islands|Archipelago|Chain)$/.test(name) : !name.includes(' ') && !name.endsWith('s');
-    return bare || name.startsWith('the ') ? name : `the ${name}`;
+    return riverName(features[rivers[cell]]) || landName(features[region[cell]]);
   }
 
   /** " on the Nile" or " in Patagonia", to end a sentence with; empty if the place has no name. */
   whereabouts(p: number): string {
+    const { features, riverName: rivers, region } = this.earth;
     const cell = this.cellOfProvince(p);
-    const name = this.realName(p);
-    if (!name) return '';
-    const river = this.earth.features[this.earth.riverName[cell]];
-    const island = !river?.name && this.earth.features[this.earth.region[cell]]?.kind === 'island';
-    return `${river?.name || island ? ' on ' : ' in '}${name}`;
+    const at = situated(features[rivers[cell]], features[region[cell]]);
+    return at && ` ${at}`;
+  }
+
+  /** "Ubari on the Nile", or where there is no town only "the Nile", so that no place is named twice. */
+  placeAndCountry(p: number): string {
+    return this.cityOf(p) ? this.placeName(p) + this.whereabouts(p) : this.placeName(p);
   }
 
   log(kind: EventKind, importance: 1 | 2 | 3, text: string, cell: number, fork = false): boolean {

@@ -5,7 +5,7 @@
  */
 import { Biome } from '../shared/earth.ts';
 import { modern, since } from './future.ts';
-import { EdgeKind, SITES } from './geo.ts';
+import { EdgeKind, SITES, type Geo } from './geo.ts';
 import { pow, ramp } from './math.ts';
 import { CROP_YIELD, DRAFT_BEASTS, HERD_BEASTS, T, TECHS } from './techs.ts';
 import type { World } from './world.ts';
@@ -259,9 +259,10 @@ export function spreadFarming(w: World, dt: number): void {
         if (kind < 2 && since < 1e8) near = true;
         // Farmers also leapfrog: a few families move a valley on, upriver or along the coast,
         // once their own village is a couple of generations old.
-        // Longer passages by boat are rarer, but it was boats that took farming to many a far shore.
-        if (from >= 0 || w.pPop[p] < 20 || kind > EdgeKind.Coast || w.edgeDays[e] > 1e8 || year - since < HOP_AFTER || !fitsProvince(w, p, q)) continue;
-        const hop = (kind === EdgeKind.River ? 1 / 100 : 1 / 200) * pace[q] * sameSky(geo.edgeAlong[e], geo.pLat[p]) * thrive(w, q, geo.sites[p * SITES]);
+        // Boats took farming to many a far shore, the wider the water the more rarely.
+        if (from >= 0 || w.pPop[p] < 20 || kind > EdgeKind.Sail || w.edgeDays[e] > 1e8 || year - since < HOP_AFTER || !fitsProvince(w, p, q)) continue;
+        const site = geo.sites[p * SITES];
+        const hop = (kind === EdgeKind.River ? 1 / 100 : 1 / 200) * pace[q] * sameSky(geo.edgeAlong[e], geo.pLat[p]) * canoe(geo, p, e) * overWater(w, p, e) * wanting(geo, site) * thrive(w, q, site);
         if (w.roll(SALT_FRONT + 3, p, q) < dt * hop) from = q;
       }
       if (from >= 0) {
@@ -298,7 +299,7 @@ export function spreadFarming(w: World, dt: number): void {
         }
       }
       // The land is cleared at the pace of whoever is clearing it: the farmers next door.
-      if (teacher < 0 || w.roll(SALT_FRONT, l) >= startChance[pace[geo.prov[teacher]]] * (tropical ? 1 : along) * thrive(w, geo.prov[teacher], l)) continue;
+      if (teacher < 0 || w.roll(SALT_FRONT, l) >= startChance[pace[geo.prov[teacher]]] * (tropical ? 1 : along) * (mine ? 1 : wanting(geo, l)) * thrive(w, geo.prov[teacher], l)) continue;
       if (!mine) {
         if (!arrive(w, p, geo.prov[teacher], l)) continue;
         changed = true;
@@ -330,6 +331,46 @@ export function sameSky(along: number, lat: number): number {
   return lat > -23.5 && lat < 23.5 ? 1 : 0.08 + 0.92 * along;
 }
 
+/**
+ * How often farmers take seed, beasts and children over open water to another land, against a
+ * move along their own shore: the wider the water the more rarely, more readily under sail, and
+ * never over more than a few days of sea.
+ */
+export function overWater(w: World, p: number, e: number): number {
+  const geo = w.geo;
+  const q = geo.edgeTo[e];
+  if (geo.pLandmass[p] === geo.pLandmass[q]) return geo.edgeKind[e] > EdgeKind.Coast ? 0 : 1;
+  const km = geo.edgeKm[e];
+  return km > FAR_SHORE ? 0 : (w.uses(q, T.sail) ? 1.5 : 0.7) / (1 + km / 400);
+}
+
+/**
+ * Seed corn must be kept dry and sown in its season, but the roots, bananas and coconuts of the
+ * hot countries grow from a cutting in the bottom of a canoe at any time of the year: there
+ * whole island worlds were settled by boat, faster than any forest was cleared on foot.
+ */
+function canoe(geo: Geo, p: number, e: number): number {
+  const kind = geo.edgeKind[e];
+  const hot = Math.abs(geo.pLat[p]) < 23.5 && Math.abs(geo.pLat[geo.edgeTo[e]]) < 23.5;
+  return hot && (kind === EdgeKind.Coast || kind === EdgeKind.Sail) ? 4 : 1;
+}
+
+/** The widest water farmers cross with all they need, in km from harbour to harbour. */
+const FAR_SHORE = 640;
+
+/**
+ * How ready those who live off a piece of land are for fields. Where the woods and above all the
+ * shore feed people well the year round, they trade with farmers for many lifetimes and stay
+ * fishers: so it was around the Baltic, on the coasts of Japan and in the north west of America.
+ */
+export function wanting(geo: Geo, cell: number): number {
+  const wild = geo.forage[cell] / geo.area[cell];
+  return Math.min(1, LEAN / wild);
+}
+
+/** Foragers a square kilometre that plain inland forest feeds. */
+const LEAN = 0.07;
+
 /** The same for the eight neighbours of a cell, in the order of `Geo.near`: east, west, the two on the meridian, the diagonals. */
 const ALONG = [1, 1, 0.08, 0.08, 0.5, 0.5, 0.5, 0.5];
 
@@ -348,12 +389,31 @@ function thrive(w: World, from: number, cell: number): number {
 const startChance = new Float64Array(17);
 let pace = new Uint8Array(0);
 
+/**
+ * The crops that would grow in a province as they are bred by now. Rice is a plant of hot river
+ * marshes: before it will ripen in a shorter summer it has to be bred for it, field by field
+ * towards the north, and that took farmers four thousand years.
+ */
+export function cropsFor(w: World, p: number): number {
+  const ok = w.geo.pCropOk[p];
+  if (!(ok & RICE) || w.geo.pTemp[p] >= RICE_HOME) return ok;
+  const year = w.s.year;
+  return w.geo.pTemp[p] >= RICE_HOME - (RICE_HOME - RICE_HARDY) * ramp(year, -4500, -300) - (RICE_HARDY - RICE_NORTHERN) * ramp(year, -300, 1850) ? ok : ok & ~RICE;
+}
+
+const RICE = 1 << 1;
+/** Mean warmth of the year, in degrees, that rice asked for where it was first grown, once it had gone north with farmers, and when bred on purpose. */
+const RICE_HOME = 15.5;
+const RICE_HARDY = 10;
+const RICE_NORTHERN = 7;
+
 /** Farmers cross into a province that did not farm, bringing crops, animals and sometimes themselves. */
 function arrive(w: World, p: number, from: number, cell: number): boolean {
   const geo = w.geo;
   // Only where something they grow or herd will do well here.
+  const grown = w.crops[from] & (cropsFor(w, p) | ~RICE);
   let fits = false;
-  for (let k = 0; k < 8; k++) if (w.crops[from] & (1 << k) && geo.cropSuit[cell * 8 + k] >= 70) fits = true;
+  for (let k = 0; k < 8; k++) if (grown & (1 << k) && geo.cropSuit[cell * 8 + k] >= 70) fits = true;
   const herders = w.uses(from, T.herding) && (w.beasts[from] & HERD_BEASTS) !== 0;
   if (!fits && !(herders && geo.herd[cell] > 2 * geo.forage[cell] + 1)) return false;
   adopt(w, p, from);
@@ -366,7 +426,7 @@ const HOP_AFTER = 70;
 /** Whether anything the farmers of one province grow or herd would do well in another. */
 function fitsProvince(w: World, p: number, from: number): boolean {
   const geo = w.geo;
-  if (w.crops[from] & geo.pCropOk[p]) return true;
+  if (w.crops[from] & cropsFor(w, p)) return true;
   const site = geo.sites[p * SITES];
   return w.uses(from, T.herding) && (w.beasts[from] & HERD_BEASTS) !== 0 && geo.herd[site] > 2 * geo.forage[site] + 1;
 }
@@ -375,7 +435,7 @@ function fitsProvince(w: World, p: number, from: number): boolean {
 function adopt(w: World, p: number, from: number): void {
   const geo = w.geo;
   // Only seed that will grow here is worth carrying here.
-  const crops = w.crops[from] & geo.pCropOk[p];
+  const crops = w.crops[from] & cropsFor(w, p);
   if (w.has(from, T.farming) && crops) w.learn(p, T.farming);
   w.crops[p] |= crops;
   if (w.has(from, T.herding)) {

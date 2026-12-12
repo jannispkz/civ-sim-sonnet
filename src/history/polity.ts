@@ -13,7 +13,7 @@ import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } f
 import { Cause, PULLS, type BreakCause, type Battle, type Fall, type Government, type Jolt, type Obituary, type Peril, type Pull, type StateAffairs, type WarCause, type WarEnd, type WarRecord } from '../shared/world.ts';
 import { answered, breakLeague, callAllies, congress, councils, greatCamps, names, openGreatWar, sameLeague, settle } from './coalitions.ts';
 import { blocsOf, diplomacy, faithless, forgetState, mayBow, patronsOf, submit, tieBetween, tributariesOf } from './diplomacy.ts';
-import { EdgeKind } from './geo.ts';
+import { EdgeKind, SITES } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
 import { clamp, pow, ramp } from './math.ts';
@@ -298,8 +298,9 @@ function tally(w: World): void {
     // Tribute is silver and soldiers for the one it is paid to.
     if (tie.kind === 'tribute' && !s.polities[tie.a - 1].ended && !s.polities[tie.b - 1].ended) s.polities[tie.a - 1].power += 0.15 * s.polities[tie.b - 1].power;
   }
+  // A colony has borrowed strength and no will of its own: it is not one of the great powers.
   great = s.alive
-    .slice()
+    .filter((id) => !s.polities[id - 1].overlord)
     .sort((a, b) => s.polities[b - 1].power - s.polities[a - 1].power || a - b)
     .slice(0, 8);
 }
@@ -390,7 +391,7 @@ function found(w: World, dt: number): void {
     pol.area = geo.pArea[p];
     if (s.firsts.state === undefined) {
       s.firsts.state = s.year;
-      w.log('state', 3, `${pol.ruler} makes ${w.placeName(p)}${w.whereabouts(p)} the seat of the first state: ${pol.name}, where some command and the rest pay.`, w.cellOfProvince(p));
+      w.log('state', 3, `${pol.ruler} makes ${w.placeAndCountry(p)} the seat of the first state: ${pol.name}, where some command and the rest pay.`, w.cellOfProvince(p));
     } else w.log('state', 1, government === 'tribe' ? `The riders${w.whereabouts(p)} gather under ${pol.ruler} as the ${pol.name} horde.` : `${pol.ruler} founds the ${government} of ${pol.name} at ${w.placeName(p)}.`, w.cellOfProvince(p));
   }
 }
@@ -422,6 +423,7 @@ function arrives(days: number, reach: number): number {
 function act(w: World, dt: number): void {
   const geo = w.geo;
   const s = w.s;
+  const dread = 0.5 + 3.5 * ramp(s.year - (s.greatWarAt ?? s.techFirst[T.electricity] ?? s.year), 15, 45);
   for (let p = 0; p < geo.P; p++) {
     const id = w.owner[p];
     if (!id || w.movedAt[p] === s.step) continue;
@@ -495,7 +497,8 @@ function act(w: World, dt: number): void {
     if (uses(w, pol, T.television)) hazard *= 0.25;
     if (s.wild && s.wild.seal === id) hazard *= 5;
     // The great industrial powers watch each other, arm against each other and stumble into war.
-    if (uses(w, pol, T.electricity) && great.includes(id) && great.includes(other)) hazard *= 2 * (1 + pol.provinces / 30);
+    // Those who remember the last great war do not want another; those who never saw one think it will be short.
+    if (uses(w, pol, T.electricity) && great.includes(id) && great.includes(other)) hazard *= dread * (1 + pol.provinces / 30);
     // A colony wants the whole country.
     if (pol.government === 'colony') hazard *= 6;
     if (bond?.kind === 'alliance') hazard *= 0.5;
@@ -608,6 +611,8 @@ function unite(w: World, pol: Polity, them: Polity, dt: number, p: number, q: nu
   // A people that reads about itself is not bought or married away to strangers, and the larger
   // a realm already is, the more its neighbours fear joining it.
   if (!kin && (w.literacy[them.capital] > 0.3 || them.pop > 0.01 * s.worldPop)) return false;
+  // Small thrones are given up for one great country; a great one is not, whatever its people speak.
+  if (weighty(w, them)) return false;
   const big = (pol.pop + them.pop) / Math.max(1, s.worldPop) / 0.08;
   hazard /= 1 + big * big;
   if (hazard === 0 || w.roll(SALT_UNITE, p, q) >= hazard) return false;
@@ -618,11 +623,25 @@ function unite(w: World, pol: Polity, them: Polity, dt: number, p: number, q: nu
   return true;
 }
 
+/** Whether a state is among the larger ones of its time: one in seventy of mankind, or a million and a half square kilometres. */
+function weighty(w: World, pol: Polity): boolean {
+  return pol.pop > 0.014 * w.s.worldPop || pol.area > 1.5e6;
+}
+
 /** Land beyond the sea is held through a colony, once ships can cross oceans. */
 function isOverseas(w: World, pol: Polity, q: number, e: number): boolean {
   const geo = w.geo;
   if (pol.government === 'colony' || geo.edgeKind[e] < EdgeKind.Sail || !uses(w, pol, T['ocean-navigation'])) return false;
   return geo.pLandmass[q] !== geo.pLandmass[pol.capital] && w.km(pol.capital, q) > 1200;
+}
+
+/** A colony is called after its motherland and the country it lies in, or else the town or the people found there: "Guhohe Amazonas", "Guhohe Chabuthland". */
+function colonyName(w: World, pol: Polity, q: number, id: number): string {
+  const s = w.s;
+  const people = s.cultures[w.culture[q] - 1]?.name;
+  const names = [w.realName(q).replace(/^the /i, ''), w.cityOf(q)?.name, people && `${people}land`].filter((name) => name && name.length <= 28).map((name) => `${pol.name} ${name}`);
+  names.push(`New ${pol.name}`);
+  return names.find((name) => !s.alive.some((other) => other !== id && s.polities[other - 1].name === name)) ?? names[0];
 }
 
 function colonyOf(w: World, pol: Polity, q: number): Polity | undefined {
@@ -634,7 +653,7 @@ function colonyOf(w: World, pol: Polity, q: number): Polity | undefined {
   }
   const colony = createPolity(w, q, 'colony', pol.culture, pol.faith, pol.id);
   if (!colony) return undefined;
-  colony.name = `${pol.name} ${w.realName(q).replace(/^the /, '') || w.placeName(q)}`.slice(0, 40);
+  colony.name = colonyName(w, pol, q, colony.id);
   const first = s.firsts.colony === undefined;
   if (first) s.firsts.colony = s.year;
   w.log('voyage', first ? 3 : 1, `${pol.name} plants a colony${w.whereabouts(q) || ` at ${w.placeName(q)}`}, an ocean away from home.`, w.cellOfProvince(q));
@@ -849,6 +868,26 @@ function moveCapital(w: World, pol: Polity): void {
   if (best >= 0) pol.capital = best;
 }
 
+/** A court whose town has fallen, or which never had one, goes to the greatest town of the realm. */
+function reseat(w: World, pol: Polity): void {
+  const s = w.s;
+  const was = pol.capital;
+  moveCapital(w, pol);
+  const town = w.cityOf(pol.capital);
+  if (!town) {
+    pol.capital = was;
+    return;
+  }
+  const share = pol.pop / Math.max(1, s.worldPop);
+  if (!pol.hailed && share < 0.01) return;
+  let fallen: string | undefined;
+  for (let k = 0; k < SITES && !fallen; k++) {
+    const i = w.cityAt[was * SITES + k];
+    if (i >= 0) fallen = s.cities[i].name;
+  }
+  w.log('state', pol.hailed === 2 || share >= 0.03 ? 2 : 1, fallen ? `${fallen} lies in ruins, and the seat of ${pol.name} moves to ${town.name}${w.whereabouts(pol.capital)}.` : `${pol.name} takes ${town.name}${w.whereabouts(pol.capital)}, its greatest town, as its seat.`, w.cityCell(town));
+}
+
 /** Sets two states at war. `aid` is the number of the war an ally begins this one to help in. */
 export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean, over?: number, why?: WarCause, aid?: number): War | undefined {
   if (atWar(a, b) || a === b) return undefined;
@@ -1047,6 +1086,7 @@ function wars(w: World, dt: number): void {
     const winner = loser === a ? b : a;
     const gains = loser === a ? war.gainB : war.gainA;
     const years = Math.max(1, Math.round(s.year - war.start));
+    const span = years === 1 ? 'a year' : `${years} years`;
     loser.stability = Math.max(0.02, loser.stability - 0.12 - (war.conflict ? 0.2 : 0));
     winner.stability = Math.min(1, winner.stability + 0.04);
     jolt(w, loser, 'war-lost', winner.name);
@@ -1066,14 +1106,15 @@ function wars(w: World, dt: number): void {
       let dead = 0;
       for (const entry of s.warLog ?? []) if (entry.great === war.conflict) dead += entry.dead[0] + entry.dead[1] + (entry.lost ? entry.lost[0] + entry.lost[1] : 0);
       for (const other of parts) if (s.wars.includes(other)) endWar(w, other, { how: 'great', beaten: loser.name });
-      w.log('peace', 3, `The great war ends after ${years} years with ${loser.name} beaten. About ${round(dead)} are dead, and borders across the world have moved.`, w.cellOfProvince(loser.capital));
+      w.log('peace', 3, `The great war ends after ${span} with ${loser.name} beaten. About ${round(dead)} are dead, and borders across the world have moved.`, w.cellOfProvince(loser.capital));
       congress(w, winner, loser, winners, losers);
       continue;
     }
     // Those who fought beside either, before they go home.
     const helpers = s.wars.filter((other) => other.aid === war.id).map((other) => s.polities[other.a - 1]);
     if (helpers.length >= 2) settle(w, winner, loser, [winner, loser, ...helpers]);
-    const small = loser.provinces <= Math.max(3, 0.4 * winner.provinces);
+    // A large country whose people follow what is done in its name loses provinces, but can no longer be taken whole and held.
+    const small = loser.provinces <= Math.max(3, 0.4 * winner.provinces) && !(weighty(w, loser) && political(w, loser.capital));
     // Under a crown without engines, one beaten may be left its own house for tribute. One small enough to swallow seldom is.
     const bows = war.aid === undefined && gains >= 1 && (small || gains >= 2) && mayBow(w, loser, winner) && tributariesOf(w, loser.id).length === 0 && w.roll(SALT_BOW, war.id) < (small ? 0.08 : 0.4);
     // A beaten state much smaller than its conqueror is taken whole.
@@ -1086,7 +1127,7 @@ function wars(w: World, dt: number): void {
       loser.fall = fallInWar('swallowed', winner, loser, war);
       absorb(w, loser, winner);
       w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} swallows what is left of ${loser.name}.`, w.cellOfProvince(loser.capital));
-    } else if (war.big) w.log('peace', gains >= 8 && loser.pop >= 0.03 * s.worldPop ? 2 : 1, gains > 0 ? `After ${years} years of war ${loser.name} sues for peace; ${winner.name} keeps ${gains} provinces.` : `${winner.name} and ${loser.name} make peace after ${years} years with nothing changed but the graves.`, w.cellOfProvince(loser.capital));
+    } else if (war.big) w.log('peace', gains >= 8 && loser.pop >= 0.03 * s.worldPop ? 2 : 1, gains > 0 ? `After ${span} of war ${loser.name} sues for peace; ${winner.name} keeps ${gains === 1 ? 'one province' : `${gains} provinces`}.` : `${winner.name} and ${loser.name} make peace after ${span} with nothing changed but the graves.`, w.cellOfProvince(loser.capital));
   }
 }
 
@@ -1209,6 +1250,7 @@ function order(w: World, dt: number): void {
   for (let i = 0; i < count; i++) {
     const pol = s.polities[s.alive[i] - 1];
     if (pol.ended || pol.provinces <= 0) continue;
+    if (pol.townsfolk > 0 && !w.cityOf(pol.capital)) reseat(w, pol);
     const cap = pol.capital;
     const pop = Math.max(1, pol.pop);
     const elected = ELECTED.includes(pol.government);
@@ -1244,13 +1286,21 @@ function order(w: World, dt: number): void {
       continue;
     }
     if (pol.provinces >= 8 && pol.rebel >= 0 && w.owner[pol.rebel] === pol.id) {
+      // Once strangers read and hear of peoples that rule themselves, no road holds them.
+      const awake = w.culture[pol.rebel] !== pol.culture && w.uses(pol.rebel, T.radio) ? ramp(w.literacy[pol.rebel], 0.25, 0.7) : 0;
       // The more peoples a state holds, the more places a rising can start.
       const hazard = dt * 0.018 * (1 - pol.stability) * (2 * (pol.far / pop) + 2 * nation * (pol.foreign / pop) + 0.1) * Math.min(4, 1 + Math.max(0, pol.provinces - 800) / 600) *
         // Roads, couriers and written law hold distant peoples that custom alone would lose.
-        (w.uses(pol.capital, T.roads) ? 0.15 : 1) *
+        (w.uses(pol.capital, T.roads) ? 0.15 + 2 * awake : 1) *
         // The more of mankind one government holds, the more of it wants out.
         (1 + 20 * ramp(pop / Math.max(1, s.worldPop), 0.12, 0.3));
       if (w.roll(SALT_SECEDE, pol.id, 1) < hazard) secede(w, pol, pol.rebel);
+    }
+    // The far end of a country as wide as a continent has towns and markets of its own. Once its
+    // people read and hear the news, they begin to ask why they are ruled from the other end.
+    if (pol.area > CONTINENT && w.uses(cap, T.radio) && w.roll(SALT_SECEDE, pol.id, 2) < dt * 0.05 * (1 - pol.stability) * ramp(pol.area, CONTINENT, 24e6)) {
+      const end = farEnd(w, pol);
+      if (end >= 0) secede(w, pol, end);
     }
     // No one government keeps hold of a quarter of mankind for long.
     if (!elected && pol.provinces >= VAST_FROM && w.roll(SALT_COLLAPSE, pol.id, 2) < dt * 0.03 * ramp(pop / Math.max(1, s.worldPop), TOO_VAST, 0.4)) {
@@ -1342,6 +1392,22 @@ function free(w: World, colony: Polity, lord: Polity | undefined): void {
   const told = w.log('revolution', first ? 3 : 2, lord ? `The colonists and subjects of ${lord.name}${w.whereabouts(colony.capital)} declare themselves free: ${colony.name} is a ${colony.government} under ${colony.ruler}.` : `With its motherland gone, the colony${w.whereabouts(colony.capital)} becomes the ${colony.government} of ${colony.name}.`, w.cellOfProvince(colony.capital));
   // A motherland that is simply gone is not risen against.
   if (lord) rose(w, 'independence', colony, { name: lord.name, hue: lord.hue, government: 'colony' }, told);
+  // What held half a continent together was the motherland. Each great town of the new country has
+  // its own traders and its own general, and the wider the land the less they need one another.
+  if (w.roll(SALT_FREE, colony.id, 5) < ramp(colony.area, 4e6, 14e6)) fragment(w, colony);
+}
+
+/** A country wider than this, in square kilometres, has a far end with towns and markets of its own. */
+const CONTINENT = 14e6;
+
+/** The province of a state's own folk, peopled and able to read, that lies longest from its capital; -1 without one. */
+function farEnd(w: World, pol: Polity): number {
+  let far = -1;
+  for (let p = 0; p < w.geo.P; p++) {
+    if (w.owner[p] !== pol.id || p === pol.capital || w.culture[p] !== pol.culture || w.pPop[p] < 10_000 || w.literacy[p] < 0.3 || w.days[p] > 1e8) continue;
+    if (far < 0 || w.days[p] > w.days[far]) far = p;
+  }
+  return far;
 }
 
 /** A far or foreign corner of a state breaks away, taking its own people with it. */
@@ -1374,7 +1440,7 @@ export function secede(w: World, pol: Polity, seed: number): boolean {
   jolt(w, pol, 'secession', born.name);
   s.truces[truceKey(pol.id, born.id)] = s.year + 10;
   const folk = s.cultures[born.culture - 1].name;
-  const told = w.log('state', born.pop >= 0.01 * s.worldPop ? 2 : 1, `The ${folk} of ${w.placeName(capital)} throw off the rule of ${pol.name}; ${born.ruler} founds ${born.name}.`, w.cellOfProvince(capital));
+  const told = w.log('state', born.pop >= 0.01 * s.worldPop ? 2 : 1, born.culture === pol.culture ? `The lands around ${w.placeName(capital)} part from ${pol.name}; ${born.ruler} founds ${born.name}.` : `The ${folk} of ${w.placeName(capital)} throw off the rule of ${pol.name}; ${born.ruler} founds ${born.name}.`, w.cellOfProvince(capital));
   rose(w, 'secession', born, { name: pol.name, hue: pol.hue, government: pol.government }, told);
   return true;
 }

@@ -142,15 +142,15 @@ describe('teach', () => {
     plain.advanceTo(1225);
     gifted.advanceTo(1225);
     expect(Math.abs(gifted.stats().states / plain.stats().states - 1)).toBeLessThan(0.25);
-    // Print founds states only where it has reached, so a century and a half pass before it shows.
-    plain.advanceTo(1350);
-    gifted.advanceTo(1350);
+    // Print founds states only where it has reached, and half of mankind is not reached before 1350, so it shows a lifetime or two later.
+    plain.advanceTo(1450);
+    gifted.advanceTo(1450);
     expect(gifted.stats().states).toBeGreaterThan(1.2 * plain.stats().states);
     expect(gifted.stats().states).toBeLessThan(2.2 * plain.stats().states);
 
     const again = fresh();
     replayActs(again, gifted.world.s.acts!);
-    again.advanceTo(1350);
+    again.advanceTo(1450);
     expect(again.hash()).toBe(gifted.hash());
   }, 240_000);
 

@@ -4,6 +4,7 @@
  */
 import { BEASTS, BIOME_NAMES, CROPS, Flag } from '../shared/earth.ts';
 import { cellLat, distanceKm } from '../shared/grid.ts';
+import { landName, riverName, situated } from '../shared/places.ts';
 import type { ChronicleEvent, EventKind, WorldSnapshot } from '../shared/world.ts';
 import { standingOf, type Standing, type Who } from './following.ts';
 import { count, list } from './format.ts';
@@ -28,17 +29,8 @@ export function shortName(session: Session, cell: number): string {
 
 /** "the Nile", "Patagonia": the real river, island or region, in the way of a sentence. */
 function country(session: Session, cell: number): string {
-  const { features, riverName, region } = session.shell.earth;
-  const river = features[riverName[cell]];
-  if (river?.name && !river.name.includes('.')) return `the ${river.name.replace(/ \(.*\)$/, '')}`;
-  return landName(features[region[cell]]);
-}
-
-function landName(feature: { name: string; kind: string } | undefined): string {
-  if (!feature?.name || feature.name.includes('.')) return '';
-  const name = feature.name.replace(/^horn/, 'Horn');
-  const bare = feature.kind === 'island' ? !/(Islands|Archipelago|Chain)$/.test(name) : !name.includes(' ') && !name.endsWith('s');
-  return bare || name.startsWith('the ') ? name : `the ${name}`;
+  const { features, riverName: rivers, region } = session.shell.earth;
+  return riverName(features[rivers[cell]]) || landName(features[region[cell]]);
 }
 
 export const rootingFor = (session: Session, saved: RootingData | undefined, changed: () => void, altered: () => void): Rooting =>
@@ -206,12 +198,13 @@ export function choicesOf(session: Session, most = 4): Choice[] {
   return picked.map(({ culture, s }) => {
     const c = s.heart;
     const where = country(session, c);
-    const river = earth.features[earth.riverName[c]]?.name;
+    const river = earth.features[earth.riverName[c]];
     const crops = wild(c);
     const beast = BEASTS.find((_, i) => (earth.beasts[c] >> i) & 1);
     const living = s.coast > 0.6 * s.people ? 'living off the sea and its shores' : (LIVING[BIOME_NAMES[earth.biome[c]]] ?? 'following the seasons');
-    const region = landName(earth.features[earth.region[c]]);
-    const at = where ? `${river && !river.includes('.') ? 'on' : 'in'} ${where}${river && region && region !== where ? ` in ${region}` : ''}` : '';
+    const land = earth.features[earth.region[c]];
+    const region = landName(land);
+    const at = where ? `${situated(river, land)}${riverName(river) && region ? ` in ${region}` : ''}` : '';
     const grows = crops.length ? ` Wild ${list(crops.slice(0, 2))} ${crops.length === 1 ? 'grows' : 'grow'} there.` : beast ? ` There are ${BEASTS_TOLD[beast]} there.` : '';
     return { kind: 'culture', id: culture.id, name: culture.name, hue: culture.hue, line: `${count(s.people)} people ${at ? `${at}, ` : ''}${living}.${grows}` };
   });
