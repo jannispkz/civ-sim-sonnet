@@ -251,12 +251,12 @@ export class Teller {
     const prize = over && !names(over, own.name) && !names(over, foe.name) ? ` over ${over}` : '';
     const danger = fight.odds > 0 && fight.odds < 0.6 ? 1 : fight.odds > 2.5 ? -1 : 0;
     if (last !== undefined && this.year - last < 400) {
-      this.say('war', 3 + heft + Math.max(0, danger), 'bad', `${us} and ${foe.name} are at war again, ${years(this.year - last)} after the last time.${size ? ` ${foe.name} is ${size}.` : ''}`, extra);
+      this.say('war', 3 + heft + (fight.odds > 8 ? -1 : Math.max(0, danger)), 'bad', `${us} and ${foe.name} are at war again, ${years(this.year - last)} after the last time.${size ? ` ${foe.name} is ${size}.` : ''}`, extra);
       return;
     }
     const { why } = war;
     if (why?.by === 'ally') {
-      this.joins(why, side === why.side, us, foe.name, heft, size, extra);
+      this.joins(why, side === why.side, us, foe.name, heft, fight.odds, extra);
       return;
     }
     const attacked = side === 1;
@@ -268,10 +268,11 @@ export class Teller {
   }
 
   /** A war begun to stand by a friend. */
-  private joins(why: Extract<WarCause, { by: 'ally' }>, ours: boolean, us: string, foe: string, heft: number, size: string, extra: Partial<Tiding>): void {
+  private joins(why: Extract<WarCause, { by: 'ally' }>, ours: boolean, us: string, foe: string, heft: number, odds: number, extra: Partial<Tiding>): void {
+    const size = measured(odds);
     const how = size ? ` ${foe} is ${size}.` : '';
-    if (ours) this.say('war', 3 + heft, 'plain', `${us} goes to war with ${foe} to stand by ${why.friend}.${how}`, extra);
-    else this.say('war', 3 + heft, 'bad', `${foe} joins the war against ${us}, to stand by ${why.friend}.${how}`, extra);
+    if (ours) this.say('war', 2 + heft, 'plain', `${us} goes to war with ${foe} to stand by ${why.friend}.${how}`, extra);
+    else this.say('war', 3 + heft - (odds > 8 ? 2 : odds > 3 ? 1 : 0), 'bad', `${foe} joins the war against ${us}, to stand by ${why.friend}.${how}`, extra);
   }
 
   // ---------------------------------------------------------------- friends and rivals
@@ -305,7 +306,9 @@ export class Teller {
       if (!other) continue;
       const cold = (t: Tie | undefined): boolean => !!t && (t.why & Cause.ColdWar) !== 0;
       if (tie.kind === 'rivalry' && cold(tie) && !cold(old.get(key))) {
-        this.say('tie', 4 + heft, 'bad', `A cold war sets in between ${us} and ${other.name}: both hold the bomb, and neither dares to strike.`, event(other.name));
+        const second = [...old.values(), ...now.values()].some((t) => t !== tie && t !== old.get(key) && cold(t) && this.tale.said.cold !== undefined);
+        this.tale.said.cold = this.year;
+        this.say('tie', (second ? 3 : 4) + heft, 'bad', second ? `${us} is in a cold war with ${other.name} as well now.` : `A cold war sets in between ${us} and ${other.name}: both hold the bomb, and neither dares to strike.`, event(other.name));
         continue;
       }
       if (old.has(key)) continue;
@@ -315,7 +318,7 @@ export class Teller {
       const [why] = reasons(tie).split(', ');
       if (tie.kind === 'alliance') {
         const extra = event(other.name);
-        if (this.rested(`ally:${other.id}`, 60)) this.say('tie', (great ? 3 : other.population >= 0.1 * lead.people ? 2 : 1) + heft, 'good', `${us} and ${other.name} swear to stand together${why ? `: ${why}` : ''}.${how}`, extra);
+        if (this.rested(`ally:${other.id}`, 60) && (great || this.rested('sworn', 60))) this.say('tie', (great ? 3 : other.population >= 0.1 * lead.people ? 2 : 1) + heft, 'good', `${us} and ${other.name} swear to stand together${why ? `: ${why}` : ''}.${how}`, extra);
       } else if (tie.kind === 'tribute' && tie.b === lead.id) this.say('tie', 4 + heft, 'bad', tie.why & Cause.Beaten ? `Beaten, ${us} keeps its own house and sends tribute to ${other.name}.` : `${us} sends tribute to ${other.name} rather than meet its armies.${how}`, event(other.name));
       else if (tie.kind === 'tribute') this.say('tie', (great ? 4 : 2) + heft, 'good', `${other.name} sends tribute to ${us}.${how}`, event(other.name));
       else if (great && this.rested('rival', 40)) this.say('tie', 2 + heft, 'bad', `${us} and ${other.name} are sworn rivals now${why ? `: ${why}` : ''}.${how}`, event(other.name));
@@ -327,7 +330,7 @@ export class Teller {
       if (now.has(key) || !other) continue;
       const extra = event(other.name);
       if (tie.kind === 'alliance') {
-        if (!fighting.has(other.id) && other.population >= 0.3 * lead.people && this.rested('lapse', 40)) this.say('tie', 2 + heft, 'bad', `The alliance of ${us} and ${other.name} is at an end. They are on their own again.`, extra);
+        if (!fighting.has(other.id) && other.population >= 0.3 * lead.people && this.rested('lapse', 40)) this.say('tie', 2 + heft, 'bad', `The alliance of ${us} and ${other.name} is at an end.${[...now.values()].some((t) => t.kind === 'alliance') ? '' : ' They are on their own again.'}`, extra);
       } else if (tie.kind === 'tribute') this.say('tie', (tie.b === lead.id ? 4 : 2) + heft, tie.b === lead.id ? 'good' : 'bad', tie.b === lead.id ? `${us} sends ${other.name} no more tribute.` : `${other.name} sends ${us} no more tribute.`, extra);
       else if (tie.why & Cause.ColdWar) this.say('tie', 4 + heft, 'good', `The cold war between ${us} and ${other.name} is over, ${years(this.year - tie.since)} after it began.`, extra);
     }
@@ -451,7 +454,13 @@ export class Teller {
     if (!now?.perils) return;
     const fresh = now.perils.filter((p) => !then?.perils?.includes(p));
     if (fresh.includes('breakup') && this.rested('peril', 60)) this.say('peril', 3 + heft, 'bad', `${this.ours(lead)} is close to breaking apart. Its people have had enough.`, { cell: lead.capital });
-    else if (fresh.includes('revolution') && this.rested('peril', 60)) this.say('peril', 3 + heft, 'bad', `There is talk of revolution in ${this.ours(lead)}.`, { cell: lead.capital });
+    else if (fresh.includes('revolution') && this.rested('peril', 60)) {
+      const key = `revolt:${lead.id}`;
+      const last = this.tale.said[key];
+      this.tale.said[key] = this.year;
+      // It has come to nothing before, so it is smaller news.
+      this.say('peril', (last === undefined ? 3 : 2) + heft, 'bad', last === undefined ? `There is talk of revolution in ${this.ours(lead)}.` : `${this.ours(lead)} is restless again, ${years(this.year - last)} after the last talk of revolution.`, { cell: lead.capital });
+    }
     else if (fresh.includes('vast') && this.rested('vast', 200)) this.say('peril', 2 + heft, 'plain', `${this.ours(lead)} has grown so vast that no one is sure it can be held.`, { cell: lead.capital });
   }
 

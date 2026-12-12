@@ -181,6 +181,7 @@ describe('what is told of them', () => {
     expect(told([tie('tribute', 2, 1)], [])).toEqual(['Arn sends Bol no more tribute.']);
     expect(told([tie('rivalry', 1, 2, Cause.Contest)], [tie('rivalry', 1, 2, Cause.Contest | Cause.ColdWar)])).toEqual(['A cold war sets in between Arn and Bol: both hold the bomb, and neither dares to strike.']);
     expect(told([tie('rivalry', 1, 2, Cause.ColdWar)], [tie('rivalry', 1, 2)])).toEqual([]);
+    expect(told([tie('alliance', 1, 2), tie('alliance', 1, 3)], [tie('alliance', 1, 3)])).toEqual(['The alliance of Arn and Bol is at an end.']);
     // What others swear is no news of theirs.
     expect(told([], [tie('alliance', 2, 3, Cause.Faith), tie('tribute', 2, 3)])).toEqual([]);
     const league: League = { id: 1, name: 'Concert of Arnton', founded: 1001, cell: 0, members: [1, 2, 3] };
