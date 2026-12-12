@@ -66,7 +66,9 @@ beforeAll(async () => {
   localStorage.setItem('hearth2.toured', '1');
   document.body.append(root);
   render(<App shell={shell} />, root);
-  await page.frames(3);
+  // The page looks for saved worlds first, and takes as long as a busy computer needs.
+  const opened = Date.now();
+  while (!find('#seed') && Date.now() - opened < 10_000) await page.frames(2);
   const seed = find('#seed') as HTMLInputElement;
   seed.value = 'sit';
   seed.dispatchEvent(new window.Event('input', { bubbles: true }));
