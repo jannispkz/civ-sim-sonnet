@@ -6,7 +6,9 @@ import { EdgeKind } from '../src/history/geo.ts';
 import { GOOD_DEFS, lodesOf, wantedBy } from '../src/history/goods.ts';
 import { coinage, dismay, easeOf, partnersOf, slumpOf } from '../src/history/money.ts';
 import { network } from '../src/history/network.ts';
-import { gatesOf, bitOf } from '../src/history/straits.ts';
+import { fleets, touch } from '../src/history/polity.ts';
+import { gatesOf, bitOf, shoresOf } from '../src/history/straits.ts';
+import { T } from '../src/history/techs.ts';
 import { reckon, tradeOf, type Reckoning } from '../src/history/trade.ts';
 import type { Polity, World } from '../src/history/world.ts';
 import { G, GOODS, GOOD_COUNT, STRAITS, type Good } from '../src/shared/goods.ts';
@@ -160,6 +162,28 @@ describe('a world that trades', () => {
     // Nothing was changed by asking.
     const again = reckon(w);
     expect(again.total).toEqual(r.total);
+  });
+
+  test('a state that lives by a strait it is taxed at sends its ships to war for it, and may take the shore', () => {
+    const copy = createEngine(earth, 'hearth', engine.save()).world;
+    const strait = copy.s.straits!.find((x) => x.id === 'bosporus')!;
+    const shore = shoresOf(copy.geo, 'bosporus').find((p) => copy.owner[p])!;
+    const them = copy.s.polities[copy.owner[shore] - 1];
+    const pol = copy.s.alive
+      .map((id) => copy.s.polities[id - 1])
+      .find((x) => x !== them && x.government !== 'colony' && !x.overlord && !them.overlord && !x.wars.length && copy.uses(x.capital, T.sail) && !touch(copy, x, them) && copy.owner.some((id, p) => id === x.id && copy.geo.pCoast[p] > 0) && copy.km(x.capital, shore) < 4000)!;
+    expect(pol).toBeDefined();
+    copy.s.ties = [];
+    copy.s.truces = {};
+    Object.assign(strait, { state: 'toll', holder: them.id, users: [[pol.id, 0.5]] });
+    Object.assign(pol, { power: them.power * 50, martial: 1, exhaustion: 0 });
+    for (let i = 0; i < 200 && copy.owner[shore] !== pol.id; i++) {
+      copy.s.step++;
+      fleets(copy, 10);
+    }
+    expect(pol.wars).toContain(them.id);
+    expect(copy.s.warLog!.findLast((x) => x.sides[0] === pol.id)!.why).toMatchObject({ by: 'quarrel', strait: 'bosporus' });
+    expect(copy.owner[shore]).toBe(pol.id);
   });
 
   test('ships pass from sea to sea at Suez only once there is a canal', () => {

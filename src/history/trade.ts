@@ -651,25 +651,25 @@ function news(w: World, r: Reckoning, years: number): void {
   const s = w.s;
   const t = s.trade!;
   for (const g of TOLD) {
-    const share = t.total > 0 ? r.far[g] / t.total : 0;
+    const far = r.far[g];
     let memory = t.far[g];
     if (!memory) {
-      if (share < 0.006) continue;
+      if (far < 0.006 * t.total || far === 0) continue;
       const ends = farthest(w, r, g);
       if (!ends) continue;
-      memory = t.far[g] = { usual: share, runs: true };
+      memory = t.far[g] = { usual: far, runs: true };
       const name = GOODS[g][0].toUpperCase() + GOODS[g].slice(1);
       const many = g === G.spices || g === G.chips;
       const by = ends.sea ? 'by sea' : s.techFirst[T.railways] === null ? 'by caravan' : 'overland';
       w.log('trade', 2, `${name} from ${w.placeName(ends.from)} ${many ? 'are' : 'is'} sold in ${w.placeName(ends.to)}, brought ${Math.round(ends.km / 100) * 100} km ${by}.`, w.cellOfProvince(ends.to));
       continue;
     }
-    if (memory.runs && share < 0.2 * memory.usual && memory.usual > 0.015) {
+    if (memory.runs && far < 0.2 * memory.usual && memory.usual > 0.015 * t.total) {
       memory.runs = false;
       const shut = s.straits!.find((x) => x.state === 'shut');
       w.log('trade', 2, `The far trade in ${GOODS[g]} withers${shut ? ` while ${w.polity(shut.holder)?.name ?? 'an enemy'} holds the straits` : ''}: hardly any crosses the world now.`, w.cellOfProvince(r.marts[0]));
-    } else if (!memory.runs && share > 0.6 * memory.usual) memory.runs = true;
-    memory.usual += (share - memory.usual) * clamp(years / 60, 0, 1);
+    } else if (!memory.runs && far > 0.6 * memory.usual) memory.runs = true;
+    memory.usual += (far - memory.usual) * clamp(years / 60, 0, 1);
   }
 }
 

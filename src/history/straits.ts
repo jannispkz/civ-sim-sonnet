@@ -205,10 +205,14 @@ export function straitBetween(w: World, holder: number, user: number): Strait | 
   return w.s.straits?.find((x) => x.state !== undefined && x.holder === holder && x.users.some(([id, share]) => id === user && share >= LIVES_BY));
 }
 
-/** Every state that taxes or shuts a strait, with each that lives by it. */
-export function straitPairs(w: World): [number, number][] {
-  return (w.s.straits ?? []).flatMap((x) => (x.state && x.holder ? x.users.filter(([id, share]) => id !== x.holder && share >= LIVES_BY && !w.s.polities[id - 1].ended).map(([id]): [number, number] => [x.holder, id]) : []));
+/** Every strait that is taxed or shut, with each state that lives by it and does not hold it. */
+export function troubledStraits(w: World): { strait: Strait; holder: number; user: number }[] {
+  return (w.s.straits ?? []).flatMap((strait) =>
+    strait.state && strait.holder ? strait.users.filter(([id, share]) => id !== strait.holder && share >= LIVES_BY && !w.s.polities[id - 1].ended).map(([user]) => ({ strait, holder: strait.holder, user })) : [],
+  );
 }
+
+export const shoresOf = (geo: Geo, id: StraitId): readonly number[] => gatesOf(geo).shores[STRAITS.indexOf(id)];
 
 /** Looks over every strait, each step. Says whether the ways of trade have changed. */
 export function straits(w: World, dt: number, worldTrade: number): boolean {

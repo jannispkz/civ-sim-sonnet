@@ -10,7 +10,7 @@
  */
 import { Cause, type Government, type Tie, type TieKind } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
-import { straitBetween, straitPairs } from './straits.ts';
+import { straitBetween, troubledStraits } from './straits.ts';
 import { T } from './techs.ts';
 import type { Polity, World } from './world.ts';
 
@@ -348,7 +348,7 @@ export function diplomacy(w: World, dt: number): number {
   for (const pol of alive) for (const id of court.next.get(pol.id) ?? []) consider(pol, s.polities[id - 1]);
   for (const a of court.great) for (const b of court.great) consider(a, b);
   // A toll or a chain across a strait is felt by states far from its shores.
-  for (const [a, b] of straitPairs(w)) consider(s.polities[a - 1], s.polities[b - 1]);
+  for (const { holder, user } of troubledStraits(w)) consider(s.polities[holder - 1], s.polities[user - 1]);
   for (const foe of alive) {
     if (foe.wars.length < 2) continue;
     for (const x of foe.wars) for (const y of foe.wars) consider(s.polities[x - 1], s.polities[y - 1]);
