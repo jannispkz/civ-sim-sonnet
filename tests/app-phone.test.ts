@@ -48,6 +48,31 @@ describe('flying to a place on a phone', () => {
     }
   }
 
+  test('a place tapped low on the map is brought out from under its panel, and one in the open stays put', () => {
+    for (const [name, scale, change] of [['planet', 0.7, {}], ['whole map', 1.2, {}], ['region', 30, {}], ['country', 4000, {}], ['streets', 24000, { street: true }]] as const) {
+      for (const height of [640, 780, 900]) {
+        const camera = new Camera();
+        camera.resize(380, height);
+        camera.flyTo(20, 10, scale, 0);
+        for (let i = 0; i < 60; i++) camera.update(1 / 60);
+        const before = camera.scale;
+        const covering = { ...phone, ...change, height, beside: true };
+        camera.clear(insets(covering));
+        const tapped = camera.see(210, height * 0.6)!;
+        expect([name, tapped !== null]).toEqual([name, true]);
+        camera.uncover(...tapped);
+        for (let i = 0; i < 300; i++) camera.update(1 / 60);
+        const [x, y] = camera.toScreen(...tapped);
+        expect([name, height, y < panelTop(covering) - 15, y > 100, x > 20 && x < 360]).toEqual([name, height, true, true, true]);
+        expect(camera.scale).toBeCloseTo(before, 6);
+        const still = [camera.lon, camera.lat];
+        camera.uncover(...tapped);
+        for (let i = 0; i < 60; i++) camera.update(1 / 60);
+        expect(Math.hypot(camera.lon - still[0], camera.lat - still[1]) * camera.px).toBeLessThan(height === 640 ? 12 : 2);
+      }
+    }
+  });
+
   test('a wide window is as it was', () => {
     const wide = { ...phone, width: 1440, height: 860 };
     expect(insets(wide)).toEqual({ top: 56, bottom: 92, left: 0, right: 0 });
