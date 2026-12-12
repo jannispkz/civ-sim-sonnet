@@ -14,6 +14,7 @@ import { area, capital, coordinates, count, list, money, percent } from './forma
 import { TradeSection } from './Commerce.tsx';
 import { useStore } from './hooks.ts';
 import { CloseIcon } from './icons.tsx';
+import { FollowButton } from './Rooting.tsx';
 import type { CardKind, Session } from './session.ts';
 import { StoryCard } from './Story.tsx';
 import { warBetween } from './wars.ts';
@@ -196,6 +197,7 @@ export function PlacePanel({ session }: { session: Session }) {
           <button class="primary" disabled={people < 1} onClick={() => session.meet(cell)} title={past ? 'Returns to the present first' : undefined}>
             Follow someone here
           </button>
+          {city && <FollowButton session={session} who={{ kind: 'town', id: city.id }} name={city.name} />}
         </div>
         <section>
           <h3>People</h3>
@@ -276,6 +278,7 @@ function CardFrame({ session, kind, entity, eyebrow, fallen, children }: { sessi
               Show on the map
             </button>
           )}
+          {!fallen && kind !== 'faith' && <FollowButton session={session} who={{ kind, id }} name={title} />}
           {session.selection && (
             <button class="quiet" onClick={() => session.closeCard()}>
               Back to the place

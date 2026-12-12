@@ -797,6 +797,8 @@ export interface WorldSnapshot {
   leagues?: League[];
   /** Revolts of the last few years. */
   uprisings?: Uprising[];
+  /** How many belong to each of `cultures`, in their order. Only in pictures kept of the past, whose cells hold people too coarsely to add them up. */
+  folk?: number[];
 }
 
 /** Everything needed to build a street in one cell at one moment. */
@@ -879,6 +881,16 @@ export interface HistoryStatus {
   pace: Pace;
   /** History has reached today. */
   finished: boolean;
+  /** The event time last slowed down for, at the Watch pace. */
+  news?: number;
+}
+
+/** What else the Watch pace should know. It only decides how soon the next steps are taken. */
+export interface Watching {
+  /** Seconds just spent looking at something while time stood still. Some of them are made up for. */
+  away?: number;
+  /** Seconds for which time is to go by slowly, as there is something to see. */
+  linger?: number;
 }
 
 export interface HistoryUpdate {
@@ -901,7 +913,7 @@ export interface HistoryClient {
   /** Every chronicle event so far, oldest first. */
   readonly events: ChronicleEvent[];
   subscribe(listener: (update: HistoryUpdate) => void): () => void;
-  setPace(pace: Pace): void;
+  setPace(pace: Pace, how?: Watching): void;
   /** Runs forward to a year (it may pass today) and resolves when the snapshot shows it. */
   advanceTo(year: number): Promise<void>;
   /**

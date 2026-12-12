@@ -1,5 +1,5 @@
 /**
- * Finding a town, a state or a real place by name, and reading a year as people type it. Plain
+ * Finding a town, a state, a people or a real place by name, and reading a year as people type it. Plain
  * functions of what the map shows, so that they can be tested without a page.
  */
 import type { Earth, Feature, FeatureKind } from '../shared/earth.ts';
@@ -14,6 +14,7 @@ export type Hit =
   | { kind: 'year'; year: number; name: string; detail: string }
   | { kind: 'town'; id: number; name: string; detail: string }
   | { kind: 'state'; id: number; name: string; detail: string }
+  | { kind: 'culture'; id: number; name: string; detail: string }
   | { kind: 'region'; feature: Feature; name: string; detail: string };
 
 /**
@@ -88,6 +89,7 @@ export function search(world: WorldSnapshot, earth: Earth, text: string, most = 
       const what = city.ruined ? 'In ruins' : `${capital(city.kind === 'metropolis' ? 'great city' : city.kind)}${ruler ? ` of ${ruler.name}` : ''}, ${count(city.population)} people`;
       add({ kind: 'town', id: city.id, name: city.name, detail: what }, city.name, city.ruined ? 0 : 1e10 + city.population);
     }
+    for (const culture of world.cultures) add({ kind: 'culture', id: culture.id, name: culture.name, detail: 'People' }, culture.name, 1.5e10);
     for (const feature of placesOf(earth)) {
       const name = feature.name.replace(/^horn/, 'Horn');
       add({ kind: 'region', feature, name, detail: FEATURE_NAMES[feature.kind] }, name, 9 - feature.rank);

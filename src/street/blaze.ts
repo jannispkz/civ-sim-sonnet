@@ -52,7 +52,7 @@ function glowImage(): HTMLCanvasElement {
 /** A fire standing at (x, y), `size` art pixels across. */
 export function flame(c: Brush, x: number, y: number, size: number, time: number, seed: number) {
   const frames = flames();
-  const f = Math.floor(time * 11 + (seed % 17)) % FRAMES;
+  const f = Math.floor(time * 11 + (Math.abs(seed) % 17)) % FRAMES;
   const lick = 1 + Math.sin(time * 7 + seed) * 0.08;
   c.drawImage(frames[f], Math.round(x - size / 2), Math.round(y - size * 1.5 * lick), Math.round(size), Math.round(size * 1.6 * lick));
 }

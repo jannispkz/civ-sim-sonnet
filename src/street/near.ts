@@ -23,7 +23,7 @@ import { Disasters, type Doom, isDoom, lands, Waters } from './disaster.ts';
 import { Field } from './field.ts';
 import { PLAN_NAMES } from './layout.ts';
 import { today } from './family.ts';
-import { deadAt, Families, type Life, livesAt, roadOf, serving, whereAt } from './lives.ts';
+import { ageAt, deadAt, Families, type Life, livesAt, roadOf, serving, whereAt } from './lives.ts';
 import { buried, funeralRite, type Rite } from './occasions.ts';
 import { bierAt, riteVeil, showProcession } from './riteArt.ts';
 import { festivalRite, LEAVES } from './civic.ts';
@@ -44,6 +44,7 @@ import { Siege } from './siege.ts';
 import { SiegeArt } from './siegeArt.ts';
 import { markSoldier, TownArt, type Veil } from './renderer.ts';
 import { Stories, type Story } from './stories.ts';
+import { type Chapter, chapterAt, type Plot, startOf } from './story.ts';
 import { Stage } from './stage.ts';
 import { type Notice, Tidings } from './tidings.ts';
 import { canvas } from './terrain.ts';
@@ -132,6 +133,8 @@ interface Watched {
   key: string;
   cell: number;
   spot: Spot;
+  /** Its chapters, if it has any. */
+  plot?: Plot | null;
 }
 
 const storyOf = (cell: number, siege: Siege) => `${cell}:${siege.war.key}`;
@@ -468,12 +471,12 @@ export class NearView {
         found = battle;
       }
     };
-    for (const town of this.visible) if (town.stage?.war?.plot) consider({ key: storyOf(town.cell, town.stage.war), cell: town.cell, spot: town.spot });
-    for (const f of this.afield) consider({ key: f.key, cell: f.art.battle.war.met, spot: f.spot });
+    for (const town of this.visible) if (town.stage?.war?.plot) consider({ key: storyOf(town.cell, town.stage.war), cell: town.cell, spot: town.spot, plot: town.stage.war.plot });
+    for (const f of this.afield) consider({ key: f.key, cell: f.art.battle.war.met, spot: f.spot, plot: f.art.battle.plot });
     if (found) return found;
-    for (const town of this.visible) if (town.stage?.revolt) consider({ key: revoltOf(town.cell, town.stage.revolt.of), cell: town.cell, spot: town.spot });
+    for (const town of this.visible) if (town.stage?.revolt) consider({ key: revoltOf(town.cell, town.stage.revolt.of), cell: town.cell, spot: town.spot, plot: town.stage.revolt.plot });
     if (found) return found;
-    for (const town of this.visible) if (town.stage?.ordeal) consider({ key: ordealOf(town.cell, town.stage.ordeal.of), cell: town.cell, spot: town.spot });
+    for (const town of this.visible) if (town.stage?.ordeal) consider({ key: ordealOf(town.cell, town.stage.ordeal.of), cell: town.cell, spot: town.spot, plot: town.stage.ordeal.plot });
     return found;
   }
 
@@ -543,6 +546,15 @@ export class NearView {
     const z = Math.min(wide / (east - west), tall / (south - north));
     const to = fromArt(spot, (west + east) / 2, (north + south) / 2);
     camera.flyTo(to.lon, to.lat, Math.max(CLOSE * 1.5, Math.min(FOLLOW_SCALE, z * ART_PER_DEGREE)), 1.2);
+  }
+
+  /** How far the story in view has got: its chapter, and how many seconds that has been going on. Null if there is none. */
+  get telling(): { chapter: Chapter; since: number } | null {
+    const watched = this.watched();
+    const story = watched?.plot && this.stories.get(watched.key);
+    if (!watched?.plot || !story) return null;
+    const chapter = chapterAt(watched.plot, story.t);
+    return { chapter, since: story.t - startOf(watched.plot, chapter) };
   }
 
   /** Whether there is a story in view that has got far enough to be worth seeing again. */
@@ -840,7 +852,31 @@ export class NearView {
     if (here && someone) this.choose(someone, here.cell);
   }
 
+  /** Someone whose day the view goes along with, without their being followed: nobody remembers it. */
+  private escort: { town: Town; w: Walker } | null = null;
+  private strolls = 0;
+
+  /** Goes along with someone who is up and about in the town in view. Says who it is, or null if there is nobody. */
+  stroll(): { name: string; age: number; work: string; doing: string } | null {
+    const here = this.here;
+    const town = here && this.townOf(here.cell);
+    // Every other time someone other than the usual: one history remembers, if there is one here.
+    if (this.strolls++ % 2) here?.stage.interesting();
+    const p = here?.stage.interesting();
+    const w = p && here!.stage.people.get(p.id);
+    if (!town || !p || !w || this.following) return null;
+    position(w, this.minute, here.stage.ground);
+    this.escort = { town, w };
+    const spot = fromArt(town.spot, w.x, w.y - 9);
+    this.host.camera.track(spot.lon, spot.lat, 0);
+    return { name: p.name, age: ageAt(p, this.date), work: w.work.title, doing: w.plan[w.index].title };
+  }
+
   unfollow(tell = true): void {
+    if (this.escort) {
+      this.escort = null;
+      this.host.camera.tracked = null;
+    }
     if (!this.following) return;
     for (const town of this.towns.values()) if (town.stage) town.stage.selected = undefined;
     this.following.stage.selected = undefined;
@@ -944,7 +980,8 @@ export class NearView {
     return this.host.shown().battles?.findLast((b) => b.year === battle.war.fought && (battle instanceof Field ? b.met : b.cell) === cell);
   }
 
-  private fieldOf(met: number): Spot {
+  /** Where in a province the armies met that fought in the open there. */
+  fieldOf(met: number): Spot {
     const city = this.host.cityAt(met);
     return fieldSpot(this.geography, this.host.earth, met, city?.id ?? hamlet(met), city?.population ?? 0);
   }
@@ -1583,6 +1620,13 @@ export class NearView {
         camera.track(front.spot.lon, front.spot.lat, 0);
         this.emit();
       }
+    }
+    const escort = this.escort;
+    // Let go by a drag, a flight or the view going up.
+    if (escort && (!camera.tracked || this.following || !this.close)) this.escort = null;
+    else if (escort && !escort.w.gone) {
+      const spot = fromArt(escort.town.spot, escort.w.x, escort.w.y - 9);
+      camera.track(spot.lon, spot.lat, dt);
     }
     if (this.following && this.tracking) {
       // A drag or a pan lets go of them.

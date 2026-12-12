@@ -22,18 +22,30 @@ export function formatYear(year: number): string {
 }
 
 /**
- * Watching speed in years per second: about 40 minutes for all of history, slower near today,
- * and brisk again beyond it, where there is no known end to count down to.
+ * The years from which the watching speed changes, and the years a second from there: about 40
+ * minutes for all of history. Most of that is for the ages in which there is most to see, so the
+ * long quiet before the first states goes by in a minute or two.
+ */
+export const WATCHING: readonly (readonly [from: number, yearsPerSecond: number])[] = [
+  [START_YEAR, 70],
+  [-1199, 3.2],
+  [1, 2.3],
+  [1500, 0.9],
+  [1800, 0.4],
+  [1914, 0.2],
+  [1950, 0.24],
+  // Beyond today there is no known end to count down to, and something new in every year.
+  [TODAY, 1.2],
+];
+
+/**
+ * Watching speed in years per second, on the whole: time goes slower than this when something is
+ * happening and faster when nothing is (see `interest.ts`).
  */
 export function watchYearsPerSecond(year: number): number {
-  if (year >= TODAY) return 2;
-  if (year < -3999) return 16.7;
-  if (year < 1) return 8.3;
-  if (year < 1500) return 2.8;
-  if (year < 1800) return 1;
-  if (year < 1914) return 0.47;
-  if (year < 1950) return 0.2;
-  return 0.26;
+  let i = WATCHING.length - 1;
+  while (i > 0 && year < WATCHING[i][0]) i--;
+  return WATCHING[i][1];
 }
 
 /**

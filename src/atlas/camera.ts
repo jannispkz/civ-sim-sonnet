@@ -93,6 +93,8 @@ export class Camera {
   ceiling = MAX_SCALE;
   /** The place the view stays on while it moves, or null. A drag, a pan or a flight lets it go. */
   tracked: { lon: number; lat: number } | null = null;
+  /** Flights are over at once: for those who asked to be spared the motion, while the app has the camera. */
+  cuts = false;
 
   private goal = 4;
   private anchor: { x: number; y: number; lon: number; lat: number } | null = null;
@@ -384,7 +386,7 @@ export class Camera {
     const pixels = Math.hypot(dLon * this.scaleX, (toLat - fromLat) * this.px);
     let lift = clamp(Math.log2(pixels / Math.max(this.width, this.height) + 1), 0, 4);
     this.goal = target;
-    if (seconds <= 0) {
+    if (seconds <= 0 || this.cuts) {
       this.scale = target;
       this.want = toLat;
       this.lon = this.lon + dLon;
@@ -402,6 +404,13 @@ export class Camera {
       lift = 0;
     }
     this.flight = { from: [this.lon, fromLat, Math.log2(this.scale)], to: [this.lon + dLon, toLat, Math.log2(target)], start: this.clock, duration, lift, sweep: close };
+  }
+
+  /** Stops where it is, whatever it was on its way to. */
+  halt(): void {
+    this.grab(...this.focus);
+    this.release();
+    this.tracked = null;
   }
 
   /** On the way somewhere by itself. */

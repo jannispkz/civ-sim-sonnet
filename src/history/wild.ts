@@ -799,12 +799,12 @@ function ageFor(w: World): (typeof AGES)[number] {
 }
 
 /**
- * Years a second to watch a wild world at: by what it has, not by its date, and never as slow as
- * the crowded last century of real history, since it may have a thousand years of engines.
+ * Years a second to watch a wild world at, on the whole: by what it has, not by its date, and never
+ * as slow as the crowded last century of real history, since it may have a thousand years of engines.
  */
 export function wildPace(w: World): number {
-  if (w.s.year < -3999) return watchYearsPerSecond(w.s.year);
-  return Math.min(Math.max(watchYearsPerSecond(ageFor(w).like), 1.4), w.s.year < 1 ? 8.3 : 4);
+  if (w.s.year < -1199) return watchYearsPerSecond(w.s.year);
+  return Math.min(Math.max(watchYearsPerSecond(ageFor(w).like), 1), w.s.year < 1 ? 3.2 : 1.3);
 }
 
 /** The age that what a world can make puts it in, and the year of real history it looks like. */

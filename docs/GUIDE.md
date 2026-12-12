@@ -2,13 +2,34 @@
 
 The longer story of how Hearth works. For what it is and how to run it, see the [README](../README.md).
 
+## Watching, and sitting back
+
+At the Watch speed time follows what happens. Quiet centuries go by quickly, time slows for a
+few seconds when there is news, and then it picks up again: on a new world the first fields come within
+seconds, and the first state, the first town and the first war mostly within three minutes. What time
+slows for is said over the map. A whole run to today still takes about 40 minutes. The choice is made
+from what has already happened and never from what is to come, and it only decides when history takes
+its next step, never what the step does: the same world comes out at any speed.
+
+**Sit back** hands the camera to the app. It is offered when a world begins, and is always under the
+date or on `B`. The app flies to what matters, puts on the map layer that explains it, and says the
+year, the place and what is happening in a line or two. What can be seen among the houses (a siege, a
+battle, a rising, a plague, a famine) it goes down to, stays until it has played, and comes up again.
+It keeps to its stories: the states and wars it has shown before come first, so a war that was seen to
+begin is seen to end. Between the dramas it spends an ordinary day with someone, or goes to a feast.
+After today it goes to the Moon and Mars too, once people live there.
+
+Any key, drag, turn of the wheel or click on the map gives the camera back at once, with your own
+layer. **Sit back again** goes on. If your system asks for less motion, the view cuts from place to
+place and does not fly.
+
 ## After today
 
 History halts once at today. "Let history run on", or any speed button, carries it on for as long
 as you like. Machines, new medicine, rockets, fusion and the rest are invented and spread; births
 fall and then recover; the climate warms and the sea rises, so coastal cities build walls, float,
 move inland or are lost; states join, split and fight; there are plagues, rare disasters, and
-people on the Moon and Mars. Watching speed is two years a second there. History up to today is
+people on the Moon and Mars. Watching speed is about a year a second there, a little more when nothing happens. History up to today is
 the same as before, and the future has been run to the year 2500.
 
 ### The Moon and Mars
@@ -375,6 +396,40 @@ fight** or **Sea fight** to go where they met. Click a side for its card; the en
 card lead back to the war. Looking back, only the wars then being fought are shown, with their
 latest battles. A war already being fought when an older saved world last stopped has its two sides
 and nothing more (`src/app/wars.ts`).
+
+### Someone to follow
+
+A new world offers a few peoples to follow, each with a line about where and how they live. Take
+one, let chance pick, or choose **Nobody**: the offer also leaves by itself. Later, **Follow**
+stands on the card of every people, state and town, and the search finds peoples by name. One is
+followed at a time.
+
+A strip then stays in view. It says how many they are, their place in the world and which way both
+are going, who leads them, whom they fight and who is ahead; click the name to go there. Under it
+comes their news: a war on them, an alliance sworn or broken, a town lost, a new ruler, a plague, an
+invention that reaches them, a rival passed. What matters most is told first, small things only when
+it has been quiet, and nothing before the last piece could be read, so it keeps the same pace at any
+speed. News told there is not told again by the world's own line.
+
+When a state falls, the strip says how and offers who carries it on: the state that took it, those
+that rose from it, or its people under new masters. When a state breaks apart and lives on smaller,
+the offer leaves by itself and you stay with it. A people that is absorbed passes on in the same
+way, and a ruined town is still followed, as people may come back to it. **Their story** shows all
+of it: people and rank over time with the turning points marked (click one for its story), who
+became whom, and their height. Years before you began to follow are filled in from the pictures kept
+of the past, so they are coarser.
+
+When a war that could go either way breaks out, you are asked once who will win. Let it go by and
+you are asked less often. The answer comes when the war is over, and the count is kept in their
+story.
+
+Following only looks: it changes nothing in the history. Whom you follow, their course and your
+guesses are saved with the world and pass on to a branch, cut back to the year it begins in. Looking
+back, the strip shows them as they were then (`src/app/rooting.ts`; what is told is decided in
+`src/app/tidings.ts`).
+
+Sit back goes well with it: the app's camera puts what happens to them before other news, the strip
+stays in view, and no guesses are asked.
 
 ### Why things happen
 

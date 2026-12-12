@@ -133,7 +133,8 @@ export function MapView({ shell }: { shell: Shell }) {
     const [x, y] = at(event);
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     onPointerLeave();
-    press.current = { x, y, at: performance.now(), moved: false };
+    // The click that takes the camera back from the app does only that.
+    press.current = { x, y, at: performance.now(), moved: shell.session?.sitback.wokeAt === event.timeStamp };
     shell.camera.grab(x, y);
   };
 

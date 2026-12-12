@@ -104,10 +104,17 @@ export class Keyframes {
     return !last || secondsAt(year) - secondsAt(last.year) >= STEP_SECONDS || (year > TODAY && year - last.year >= AHEAD_YEARS);
   }
 
+  /** How many belong to each people. Where few live, the density byte makes far more of them than there are. */
+  private folkOf({ cells, cultures }: WorldSnapshot): number[] {
+    const people = new Map<number, number>();
+    for (const c of this.land) people.set(cells.culture[c], (people.get(cells.culture[c]) ?? 0) + cells.population[c]);
+    return cultures.map((culture) => Number((people.get(culture.id) ?? 0).toPrecision(4)));
+  }
+
   /** Packs the cells of a snapshot, a slice at a time. */
   async pack(snapshot: WorldSnapshot): Promise<Uint8Array> {
     const { cells } = snapshot;
-    const meta = text.encode(JSON.stringify(toColumns({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts, battles: battlesNow(snapshot.battles, snapshot.year), warLog: snapshot.warLog?.filter((war) => war.ended === undefined), ties: snapshot.ties, leagues: snapshot.leagues, trade: snapshot.trade })));
+    const meta = text.encode(JSON.stringify(toColumns({ year: snapshot.year, polities: snapshot.polities, cities: snapshot.cities, cultures: snapshot.cultures, faiths: snapshot.faiths, stats: snapshot.stats, future: snapshot.future, wild: snapshot.wild, acts: snapshot.acts, battles: battlesNow(snapshot.battles, snapshot.year), warLog: snapshot.warLog?.filter((war) => war.ended === undefined), ties: snapshot.ties, leagues: snapshot.leagues, folk: this.folkOf(snapshot), trade: snapshot.trade })));
     const land = this.land;
     const n = land.length;
     const { flood, advanced, ash } = cells;

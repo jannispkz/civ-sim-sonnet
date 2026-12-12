@@ -198,6 +198,30 @@ describe('a world in a file', () => {
     expect(back.frames.length).toBe(3);
   });
 
+  test('keeps whom the viewer follows, and leaves out what makes no sense of it', async () => {
+    const vault = memoryVault();
+    const world = await saved();
+    const rooting: NonNullable<SavedWorld['data']['rooting']> = {
+      tale: {
+        line: [{ kind: 'state', id: 4, name: 'Arn', hue: 20, from: 100, until: 300, how: 'Bol took it.' }, { kind: 'culture', id: 2, name: 'Alar', hue: 80, from: 300 }],
+        course: [[100, 5000, 3, 12, 0.1], [300, 0, 0, 0, 0]],
+        moments: [{ year: 300, kind: 'fall', text: 'Bol took it.', weight: 5, tone: 'bad', cell: 7, war: 3 }],
+        said: { realm: 120 },
+      },
+      wagers: [{ war: 3, year: 290, names: ['Bol', 'Arn'], pick: 1, ended: 300, right: false }],
+    };
+    world.data.rooting = rooting;
+    await vault.save(world);
+    const again = async () => (await fromFile(await toFile((await vault.load('ember-1'))!, vault, inPlace), inPlace)).data.rooting;
+    expect(await again()).toEqual(rooting);
+    world.data.rooting = { ...rooting, tale: { ...rooting.tale!, line: [] } };
+    await vault.save(world);
+    expect(await again()).toBeUndefined();
+    world.data.rooting = { tale: null, wagers: [{ ...rooting.wagers[0], pick: 5 as 0 }] };
+    await vault.save(world);
+    expect(await again()).toBeUndefined();
+  });
+
   test('is brought in beside the world it was made from, and leaves that one alone', async () => {
     const vault = memoryVault();
     const shell = new Shell(earth, vault);
