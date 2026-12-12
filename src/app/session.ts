@@ -1110,8 +1110,8 @@ export class Session {
     const camera = this.shell.camera;
     const narrow = camera.width < 1100;
     if (this.sitback?.on) {
-      // Nothing beside the map, and what is told of the scene over its foot.
-      camera.inset = { top: 56, bottom: narrow ? 190 : 176, left: 0, right: 0 };
+      // Nothing beside the map, what is told of the scene over its foot, and whoever is followed over its top.
+      camera.inset = { top: this.rooting.tale ? (narrow ? 214 : 110) : 56, bottom: narrow ? 190 : 176, left: 0, right: 0 };
       return;
     }
     const beside = this.selection || this.card || this.story || this.near?.following || this.near?.busy;
