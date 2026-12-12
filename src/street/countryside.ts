@@ -7,7 +7,7 @@ import type { Camera } from '../atlas/camera.ts';
 import { wrapLon } from '../atlas/camera.ts';
 import { landAt, plots, snowOver } from '../atlas/ground.ts';
 import { Biome, type Earth } from '../shared/earth.ts';
-import { ART_PER_DEGREE, type Geography, geographyOf, squash } from '../shared/geography.ts';
+import { ART_PER_DEGREE, type Geography, geographyOf, squash, toTown } from '../shared/geography.ts';
 import { cellAt } from '../shared/grid.ts';
 import { mix, roll } from '../shared/rng.ts';
 import type { Route, WorldSnapshot } from '../shared/world.ts';
@@ -300,8 +300,14 @@ export class Countryside {
     const band = tile.row >> 6;
     const grid = squash(90 - (band + 0.5) * 64 * SIDE) * ART_PER_DEGREE;
     const rivers = this.geography.riversNear(tile.west + tile.span / 2, middle, SIDE * 2);
+    const coastal = this.geography.shores(tile.west + tile.span / 2, middle, SIDE).length > 0 || !this.geography.onLand(tile.west + tile.span / 2, middle);
     const wet = (lon: number, lat: number): boolean => {
-      if (!this.geography.onLand(lon, lat)) return true;
+      if (coastal && !this.geography.onLand(lon, lat)) return true;
+      // Where a town's own ground lies over the country, its shore is the one that is seen.
+      for (const t of towns) {
+        const { u, v } = toTown(t, lon, lat);
+        if (Math.hypot(u, v) < t.ground.apron + 2 && t.ground.depth(u, v) > -0.6) return true;
+      }
       return rivers.some((s) => {
         const ax = (s.ax - lon) * k, ay = (s.ay - lat) * ART_PER_DEGREE;
         const dx = (s.bx - s.ax) * k, dy = (s.by - s.ay) * ART_PER_DEGREE;
@@ -309,6 +315,9 @@ export class Countryside {
         return Math.hypot(ax + dx * t, ay + dy * t) < (1.8 + s.size * 1.15) * 8.5 + 26;
       });
     };
+    /** Whether anything of a house or a lane `x` wide and `y` deep would stand in water. */
+    const soaked = (lon: number, lat: number, x: number, y: number): boolean =>
+      [[0, 0], [x, 0], [-x, 0], [0, y], [0, -y]].some(([dx, dy]) => wet(lon + dx / k, lat - dy / ART_PER_DEGREE));
     /** The town a point is part of, if any: the map's own ragged outline, thinning to the edge. */
     const townAt = (lon: number, lat: number, key: number): Sprawl | null => {
       let found: Sprawl | null = null;
@@ -353,18 +362,16 @@ export class Countryside {
         const [px, py] = spot(i, j);
         const [lon, lat] = here(px, py);
         const town = townAt(lon, lat, mix(43, band, i, j));
-        if (!town || wet(lon, lat) || built(lon, lat)) continue;
+        if (!town || soaked(lon, lat, 16, 12) || built(lon, lat)) continue;
         const { style, modern, paved } = town.ground;
         c.strokeStyle = modern && paved ? blend('#7c807c', style.road, 0.18) : blend('#a9a28c', style.road, 0.45);
         const [x, y] = local(px, py);
         c.beginPath();
-        if (across) {
+        for (const [goes, to] of [[across, spot(i + 1, j)], [down, spot(i, j + 1)]] as const) {
+          // A lane that would run into the water stops short of it.
+          if (!goes || [0.5, 1].some((f) => soaked(...here(px + (to[0] - px) * f, py + (to[1] - py) * f), 12, 10))) continue;
           c.moveTo(x, y);
-          c.lineTo(...local(...spot(i + 1, j)));
-        }
-        if (down) {
-          c.moveTo(x, y);
-          c.lineTo(...local(...spot(i, j + 1)));
+          c.lineTo(...local(...to));
         }
         c.stroke();
       }
@@ -385,7 +392,7 @@ export class Countryside {
         if (x < 0 || x >= wide || y < 0 || y >= high) continue;
         const [lon, lat] = here(px, py);
         const town = townAt(lon, lat, key);
-        if (!town || wet(lon, lat) || built(lon, lat)) continue;
+        if (!town || soaked(lon, lat, 34, 24) || built(lon, lat)) continue;
         const kinds = houses(town.ground, town.weather);
         if (!kinds.length) continue;
         const house = kinds[key % kinds.length];

@@ -1,8 +1,9 @@
 import { Biome } from '../shared/earth.ts';
+import { toTown } from '../shared/geography.ts';
 import { mix, roll } from '../shared/rng.ts';
 import { paintProp } from './art.ts';
 import { type Brush, poly } from './draw.ts';
-import { EXTENT, type Point, type Street } from './layout.ts';
+import { EXTENT, type Point, riverWidth, type Street, type Waters } from './layout.ts';
 import type { Ground, Weather } from './place.ts';
 import { blend } from './style.ts';
 
@@ -48,7 +49,74 @@ function flat(c: Brush, points: Point[], color: string) {
   poly(c, color, ...points.flatMap((p) => [(p.u - p.v) * 16, (p.u + p.v) * 8]));
 }
 
-function paintWater(c: Brush, g: Ground, weather: Weather, reach: number) {
+/** The map's own seas, lakes and rivers round a town, in the steps of its grid. */
+function realWater(g: Ground, real: Waters) {
+  const { spot } = real;
+  const shores = new Path2D(), sea = new Path2D(), land = new Path2D(), courses: [number, Path2D][] = [];
+  const reach = 0.2;
+  for (const ring of [...g.earth.coasts, ...g.earth.lakes]) {
+    let west = 180, east = -180, south = 90, north = -90;
+    for (let i = 0; i < ring.length; i += 2) {
+      west = Math.min(west, ring[i]);
+      east = Math.max(east, ring[i]);
+      south = Math.min(south, ring[i + 1]);
+      north = Math.max(north, ring[i + 1]);
+    }
+    if (west > spot.lon + reach * 3 || east < spot.lon - reach * 3 || south > spot.lat + reach || north < spot.lat - reach) continue;
+    for (let i = 0; i < ring.length; i += 2) {
+      const p = toTown(spot, ring[i], ring[i + 1]);
+      if (i) shores.lineTo(p.u, p.v);
+      else shores.moveTo(p.u, p.v);
+    }
+    shores.closePath();
+  }
+  land.addPath(shores);
+  // The sea is whatever no coast holds, and the lakes lie within the coasts.
+  sea.rect(-150, -150, 300, 300);
+  sea.addPath(shores);
+  for (const size of new Set(real.rivers.map((r) => r[2]))) {
+    const path = new Path2D();
+    for (const [a, b, s] of real.rivers) {
+      if (s !== size) continue;
+      path.moveTo(a.u, a.v);
+      path.lineTo(b.u, b.v);
+    }
+    courses.push([riverWidth(size), path]);
+  }
+  return { shores, sea, land, courses };
+}
+
+/** Draws in steps of the town's grid, `(16, 8)` art pixels each. */
+function onGrid(c: CanvasRenderingContext2D, draw: () => void) {
+  c.save();
+  c.transform(16, 8, -16, 8, 0, 0);
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  draw();
+  c.restore();
+}
+
+function paintReal(c: CanvasRenderingContext2D, g: Ground, real: Waters, sand: string, shades: readonly string[]) {
+  const { shores, sea, courses } = realWater(g, real);
+  const stroke = (path: Path2D, width: number, color: string) => {
+    c.lineWidth = width;
+    c.strokeStyle = color;
+    c.stroke(path);
+  };
+  onGrid(c, () => {
+    stroke(shores, 2.6, sand);
+    for (const [wide, path] of courses) stroke(path, wide + 1.4, sand);
+    for (const [wide, path] of courses) stroke(path, wide, shades[0]);
+    for (const [wide, path] of courses) stroke(path, wide * .68, shades[1]);
+    c.clip(sea, 'evenodd');
+    c.fillStyle = shades[2];
+    c.fillRect(-150, -150, 300, 300);
+    stroke(shores, 10, shades[1]);
+    stroke(shores, 3.2, shades[0]);
+  });
+}
+
+function paintWater(c: CanvasRenderingContext2D, g: Ground, weather: Weather, reach: number) {
   const layout = g.layout;
   if (!layout.water) return;
   const frozen = frozenOver(g.earth.tempCold[g.place.cell], weather.season);
@@ -80,13 +148,16 @@ function paintWater(c: Brush, g: Ground, weather: Weather, reach: number) {
     flat(c, points, color);
   };
   const half = (layout.stream?.width ?? 0) / 2;
-  sea(-1.3, sand);
-  river(half + .7, sand);
-  sea(-.1, shades[0]);
-  river(half, shades[0]);
-  sea(1.6, shades[1]);
-  river(half * .68, shades[1]);
-  sea(5, shades[2]);
+  if (layout.real) paintReal(c, g, layout.real, sand, shades);
+  else {
+    sea(-1.3, sand);
+    river(half + .7, sand);
+    sea(-.1, shades[0]);
+    river(half, shades[0]);
+    sea(1.6, shades[1]);
+    river(half * .68, shades[1]);
+    sea(5, shades[2]);
+  }
   for (let i = 0; i < reach * reach; i++) {
     const u = (roll(g.key, i, 13) * 2 - 1) * reach, v = (roll(g.key, i, 14) * 2 - 1) * reach;
     const deep = layout.depth(u, v);
@@ -365,11 +436,28 @@ function paintAsh(c: Brush, g: Ground) {
 }
 
 /** The sea where it has no business: clear enough to show the streets it took. */
-function paintFlood(c: Brush, g: Ground, weather: Weather) {
+function paintFlood(c: CanvasRenderingContext2D, g: Ground, weather: Weather) {
   const layout = g.layout;
   const frozen = weather.temperature < -6 && weather.season === 'Winter';
   const water = frozen ? '#c3d4dacc' : '#4f93a5c4';
   const foam = '#e3f1eed0';
+  if (layout.real) {
+    const { shores, land, courses } = realWater(g, layout.real);
+    const sea = layout.coasts.length > 0;
+    return onGrid(c, () => {
+      c.clip(land, 'evenodd');
+      c.strokeStyle = water;
+      if (sea) {
+        c.lineWidth = g.rise * 2;
+        c.stroke(shores);
+      } else {
+        for (const [wide, path] of courses) {
+          c.lineWidth = wide + g.rise * .8;
+          c.stroke(path);
+        }
+      }
+    });
+  }
   const edge = (points: Point[]) => {
     c.beginPath();
     for (const [i, p] of points.entries()) {

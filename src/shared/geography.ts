@@ -27,6 +27,11 @@ const RAD = Math.PI / 180;
 const BUCKET = 0.5;
 const ACROSS = 360 / BUCKET;
 
+/** Degrees round a town that its streets and fields can reach. */
+const AROUND = 0.07;
+/** Steps of the town's grid that its square must lie from the sea. */
+const SQUARE = 6;
+
 /** How much narrower a degree of longitude is than one of latitude, as the map draws it close up. */
 export const squash = (lat: number): number => Math.max(0.34, Math.cos(lat * RAD));
 
@@ -156,6 +161,75 @@ export class Geography {
   }
 
   private settle(cell: number, id: number): Spot {
+    const spot = this.beside(cell, id);
+    return this.roomy(spot) ? spot : this.ashore(cell, id, spot);
+  }
+
+  /** Whether a town has dry ground to stand on: its square well out of the water, and land about it. */
+  private roomy(spot: Spot): boolean {
+    if (!this.onLand(spot.lon, spot.lat)) return false;
+    const near = this.shores(spot.lon, spot.lat, AROUND);
+    if (!near.length) return true;
+    if (this.steps(spot, near) < SQUARE) return false;
+    let dry = 0;
+    for (let i = 0; i < 24; i++) {
+      const r = (i % 2 ? 17 : 10) * 16, angle = (i / 24) * Math.PI * 2;
+      const at = fromArt(spot, Math.cos(angle) * r * Math.SQRT2, (Math.sin(angle) * r) / Math.SQRT2);
+      if (this.onLand(at.lon, at.lat)) dry++;
+    }
+    return dry >= 11;
+  }
+
+  /** How many steps of the town's grid the nearest of some pieces of shore is from its middle. */
+  private steps(spot: Spot, pieces: readonly Segment[]): number {
+    let best = Infinity;
+    for (const s of pieces) {
+      const a = toTown(spot, s.ax, s.ay), b = toTown(spot, s.bx, s.by);
+      const du = b.u - a.u, dv = b.v - a.v;
+      const t = Math.max(0, Math.min(1, -(a.u * du + a.v * dv) / (du * du + dv * dv || 1)));
+      best = Math.min(best, Math.hypot(a.u + du * t, a.v + dv * t));
+    }
+    return best;
+  }
+
+  /**
+   * The best dry ground of a cell that is mostly water: with the most land about it, a short walk
+   * from the shore, and as near as may be to where the town would have stood.
+   */
+  private ashore(cell: number, id: number, from: Spot): Spot {
+    const lon0 = cellLon(cell), lat0 = cellLat(cell), n = 25, step = CELL_DEGREES / n, rim = 5;
+    const wide = n + rim * 2;
+    const land = new Uint8Array(wide * wide);
+    const at = (i: number, j: number): Spot => ({ lon: lon0 + (i - rim + 0.5) * step - CELL_DEGREES / 2, lat: lat0 + CELL_DEGREES / 2 - (j - rim + 0.5) * step });
+    for (let j = 0; j < wide; j++) {
+      for (let i = 0; i < wide; i++) {
+        const p = at(i, j);
+        land[j * wide + i] = this.onLand(p.lon, p.lat) ? 1 : 0;
+      }
+    }
+    const shores = this.shores(lon0, lat0, CELL_DEGREES);
+    const rivers = this.riversNear(lon0, lat0, CELL_DEGREES);
+    let best = from, score = -Infinity;
+    for (let j = rim; j < rim + n; j++) {
+      for (let i = rim; i < rim + n; i++) {
+        if (!land[j * wide + i]) continue;
+        let dry = 0;
+        for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) dry += land[(j + b) * wide + i + a];
+        const p = at(i, j);
+        const away = Math.hypot((p.lon - from.lon) * squash(p.lat), p.lat - from.lat) / CELL_DEGREES;
+        if (dry - away * 6 + 12 <= score) continue;
+        const clear = Math.min(this.steps(p, shores), rivers.length ? this.steps(p, rivers) : Infinity);
+        const value = dry - away * 6 + Math.min(12, clear) - (clear < SQUARE ? 20 : 0) + roll(id, i, j) * 0.5;
+        if (value <= score) continue;
+        score = value;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /** A little off the middle of the cell, and beside its water if it has any. */
+  private beside(cell: number, id: number): Spot {
     const lon0 = cellLon(cell);
     const lat0 = cellLat(cell);
     let spot = { lon: lon0, lat: lat0 };

@@ -619,6 +619,8 @@ export class Ground {
     const along = (at: (s: number) => Point, from: number, to: number, step: number) => {
       for (let s = from; s < to; s += step) {
         const a = at(s), b = at(s + step), u = (a.u + b.u) / 2, v = (a.v + b.v) / 2;
+        // Along a broken shore the wall stands only where the water really comes.
+        if (l.real && sea && Math.abs(l.seaDepth(u, v) + this.rise + 0.7) > 1.5) continue;
         if (Math.hypot(u, v) > 34 || this.depth(u, v) > 0.2 && l.riverDepth(u, v) < -0.3) continue;
         if (!sea && bridges.some((p) => Math.hypot(p.u - u, p.v - v) < 1.2)) continue;
         // Where the river comes out, the wall carries a flood gate across it.
@@ -861,9 +863,13 @@ export class Ground {
         }
       }
       if (!sown) {
-        const at = layout.at(-this.radius - 1, 3);
-        this.add('field', at.u, at.v, { label: p.grows[0] });
-        this.addSite('field', at);
+        // Hemmed in by water, a town still tills the first dry corner beyond its houses.
+        const corners = [-1, 1].flatMap((side) => [1, 3, 5].flatMap((out) => [3, 0, 6, -3, 9].map((d) => layout.at(side * (this.radius + out), d))));
+        const at = corners.find((c) => this.depth(c.u, c.v) < -1.5);
+        if (at) {
+          this.add('field', at.u, at.v, { label: p.grows[0] });
+          this.addSite('field', at);
+        }
       }
     }
     const forest = Math.min(0.93, Math.max(0.06, p.land.forest)) * (poisoned ? 0.2 : 1);
@@ -873,7 +879,7 @@ export class Ground {
     for (let i = 0; i < 5400; i++) {
       const u = roll(this.key, i, 61) * 90 - 45, v = roll(this.key, i, 62) * 90 - 45;
       const d = Math.hypot(u, v);
-      if (d < inside || d > outside || this.wet(u, v) || (this.graveyard && this.shades(this.graveyard, { u, v }))) continue;
+      if (d < inside || d > outside || this.depth(u, v) > -0.5 || (this.graveyard && this.shades(this.graveyard, { u, v }))) continue;
       const grove = 0.55 + Math.sin(u * 0.33) * Math.sin(v * 0.27) * 0.45;
       if (roll(this.key, i, 63) < forest * grove) this.add('tree', u, v);
       else if (i % 24 === 0) this.add('rock', u, v);
