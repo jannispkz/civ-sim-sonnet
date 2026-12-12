@@ -57,6 +57,13 @@ const until = async (what: () => unknown, ms = 20_000) => {
   }
 };
 const session = () => shell.session!;
+/** Begins a world from the start screen, whose form is put away while there are worlds to go on with. */
+const beginNew = async () => {
+  await until(() => !shell.looking && !shell.busy && find('.start'));
+  if (!find('form.seed')) await click('New world');
+  find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => shell.session);
+};
 /** The number the masthead shows for a year, without its era. */
 const numberOf = (year: number) => formatYear(year).replace(/ (BCE|CE)$/, '');
 
@@ -64,6 +71,8 @@ beforeAll(async () => {
   console.error = (...args: unknown[]) => errors.push(args);
   document.body.append(root);
   render(<App shell={shell} />, root);
+  // The form comes up once the page knows there are no worlds to go on with.
+  await until(() => find('form.seed'));
   await page.frames(3);
 });
 
@@ -88,8 +97,7 @@ describe('the atlas interface', () => {
     // The rest of these tests watch a history that keeps to the real calendar.
     modes[1].click();
     await page.frames(2);
-    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => shell.session);
+    await beginNew();
     await page.frames(3);
     expect(find('.start')).toBeNull();
     expect(session().seed).toBe('test');
@@ -656,11 +664,12 @@ describe('the atlas interface', () => {
     const resumed: string[] = [];
     // Eight worlds, newest first, and a branch of the oldest.
     const worlds = [8, 7, 6, 5, 4, 3, 2, 1].map((n) => meta(n)).concat(meta(0, 'w1'));
-    const books = { store: { subscribe: () => () => {} }, worlds, busy: null, error: null, resume: async (id: string) => void resumed.push(id) };
+    const still = { subscribe: () => () => {} };
+    const books = { store: still, scenery: still, backdrop: { now: null }, looking: false, discarded: null, worlds, busy: null, error: null, resume: async (id: string) => void resumed.push(id) };
     const start = document.createElement('div');
     render(<StartScreen shell={books as unknown as typeof shell} />, start);
     const names = () => [...start.querySelectorAll('.saved .world strong')].map((e) => e.textContent);
-    const toggle = () => [...start.querySelectorAll<HTMLElement>('.saved button')].find((b) => b.hasAttribute('aria-expanded'))!;
+    const toggle = () => start.querySelector<HTMLElement>('.saved .all')!;
     expect(names()).toEqual(['seed 8', 'seed 7', 'seed 6', 'seed 5', 'seed 4']);
     expect(toggle().textContent).toBe('Show all 9 worlds');
 
@@ -677,21 +686,30 @@ describe('the atlas interface', () => {
 
     // Five or fewer need no control.
     render(<StartScreen shell={{ ...books, worlds: worlds.slice(0, 5) } as unknown as typeof shell} />, start);
-    expect(toggle()).toBeUndefined();
+    expect(toggle()).toBeNull();
     render(null, start);
   });
 
   test('forgets a saved world when asked', async () => {
     await shell.leave();
     await until(() => find('.saved li'));
+    expect(button('Continue').textContent).toContain(`Continue test, ${formatYear(shell.worlds[0].year)}`);
+    await click('More for test');
     await click('Delete');
     await until(() => !find('.saved'));
+    // It can be had back for a moment, and a second time it is let go.
+    await click('Undo');
+    await until(() => find('.saved li'));
+    expect(shell.worlds.length).toBe(1);
+    await click('More for test');
+    await click('Delete');
+    await until(() => !find('.saved'));
+    await shell.remove(shell.discarded!.id);
     expect(await vault.list()).toEqual([]);
   });
 
   test('begins a world where anything can happen, and keeps it that way', async () => {
-    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => shell.session);
+    await beginNew();
     await page.frames(3);
     expect(session().mode).toBe('wild');
     expect(find('.mode-name')?.textContent).toBe('Anything can happen');
@@ -707,8 +725,7 @@ describe('the atlas interface', () => {
   }, 60_000);
 
   test('uses a power: opens the bar, aims, asks, does it, and shows what was done', async () => {
-    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => shell.session);
+    await beginNew();
     await page.frames(3);
     await session().history.advanceTo(-3000);
     await until(() => session().live.year >= -3000 && session().keyframes.frames.length >= 3);
@@ -786,8 +803,7 @@ describe('the atlas interface', () => {
   }, 120_000);
 
   test('groups the powers, aims at two states one after the other, and teaches from a list', async () => {
-    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => shell.session);
+    await beginNew();
     await page.frames(3);
     await session().history.advanceTo(-1000);
     await until(() => session().live.year >= -1000);
@@ -900,8 +916,7 @@ describe('the atlas interface', () => {
     await page.frames(2);
     (all('.modes input')[1] as HTMLInputElement).click();
     await page.frames(2);
-    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => shell.session);
+    await beginNew();
     originalId = session().id;
     await session().history.advanceTo(-6000);
     await page.frames(3);
@@ -1019,8 +1034,7 @@ describe('the atlas interface', () => {
     await page.frames(2);
     (all('.modes input')[1] as HTMLInputElement).click();
     await page.frames(2);
-    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => shell.session);
+    await beginNew();
     const original = session().id;
     await session().history.advanceTo(-3500);
     await until(() => session().live.year >= -3500 && session().keyframes.frames.length >= 3);
@@ -1098,8 +1112,7 @@ describe('the atlas interface', () => {
   }, 600_000);
 
   test('blesses the person followed, and the world keeps it', async () => {
-    find('form.seed')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await until(() => shell.session);
+    await beginNew();
     await page.frames(3);
     await session().history.advanceTo(-3000);
     await until(() => session().live.year >= -3000);

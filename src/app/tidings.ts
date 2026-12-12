@@ -608,7 +608,13 @@ export class Teller {
     if (top) {
       const mark = [1e4, 1e5, 1e6, 1e7].filter((m) => top.population >= m).at(-1);
       const opening = this.once('towned');
-      if (mark && this.once(`town:${mark}`) && was && !opening) this.say('town', mark >= 1e5 ? 3 : 2, 'good', `${top.name} is the first town of ${this.voice.the} to hold ${roundly(mark) === count(mark) ? count(mark) : roundly(mark)} people.`, { cell: top.cell });
+      if (mark && this.once(`town:${mark}`) && was && !opening) {
+        const people = roundly(mark) === count(mark) ? count(mark) : roundly(mark);
+        const event = this.claim((e) => e.kind === 'city' && names(e.text, top.name) && /first city of|passes/.test(e.text));
+        // The chronicle's weightiest news of a city is that there was none so large before.
+        if (event && event.importance >= 3) this.say('town', 5, 'good', `First in the world: ${top.name}, a city of ${this.voice.the}, holds ${people} people.`, { cell: top.cell, event: event.id });
+        else this.say('town', mark >= 1e5 ? 3 : 2, 'good', `${top.name} is the first town of ${this.voice.the} to hold ${people} people.`, { cell: top.cell, ...(event ? { event: event.id } : null) });
+      }
     }
   }
 

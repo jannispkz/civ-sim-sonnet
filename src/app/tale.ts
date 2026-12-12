@@ -194,3 +194,29 @@ export function tallyOf(wagers: readonly Wager[]): { right: number; decided: num
   const decided = wagers.filter((w) => w.right === true || w.right === false);
   return { right: decided.filter((w) => w.right).length, decided: decided.length, open: wagers.filter((w) => w.ended === undefined).length };
 }
+
+const KINDS = ['war', 'turn', 'peace', 'town', 'ruler', 'rule', 'state', 'fall', 'kin', 'people', 'rank', 'art', 'plague', 'famine', 'faith', 'peril', 'tie', 'other'] satisfies TidingKind[];
+
+/** What a file says of whom its world follows, if it makes sense: without it nobody is followed. */
+export function rootingOf(value: unknown): RootingData | undefined {
+  const data = value as RootingData | undefined;
+  const number = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+  const maybe = (n: unknown): boolean => n === undefined || number(n);
+  const words = (w: unknown): w is string => typeof w === 'string';
+  const all = <T>(list: unknown, test: (entry: T) => boolean): list is T[] => Array.isArray(list) && list.every((entry) => !!entry && test(entry as T));
+  const who = (w: Who & { name: string; hue: number }): boolean => (w.kind === 'culture' || w.kind === 'state' || w.kind === 'town') && number(w.id) && words(w.name) && number(w.hue);
+  const wager = (w: Wager): boolean => number(w.war) && number(w.year) && all<string>(w.names, words) && w.names.length === 2 && (w.pick === 0 || w.pick === 1) && maybe(w.ended) && (w.right === undefined || w.right === null || typeof w.right === 'boolean');
+  if (!data || !all(data.wagers, wager)) return undefined;
+  const { tale } = data;
+  if (tale === null) return { tale, wagers: data.wagers };
+  const whole =
+    !!tale &&
+    all<Link>(tale.line, (l) => who(l) && number(l.from) && maybe(l.until) && (l.how === undefined || words(l.how))) &&
+    tale.line.length > 0 &&
+    all<Point>(tale.course, (p) => Array.isArray(p) && p.length === 5 && p.every(number)) &&
+    all<Tiding>(tale.moments, (m) => number(m.year) && KINDS.includes(m.kind) && words(m.text) && number(m.weight) && ['good', 'bad', 'plain'].includes(m.tone) && number(m.cell) && maybe(m.event) && maybe(m.war)) &&
+    !!tale.said &&
+    Object.values(tale.said).every(number);
+  if (!whole || !(data.heirs === undefined || all<Heir>(data.heirs, (h) => who(h) && words(h.why)))) return undefined;
+  return { tale, wagers: data.wagers, ...(data.heirs ? { heirs: data.heirs } : null) };
+}

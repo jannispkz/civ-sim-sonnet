@@ -192,7 +192,8 @@ export function CompareSheet({ session, shell }: { session: Session; shell: Shel
   const last = pair && original ? commonYear(original, pair.branch) : first;
   // The original may be a branch too: say which one, as its seed alone would name the first world.
   const line = pair?.line ?? parent?.line ?? [];
-  const from = parent && (line.length > 0 ? `Branched at ${formatYear(parent.year)} from "${titleOf(session.seed, line)}"` : `${session.seed}, branched at ${formatYear(parent.year)}`);
+  const named = parent && shell.worlds.find((w) => w.id === parent.id)?.name;
+  const from = parent && (named || line.length > 0 ? `Branched at ${formatYear(parent.year)} from "${named ?? titleOf(session.seed, line)}"` : `${session.seed}, branched at ${formatYear(parent.year)}`);
   const sub = from ? `${from}${at !== null && result ? `. Compared in ${formatYear(at)}.` : '.'}` : '';
   return (
     <Sheet title="The branch and the original" sub={sub} onClose={() => session.openSheet(null)} wide>

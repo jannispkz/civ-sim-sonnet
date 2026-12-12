@@ -206,6 +206,16 @@ describe('what is told of them', () => {
     expect(tell(ARN, powers(1000), powers(1001, { wars: [broken] })).texts[0]).toStartWith('Bol breaks its word and attacks its ally Arn over the Ford.');
   });
 
+  test('a city larger than any before is told once, as a first in the world', () => {
+    const at = (year: number, population: number) => powers(year, { towns: [{ id: 1, name: 'Arnton', cell: 0, capital: true, population }] });
+    const w = watcher(at(1000, 900_000));
+    w.rooting.follow(ARN);
+    w.rooting.hear(at(1001, 910_000), []);
+    const claimed = w.rooting.hear(at(1002, 1_100_000), [event({ id: 8, kind: 'city', importance: 3, text: 'Arnton is the first city of a million people.' })]);
+    expect(w.rooting.tale!.moments.filter((m) => m.kind === 'town' || m.kind === 'state').map((m) => m.text)).toEqual(['First in the world: Arnton, a city of Arn, holds a million people.']);
+    expect(claimed.has(8)).toBe(true);
+  });
+
   test('a war of strangers is not theirs', () => {
     expect(tell(ARN, powers(1000), powers(1002, { wars: [war(7, { sides: [2, 3], names: ['Bol', 'Cus'] })] })).texts).toEqual([]);
   });

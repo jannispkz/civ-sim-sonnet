@@ -30,7 +30,8 @@ bun run dev        # http://localhost:5317
 ```
 
 You need [Bun](https://bun.sh) and a browser with WebGL2. `bun run build` writes a static copy to
-`dist/`. Worlds save themselves in the browser.
+`dist/`. Worlds save themselves in the browser; the start screen can save one to a file, or copy a link
+that gives someone else the same history.
 
 ## Zoom all the way in
 
