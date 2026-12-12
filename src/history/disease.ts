@@ -385,6 +385,6 @@ export function harvests(w: World, dt: number): void {
   for (let block = 0; block < hungry.length; block++) {
     const p = worstIn[block];
     if (p < 0 || hungry[block] < 0.004 * s.worldPop) continue;
-    w.log('famine', hungry[block] >= 0.04 * s.worldPop ? 2 : 1, `The rains fail for ${SPELL} years around ${w.cityOf(p) ? w.placeName(p) + w.whereabouts(p) : w.placeName(p)}. ${round(hungry[block])} people go hungry, and many of them die.`, w.cellOfProvince(p));
+    w.log('famine', hungry[block] >= 0.04 * s.worldPop ? 2 : 1, `The rains fail for ${SPELL} years around ${w.placeAndCountry(p)}. ${round(hungry[block])} people go hungry, and many of them die.`, w.cellOfProvince(p));
   }
 }

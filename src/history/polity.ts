@@ -390,7 +390,7 @@ function found(w: World, dt: number): void {
     pol.area = geo.pArea[p];
     if (s.firsts.state === undefined) {
       s.firsts.state = s.year;
-      w.log('state', 3, `${pol.ruler} makes ${w.placeName(p)}${w.whereabouts(p)} the seat of the first state: ${pol.name}, where some command and the rest pay.`, w.cellOfProvince(p));
+      w.log('state', 3, `${pol.ruler} makes ${w.placeAndCountry(p)} the seat of the first state: ${pol.name}, where some command and the rest pay.`, w.cellOfProvince(p));
     } else w.log('state', 1, government === 'tribe' ? `The riders${w.whereabouts(p)} gather under ${pol.ruler} as the ${pol.name} horde.` : `${pol.ruler} founds the ${government} of ${pol.name} at ${w.placeName(p)}.`, w.cellOfProvince(p));
   }
 }
@@ -625,6 +625,15 @@ function isOverseas(w: World, pol: Polity, q: number, e: number): boolean {
   return geo.pLandmass[q] !== geo.pLandmass[pol.capital] && w.km(pol.capital, q) > 1200;
 }
 
+/** A colony is called after its motherland and the country it lies in, or else the town or the people found there: "Guhohe Amazonas", "Guhohe Chabuthland". */
+function colonyName(w: World, pol: Polity, q: number, id: number): string {
+  const s = w.s;
+  const people = s.cultures[w.culture[q] - 1]?.name;
+  const names = [w.realName(q).replace(/^the /i, ''), w.cityOf(q)?.name, people && `${people}land`].filter((name) => name && name.length <= 28).map((name) => `${pol.name} ${name}`);
+  names.push(`New ${pol.name}`);
+  return names.find((name) => !s.alive.some((other) => other !== id && s.polities[other - 1].name === name)) ?? names[0];
+}
+
 function colonyOf(w: World, pol: Polity, q: number): Polity | undefined {
   const geo = w.geo;
   const s = w.s;
@@ -634,7 +643,7 @@ function colonyOf(w: World, pol: Polity, q: number): Polity | undefined {
   }
   const colony = createPolity(w, q, 'colony', pol.culture, pol.faith, pol.id);
   if (!colony) return undefined;
-  colony.name = `${pol.name} ${w.realName(q).replace(/^the /, '') || w.placeName(q)}`.slice(0, 40);
+  colony.name = colonyName(w, pol, q, colony.id);
   const first = s.firsts.colony === undefined;
   if (first) s.firsts.colony = s.year;
   w.log('voyage', first ? 3 : 1, `${pol.name} plants a colony${w.whereabouts(q) || ` at ${w.placeName(q)}`}, an ocean away from home.`, w.cellOfProvince(q));
@@ -1047,6 +1056,7 @@ function wars(w: World, dt: number): void {
     const winner = loser === a ? b : a;
     const gains = loser === a ? war.gainB : war.gainA;
     const years = Math.max(1, Math.round(s.year - war.start));
+    const span = years === 1 ? 'a year' : `${years} years`;
     loser.stability = Math.max(0.02, loser.stability - 0.12 - (war.conflict ? 0.2 : 0));
     winner.stability = Math.min(1, winner.stability + 0.04);
     jolt(w, loser, 'war-lost', winner.name);
@@ -1066,7 +1076,7 @@ function wars(w: World, dt: number): void {
       let dead = 0;
       for (const entry of s.warLog ?? []) if (entry.great === war.conflict) dead += entry.dead[0] + entry.dead[1] + (entry.lost ? entry.lost[0] + entry.lost[1] : 0);
       for (const other of parts) if (s.wars.includes(other)) endWar(w, other, { how: 'great', beaten: loser.name });
-      w.log('peace', 3, `The great war ends after ${years} years with ${loser.name} beaten. About ${round(dead)} are dead, and borders across the world have moved.`, w.cellOfProvince(loser.capital));
+      w.log('peace', 3, `The great war ends after ${span} with ${loser.name} beaten. About ${round(dead)} are dead, and borders across the world have moved.`, w.cellOfProvince(loser.capital));
       congress(w, winner, loser, winners, losers);
       continue;
     }
@@ -1086,7 +1096,7 @@ function wars(w: World, dt: number): void {
       loser.fall = fallInWar('swallowed', winner, loser, war);
       absorb(w, loser, winner);
       w.log('war', loser.hailed === 2 ? 2 : 1, `${winner.name} swallows what is left of ${loser.name}.`, w.cellOfProvince(loser.capital));
-    } else if (war.big) w.log('peace', gains >= 8 && loser.pop >= 0.03 * s.worldPop ? 2 : 1, gains > 0 ? `After ${years} years of war ${loser.name} sues for peace; ${winner.name} keeps ${gains} provinces.` : `${winner.name} and ${loser.name} make peace after ${years} years with nothing changed but the graves.`, w.cellOfProvince(loser.capital));
+    } else if (war.big) w.log('peace', gains >= 8 && loser.pop >= 0.03 * s.worldPop ? 2 : 1, gains > 0 ? `After ${span} of war ${loser.name} sues for peace; ${winner.name} keeps ${gains === 1 ? 'one province' : `${gains} provinces`}.` : `${winner.name} and ${loser.name} make peace after ${span} with nothing changed but the graves.`, w.cellOfProvince(loser.capital));
   }
 }
 

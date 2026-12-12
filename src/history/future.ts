@@ -614,7 +614,7 @@ function catastrophes(w: World): void {
     if (hot >= 0) {
       let dead = 0;
       for (let p = 0; p < geo.P; p++) if (geo.pTemp[p] > 20 && w.km(hot, p) < 700) dead += strike(w, p, 0.004 + 0.006 * ramp(s.warming, 2, 4));
-      if (dead > 1e5) w.log('climate', 2, `Weeks of heat too wet to sweat in settle over ${w.placeName(hot)}${w.whereabouts(hot)}. ${round(dead)} die, most of them old, poor or working out of doors.`, w.cellOfProvince(hot));
+      if (dead > 1e5) w.log('climate', 2, `Weeks of heat too wet to sweat in settle over ${w.placeAndCountry(hot)}. ${round(dead)} die, most of them old, poor or working out of doors.`, w.cellOfProvince(hot));
     }
   }
 
@@ -835,20 +835,21 @@ export function futureInfo(w: World): FutureInfo {
 /** What a place of this size says of itself in the chronicle, when little else is happening. */
 export function futureColour(w: World, p: number): string[] {
   const place = w.placeName(p);
+  const here = w.placeAndCountry(p);
   const where = w.whereabouts(p);
   const city = w.cityOf(p);
   const lines: string[] = [];
   let wet = 0;
   for (let i = w.geo.provStart[p]; i < w.geo.provStart[p + 1]; i++) wet = Math.max(wet, w.drowned[w.geo.provCells[i]]);
-  if (wet > 40) lines.push(`Fishers at ${place}${where} set their nets over what were their grandparents' fields.`);
+  if (wet > 40) lines.push(`Fishers at ${here} set their nets over what were their grandparents' fields.`);
   if (w.uses(p, T['vertical-farming'])) lines.push(`The last combine harvester at ${place} goes to a museum. Supper grows in a tower on the edge of town.`);
   if (w.uses(p, T.arcologies) && city) lines.push(`Some children of ${city.name} grow up without ever leaving the one building: school on the fortieth floor, a park on the ninetieth.`);
   if (w.uses(p, T['neural-links'])) lines.push(`At ${place} a wedding is held with half the guests present only in each other's heads.`);
-  if (w.uses(p, T.fusion)) lines.push(`Power is so cheap at ${place}${where} that nobody can remember where the light switches are.`);
+  if (w.uses(p, T.fusion)) lines.push(`Power is so cheap at ${here} that nobody can remember where the light switches are.`);
   if (w.uses(p, T.maglev) && city) lines.push(`The floating train from ${city.name} is so quick that people live in one country's weather and work in another's.`);
-  if (w.uses(p, T.robotics)) lines.push(`At ${place}${where} the machines work through the night, and the ${group(Math.round(w.pPop[p] / 1000))} thousand who live there sleep.`);
-  if (w.tfr[p] < 1.5) lines.push(`Another school closes at ${place}${where} for want of children; it reopens as a home for the very old.`);
-  if (w.s.warming > 2 && w.geo.pTemp[p] > 22) lines.push(`At ${place}${where} people now do their shopping after midnight, when the air can be breathed.`);
+  if (w.uses(p, T.robotics)) lines.push(`At ${here} the machines work through the night, and the ${group(Math.round(w.pPop[p] / 1000))} thousand who live there sleep.`);
+  if (w.tfr[p] < 1.5) lines.push(`Another school closes at ${here} for want of children; it reopens as a home for the very old.`);
+  if (w.s.warming > 2 && w.geo.pTemp[p] > 22) lines.push(`At ${here} people now do their shopping after midnight, when the air can be breathed.`);
   if (w.s.warming > 1.8 && w.geo.pTemp[p] < 2) lines.push(`Wheat ripens${where || ` at ${place}`} where the ground used to be frozen all year.`);
   return lines;
 }
