@@ -43,6 +43,26 @@ world (old saves are like real history) and can be set in the address as `?seed=
 or `mode=real`. `bun scripts/history-spread.ts` runs twenty seeds side by side and prints how far
 apart they end up.
 
+## Your worlds
+
+The start screen puts the world last played first: **Continue** goes on with it, and behind the card
+the planet shows it as it was left and then lives through its history again (from the pictures the
+timeline keeps; with reduced motion asked for it stands still). Below are the saved worlds, each with
+a small map of its states, its age, its people and its largest state. These are worked out with every
+save and kept with the world's entry; worlds saved before that get them the first time they are
+listed. The three dots on a world, and the menu inside one, hold the rest:
+
+- **Rename**: a name in place of the seed. The seed stays what it was.
+- **Copy a link**: an address like `?world=ember+412&mode=real`, which offers that world on someone's
+  start screen. It begins nothing until they say so, and carries only the seed and the kind of
+  history: what you did in the world yourself is not part of it.
+- **Save to a file**: all of the world, the timeline and the moments kept for going back included, in
+  one `.hearth` file. **Open a file** on the start screen brings it in, beside the world it was made
+  from if that is still there. Worlds live in the browser, so this is how to keep one safe or move it.
+- **Delete** (start screen only): the world can be had back for ten seconds.
+
+`?seed=hearth&mode=wild` is another thing: it begins a world at once, for screenshots and measurements.
+
 ## Rewind and branch
 
 Drag the timeline back and press **Branch from here**. A new world is made that continues from
@@ -260,6 +280,10 @@ What the history works out is shown on the map of the world while it happens.
 - **Borders.** On the map of states, land that changes hands is swept over from the side of its new
   owner, or outwards from the capital of a new state, and stays lighter for about three seconds.
   The land and name of a fallen state fade. A state's name is lettered by the size of its land.
+- **Colours.** A state, faith or people keeps its colour for life, through every change of rank,
+  name or border, so a new colour means a new owner. The one exception: when two in the very same
+  colour come to touch, the one that has had it for less time takes another. Two that never touch
+  may share one; if both are in the legend, it adds the name of the largest town of each.
 - **News.** Each kind of news has its own small picture over its place. Point at one to read it,
   click it for its story. At most six show at once, two of a kind, the weightiest first. They go
   after six to fourteen seconds of running history, and stay while it is paused. One of them the

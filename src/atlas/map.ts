@@ -141,6 +141,8 @@ export class AtlasMap {
   crowd = false;
   /** For measuring only: bits that leave out lines (1), settlements (2), markers (4), labels (8) and war (16). */
   mute = 0;
+  /** No world is being watched: the map is a picture behind the start screen, without names or marks of war. */
+  bare = false;
   /** Asked every frame, once the camera has moved, for what lies over the map close up. */
   closeUp: ((now: number) => Cover | null) | null = null;
   private covered = false;
@@ -634,6 +636,11 @@ export class AtlasMap {
     return this.wars;
   }
 
+  /** Whether the world on show, or the one about to be, has anyone in it. */
+  get peopled(): boolean {
+    return ((this.pending ?? this.world)?.stats.population ?? 0) > 0;
+  }
+
   /** Whether ways asked for are still being found. */
   get routing(): boolean {
     return this.router.busy;
@@ -1084,7 +1091,7 @@ export class AtlasMap {
     const labelsBusy = this.labels.update(c, now, dt, !night);
     const hasMarkers = (this.stats.markers > 0 || this.traded !== null) && this.motion > 0;
     const hasRipples = this.ripples.length > 0;
-    const warShows = this.warBuffer.count > 0 && !(this.mute & 16) ? warFade : 0;
+    const warShows = this.warBuffer.count > 0 && !(this.mute & 16) && !this.bare ? warFade : 0;
     const hasWar = warShows > 0;
     const cover = this.closeUp?.(now) ?? null;
     // Once more after the cover goes, to clear it away.
@@ -1111,7 +1118,7 @@ export class AtlasMap {
     gl.viewport(0, 0, target.width, target.height);
     gl.disable(gl.BLEND);
     if (!hidden) {
-      this.blit.use().i('uImage', 0);
+      this.blit.use().i('uImage', 0).f('uEdge', (this.painted.width - 0.5) / target.width, (this.painted.height - 0.5) / target.height);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, target.texture);
       // Only the painted corner of the picture is stretched over the screen.
@@ -1223,7 +1230,7 @@ export class AtlasMap {
     }
 
     this.stats.labels = this.labels.count;
-    if (this.labels.count > 0 && !(this.mute & 8)) {
+    if (this.labels.count > 0 && !(this.mute & 8) && !this.bare) {
       const s = this.text.use();
       this.common(s, target.width, target.height, this.dpr);
       this.tex.text.bind(0);
@@ -1234,7 +1241,7 @@ export class AtlasMap {
     }
     // The marks of battle lie over the names: they are there to be clicked.
     if (warShows > 0) this.drawWar(this.warUnder, this.warBuffer.count - this.warUnder, warShows);
-    if (this.news.count > 0 && warFade > 0) this.drawNews(warFade);
+    if (this.news.count > 0 && warFade > 0 && !this.bare) this.drawNews(warFade);
     gl.bindVertexArray(null);
   }
 

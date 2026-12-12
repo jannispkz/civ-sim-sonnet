@@ -3,6 +3,7 @@ import { useRef } from 'preact/hooks';
 import { whatIsCarried, whatIsThere, type Told } from './hover.ts';
 import { AtlasMap, webgl2 } from '../atlas/map.ts';
 import { battleWords, standoffWords } from '../atlas/war.ts';
+import { prefersStill } from './backdrop.ts';
 import { formatYear } from '../shared/time.ts';
 import { useMountEffect } from './hooks.ts';
 import type { Shell } from './session.ts';
@@ -11,6 +12,8 @@ import type { Shell } from './session.ts';
 const CLICK_SLOP = 5;
 /** What the pointer rests on is read again this often, as history and the map move under it. */
 const REREAD_MS = 250;
+/** Degrees a second the planet behind the start screen turns: once round in two minutes. */
+const TURNING = 3;
 
 /** What is under a resting pointer, or nothing: other things say their own piece. */
 function under(shell: Shell, x: number, y: number): Told | null {
@@ -71,7 +74,9 @@ export function MapView({ shell }: { shell: Shell }) {
     if (map) {
       map.closeUp = (now) => shell.session?.near.frame(now) ?? null;
       shell.attach(map);
+      if (!shell.session) shell.toPlanet(0);
     }
+    const still = prefersStill();
     let last = 0;
     let told = -Infinity;
     let read = -Infinity;
@@ -80,7 +85,7 @@ export function MapView({ shell }: { shell: Shell }) {
       frame = requestAnimationFrame(loop);
       const dt = last ? Math.min(100, now - last) : 16;
       // Behind the start screen the Earth turns slowly, unless this machine finds that hard work.
-      if (!shell.session && !shell.busy && !press.current && last && map?.stats.quality === 1) camera.panBy(Math.min(50, dt) * 0.004, 0);
+      if (!shell.session && !shell.busy && !press.current && last && !still && map?.stats.quality === 1 && !camera.flying) camera.panBy((-Math.min(50, dt) / 1000) * TURNING * camera.px, 0);
       last = now;
       // While another world is on screen the Earth is not painted, and costs nothing.
       const away = Boolean(shell.session?.away);
@@ -200,7 +205,9 @@ export function MapView({ shell }: { shell: Shell }) {
 
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
-    shell.session?.endJourney(false);
+    // The planet behind the start screen can be turned by hand, and stays where it is.
+    if (!shell.session) return;
+    shell.session.endJourney(false);
     const [x, y] = at(event);
     // A pinch on a trackpad arrives as a wheel with the control key, in much smaller steps.
     const delta = event.deltaY * (event.deltaMode === 1 ? 33 : 1) * (event.ctrlKey ? 6 : 1);
@@ -208,6 +215,7 @@ export function MapView({ shell }: { shell: Shell }) {
   };
 
   const onDblClick = (event: MouseEvent) => {
+    if (!shell.session) return;
     const [x, y] = at(event);
     shell.camera.zoomAt(x, y, 2.2);
   };

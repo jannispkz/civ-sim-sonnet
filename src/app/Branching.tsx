@@ -1,7 +1,7 @@
 /** Rewind and branch, as the page shows it: the button while looking back, the progress, and the banner on a branch. */
 import { formatYear } from '../shared/time.ts';
 import { branchFromHere, branchYear, offerFor } from './branch.ts';
-import { titleOf } from './branches.ts';
+import { parentTitle } from './branches.ts';
 import { useStore } from './hooks.ts';
 import { rebuildPast } from './rebuild.ts';
 import type { Session, Shell } from './session.ts';
@@ -92,7 +92,7 @@ export function BranchBanner({ session }: { session: Session }) {
   return (
     <div class="branch-banner panel" role="note">
       <p>
-        <strong>{here ? 'A new world, branched from' : 'A branch of'} "{titleOf(session.seed, parent.line ?? [])}" at {formatYear(parent.year)}.</strong>{' '}
+        <strong>{here ? 'A new world, branched from' : 'A branch of'} "{parentTitle(session.seed, parent, session.shell.worlds)}" at {formatYear(parent.year)}.</strong>{' '}
         {here ? 'It is paused at that year. Everything before it is the same as the world it came from.' : 'Everything before that year is the same as the world it came from.'}
       </p>
       {session.acts.length === 0 && <p class="minor">Your powers work in this world too. Press G.</p>}
