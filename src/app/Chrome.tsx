@@ -1,12 +1,12 @@
 /** What frames the map: the date and pace, the layer tabs with their legend, and the tool buttons. */
 import { LAYERS, LAYER_HINTS, LAYER_TITLES, RAMPS, css, densityToUnit, incomeToUnit, type Layer } from '../atlas/layers.ts';
 import { UNALIGNED, blocs } from '../atlas/camps.ts';
-import { mapColours } from '../atlas/colours.ts';
+import { mapColours, type ColourKind } from '../atlas/colours.ts';
 import { TODAY, ageOf, formatYear } from '../shared/time.ts';
 import { Flag } from '../shared/earth.ts';
 import { battlesNow } from '../shared/war.ts';
 import type { Sound } from '../sound/sound.ts';
-import type { Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
+import type { CityInfo, Pace, RouteKind, WorldSnapshot } from '../shared/world.ts';
 import { BranchOffer } from './Branching.tsx';
 import { count } from './format.ts';
 import { useStore } from './hooks.ts';
@@ -14,6 +14,7 @@ import { FastIcon, FindIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from '
 import type { CardKind, Session } from './session.ts';
 import { SitToggle } from './SitBar.tsx';
 import { SoundControl } from './SoundControl.tsx';
+import { placeOf } from './story.ts';
 import { clock } from './wiring.ts';
 
 const PACES: { pace: Pace; title: string; doing: string; icon: () => preact.JSX.Element }[] = [
@@ -297,6 +298,32 @@ function ranking(session: Session, kind: CardKind): { id: number; name: string; 
   return rows;
 }
 
+/**
+ * Where to look for those of the legend whose colours could be mistaken for each other: the largest
+ * town of each, which the map names too, or failing one the real name of the country.
+ */
+export function whereabouts(session: Session, kind: ColourKind, rows: readonly { id: number; name: string; hue: number }[]): Map<number, string> {
+  const found = new Map<number, string>();
+  const unclear = rows.filter((row) => rows.some((other) => other !== row && mapColours.alike(kind, row, other)));
+  if (!unclear.length) return found;
+  const { cells, cities } = session.shown;
+  const ids = kind === 'political' ? cells.polity : kind === 'faith' ? cells.faith : cells.culture;
+  const largest = new Map<number, CityInfo>();
+  for (const city of cities) if (!city.ruined && city.population > (largest.get(ids[city.cell])?.population ?? 0)) largest.set(ids[city.cell], city);
+  for (const { id } of unclear) {
+    const town = largest.get(id);
+    if (town) {
+      found.set(id, town.name);
+      continue;
+    }
+    let heart = -1;
+    for (const c of session.keyframes.land) if (ids[c] === id && (heart < 0 || cells.population[c] > cells.population[heart])) heart = c;
+    const country = heart < 0 ? '' : placeOf(session, heart);
+    if (country) found.set(id, country);
+  }
+  return found;
+}
+
 /** The keys to the war art there is something of on the map. */
 function warKeys(world: WorldSnapshot, flags: Uint8Array): [string, string][] {
   const now = battlesNow(world.battles, world.year);
@@ -371,6 +398,7 @@ export function Legend({ session }: { session: Session }) {
     // The map does the same with the same world, so that the two always agree.
     mapColours.settle(session.shown, colourKind, session.keyframes.land);
     const camps = layer === 'political' && session.camps;
+    const places = camps ? null : whereabouts(session, colourKind, rows);
     body = camps ? (
       <CampKeys session={session} />
     ) : rows.length === 0 ? (
@@ -381,6 +409,7 @@ export function Legend({ session }: { session: Session }) {
             <button key={row.id} class="key" onClick={() => session.openCard(ranked, row.id)} title="Show its card">
               <i style={{ background: css(mapColours.rgb(colourKind, row)) }} />
               {row.name}
+              {places?.has(row.id) && <span class="legend-note">{places.get(row.id)}</span>}
             </button>
           ))}
         </div>
