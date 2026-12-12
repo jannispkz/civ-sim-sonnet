@@ -17,7 +17,7 @@ const SALT_INSTITUTIONS = 97;
 /** Customs as open as this hold no industry back. */
 const OPEN = 0.6;
 /** How fast customs change in a year where all read, all trade and the rulers will it. */
-const LEARN_CUSTOMS = 0.12;
+const LEARN_CUSTOMS = 0.1;
 /** Governments that answer to those they govern. */
 const FREE: Government[] = ['republic', 'democracy', 'federation'];
 /** The bit of `World.crops` that stands for rice. */
@@ -222,7 +222,7 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     const open = ramp(custom, 0.18, 0.52) * (foreign ? 0.3 + 0.5 * won : 1) * (1 - 0.5 * fever);
     const goal = clamp(0.02 + open * (0.6 + 0.25 * market + 0.25 * stable + (geo.pRes[p] & COAL ? 0.15 : 0)), 0, 1);
     // Each age of cheaper carriage and talk brings the example closer.
-    const rate = dt * 0.08 * (1 + w.integ[p]) * (atWar ? 0.3 : 1);
+    const rate = dt * 0.05 * (1 + 1.6 * w.integ[p]) * (atWar ? 0.3 : 1);
     ind += goal > ind ? rate * (ind + 0.004 + 0.1 * shown * open) * (goal - ind) : rate * 0.3 * (goal - ind);
   } else ind -= ind * near(dt, wild ? 0.05 : 0.01);
   // With machines to build the machines, the countries left behind catch up in the end.
@@ -269,10 +269,10 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     2 * ramp(income, 500, 1500) +
     13 * germ +
     11 * drugs +
-    3 * u(lo, hi, K_FERTILISER) +
-    21.5 * ramp(log10(income), 3.0, 4.35) +
+    2 * u(lo, hi, K_FERTILISER) +
+    18.5 * ramp(log10(income), 3.0, 4.35) +
     7 * w.elec[p] * ramp(income, 3000, 20000) +
-    4 * u(lo, hi, K_COMPUTING);
+    3 * u(lo, hi, K_COMPUTING);
   if (later) life = Math.min(99, life + longevity(w, p));
   if (wild && w.ashUntil[p] > year) life -= 14;
   w.e0[p] += (life - w.e0[p]) * near(dt, 0.04);

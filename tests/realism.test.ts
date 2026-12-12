@@ -22,6 +22,8 @@ const seen = {
   /** At 1 CE: the middle year farming reached the farmable parts of a country, and who lived where. */
   france: 0,
   britain: 0,
+  kyushu: 0,
+  easternHonshu: 0,
   southAmerica: 0,
   /** North Africa west of Egypt, which the valley of the Nile would otherwise speak for. */
   westOfEgypt: 0,
@@ -34,7 +36,16 @@ const seen = {
   greatWars: [] as number[],
   /** The most of mankind any one state held after 1000. */
   largestState: 0,
+  /** The larger states that had townsfolk but no town for a capital, by the year they were seen. */
+  withoutSeat: [] as string[],
 };
+
+function lookAtSeats(): void {
+  for (const id of w.s.alive) {
+    const state = w.s.polities[id - 1];
+    if (state.pop > 0.01 * w.s.worldPop && state.townsfolk > 0 && !w.cityOf(state.capital)) seen.withoutSeat.push(`${state.name} in ${Math.round(w.s.year)}`);
+  }
+}
 
 function watchStates(): void {
   for (const id of w.s.alive) seen.largestState = Math.max(seen.largestState, w.s.polities[id - 1].pop / w.s.worldPop);
@@ -68,6 +79,8 @@ beforeAll(() => {
   engine.advanceTo(1);
   seen.france = farmedBy(43, 51, -5, 8);
   seen.britain = farmedBy(50, 57, -8, 2);
+  seen.kyushu = farmedBy(31, 34, 129.3, 132);
+  seen.easternHonshu = farmedBy(35, 41.5, 138.3, 142.2);
   seen.southAmerica = people(-56, 12, -82, -34);
   seen.westOfEgypt = people(28, 37.5, -12, 12);
   for (let p = 0; p < geo.P; p++) if (within(p, -39, -11, 112, 154) && w.uses(p, T.farming)) seen.australianFarms++;
@@ -79,6 +92,7 @@ beforeAll(() => {
   for (let year = 1500; year < TODAY; year += 5) {
     engine.advanceTo(Math.min(TODAY, year + 5));
     watchStates();
+    if (year % 50 === 0) lookAtSeats();
     if (w.s.greatWars > wars) seen.greatWars.push(w.s.year);
     wars = w.s.greatWars;
   }
@@ -88,6 +102,12 @@ describe('the first farmers', () => {
   test('reach western Europe thousands of years before the common era', () => {
     expect(seen.france).toBeLessThan(-3500);
     expect(seen.britain).toBeLessThan(-2000);
+  });
+
+  test('reach Japan late, over the water and against rich shores, in the last two thousand years before the common era', () => {
+    expect(seen.kyushu).toBeGreaterThan(-2500);
+    expect(seen.kyushu).toBeLessThan(0);
+    expect(seen.easternHonshu).toBeGreaterThan(-1500);
   });
 
   test('never reach Australia', () => {
@@ -128,12 +148,38 @@ describe('states', () => {
     expect(seen.dictatorsAt1500).toBe(0);
   });
 
+  test('are ruled from a town wherever they have one', () => {
+    expect(seen.withoutSeat).toEqual([]);
+  });
+
   test('fight no great war before the age of engines is old', () => {
     for (const year of seen.greatWars) expect(year).toBeGreaterThan(1880);
   });
 
   test('never gather most of mankind under one government', () => {
     expect(seen.largestState).toBeLessThan(0.4);
+  });
+});
+
+describe('the world today', () => {
+  test('is as many, as rich and as long lived as the real one, within a fifth or so', () => {
+    const today = engine.stats();
+    expect(today.population).toBeGreaterThan(7.6e9);
+    expect(today.population).toBeLessThan(8.8e9);
+    expect(today.incomePerHead).toBeGreaterThan(14_000);
+    expect(today.incomePerHead).toBeLessThan(23_000);
+    expect(today.lifeExpectancy).toBeGreaterThan(69);
+    expect(today.lifeExpectancy).toBeLessThan(76);
+  });
+
+  test('has no state much larger than the largest real one', () => {
+    const areas = w.s.alive.map((id) => w.s.polities[id - 1].area);
+    expect(Math.max(...areas)).toBeLessThan(21e6);
+  });
+
+  test('has seen one to three great wars', () => {
+    expect(seen.greatWars.length).toBeGreaterThanOrEqual(1);
+    expect(seen.greatWars.length).toBeLessThanOrEqual(3);
   });
 });
 
