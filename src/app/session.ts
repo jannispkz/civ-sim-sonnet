@@ -4,6 +4,7 @@
  */
 import type { AtlasMap } from '../atlas/map.ts';
 import { ATLAS_SCALE, Camera, MAX_SCALE, wrapLon } from '../atlas/camera.ts';
+import { mapColours } from '../atlas/colours.ts';
 import type { Layer, Rgb } from '../atlas/layers.ts';
 import type { Earth } from '../shared/earth.ts';
 import { geographyOf } from '../shared/geography.ts';
@@ -234,6 +235,8 @@ export class Session {
     this.id = saved?.meta.id ?? `${history.seed}-${Date.now().toString(36)}`;
     this.status = { ...history.status };
     this.live = this.shown = history.snapshot;
+    mapColours.open(saved?.data.colours);
+    mapColours.write(this.live.year);
     this.keyframes = new Keyframes(shell.earth, shell.codec);
     this.series = new Series(saved?.data.series);
     this.series.cutAfter(history.status.year);
@@ -622,6 +625,7 @@ export class Session {
 
   private show(snapshot: WorldSnapshot, lived = false): void {
     this.shown = snapshot;
+    if (!this.replay) mapColours.write(snapshot.year);
     this.map?.setWorld(snapshot, lived);
   }
 
@@ -1579,7 +1583,7 @@ export class Session {
       const meta = this.meta;
       const world = {
         meta,
-        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.layer, sawToday: this.sawToday },
+        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.layer, sawToday: this.sawToday, colours: mapColours.notes() },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
       };

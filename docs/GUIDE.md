@@ -280,6 +280,10 @@ What the history works out is shown on the map of the world while it happens.
 - **Borders.** On the map of states, land that changes hands is swept over from the side of its new
   owner, or outwards from the capital of a new state, and stays lighter for about three seconds.
   The land and name of a fallen state fade. A state's name is lettered by the size of its land.
+- **Colours.** A state, faith or people keeps its colour for life, through every change of rank,
+  name or border, so a new colour means a new owner. The one exception: when two in the very same
+  colour come to touch, the one that has had it for less time takes another. Two that never touch
+  may share one; if both are in the legend, it adds the name of the largest town of each.
 - **News.** Each kind of news has its own small picture over its place. Point at one to read it,
   click it for its story. At most six show at once, two of a kind, the weightiest first. They go
   after six to fourteen seconds of running history, and stay while it is paused. One of them the
