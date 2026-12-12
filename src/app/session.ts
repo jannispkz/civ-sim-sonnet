@@ -10,18 +10,22 @@ import type { Earth } from '../shared/earth.ts';
 import { geographyOf } from '../shared/geography.ts';
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
 import { FATES, reachKm } from '../shared/acts.ts';
-import { stepLength, TODAY } from '../shared/time.ts';
+import { formatYear, stepLength, TODAY } from '../shared/time.ts';
 import { FRESH_YEARS } from '../shared/war.ts';
 import type { CreateRegister, Register } from '../shared/street.ts';
 import type { ActPreview, ActRecord, ActResult, Body, ChronicleEvent, CityInfo, CreateHistoryClient, CultureInfo, EventKind, FaithInfo, FateKind, HistoryClient, HistoryStatus, HistoryUpdate, Mode, Obituary, Pace, PlaceContext, PolityInfo, TeachOption, WorldSnapshot } from '../shared/world.ts';
 import { Sound } from '../sound/sound.ts';
 import type { Focus, SpaceScene } from '../space/scene.ts';
+import { Backdrop, prefersStill } from './backdrop.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
+import { factsOf, type WorldFacts } from './miniature.ts';
+import { download, fileName, fromFile, toFile } from './parcel.ts';
 import { CityRecord } from './records.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
 import type { Hit } from './search.ts';
 import { Series } from './series.ts';
+import type { Shared } from './share.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import type { Journey } from './journey.ts';
@@ -78,6 +82,8 @@ const AUTOSAVE_SECONDS = 5;
 const AUTOSAVE_REST = 40;
 /** The longest wait between autosaves, and the wait for a change that leaves the date as it was. */
 const AUTOSAVE_LONGEST = 40;
+/** How long a deleted world can be had back. */
+const UNDO_MS = 10_000;
 
 export class Session {
   /** The date and the pace: changes many times a second. */
@@ -96,6 +102,8 @@ export class Session {
   readonly checkpoints: Checkpoints;
   /** Set on a branch: the world it was made from, and the year. */
   readonly parent?: Parent;
+  /** What the user calls this world, if they have named it. */
+  name?: string;
   /** The banner of a branch just made is up. */
   fresh = false;
   /** The past is being run again to make checkpoints for a world saved without them (see `rebuild.ts`). */
@@ -228,6 +236,7 @@ export class Session {
     this.series.cutAfter(history.status.year);
     this.uncount = history.samples?.((sample) => this.series.put(sample.year, sample.stats));
     this.parent = saved?.meta.parent;
+    this.name = saved?.meta.name;
     // A checkpoint taken after the saved state belongs to a future that may not happen again.
     this.checkpoints = new Checkpoints(
       shell.codec,
@@ -1519,7 +1528,8 @@ export class Session {
 
   /** Called once a frame, after the view has moved. */
   tick(): void {
-    const outThere = this.shell.camera.planet;
+    // On the way down from the start screen one only passes through.
+    const outThere = this.shell.camera.planet && !this.shell.camera.flying;
     if (outThere !== this.outThere) {
       this.outThere = outThere;
       this.ui.emit();
@@ -1534,7 +1544,22 @@ export class Session {
   // ---------------------------------------------------------------- saving
 
   get meta(): WorldMeta {
-    return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now(), ...(this.parent ? { parent: this.parent } : null) };
+    if (this.facts?.of !== this.live) this.facts = { of: this.live, found: factsOf(this.live, this.shell.earth, mapColours.notes()) };
+    return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now(), ...(this.parent ? { parent: this.parent } : null), ...(this.name ? { name: this.name } : null), ...this.facts.found };
+  }
+  /** What the start screen will show of the present, so that two saves of one moment work it out once. */
+  private facts: { of: WorldSnapshot; found: WorldFacts } | null = null;
+
+  /** What the world is called where one speaks of it. */
+  get title(): string {
+    return this.name ?? this.seed;
+  }
+
+  /** Gives the world a name, which the next save keeps. */
+  rename(name: string | undefined): void {
+    this.name = name;
+    this.changes++;
+    this.ui.emit();
   }
 
   /**
@@ -1656,7 +1681,18 @@ export class Shell {
   readonly camera = new Camera();
   map: AtlasMap | null = null;
   session: Session | null = null;
+  /** The saved worlds, the last played first. One just deleted is not among them. */
   worlds: WorldMeta[] = [];
+  /** The saved worlds have not been read yet. */
+  looking = true;
+  /** A world deleted a moment ago, which can still be had back. */
+  discarded: WorldMeta | null = null;
+  /** A world someone sent a link to, offered on the start screen. */
+  invited: Shared | null = null;
+  /** What the planet behind the start screen shows. */
+  readonly backdrop: Backdrop;
+  /** Changes to `backdrop`. */
+  readonly scenery = new Store();
   /** What the start screen is waiting for, in words. */
   busy: string | null = null;
   /** A world is being made from another (see `branch.ts`): what it is doing, and how far it has got, 0 to 1. */
@@ -1672,21 +1708,55 @@ export class Shell {
     readonly sources: { createHistoryClient: CreateHistoryClient; createRegister: CreateRegister } = { createHistoryClient, createRegister },
     /** What packs the keyframes. The page passes one that works in a worker. */
     readonly codec: Codec = inPlace,
-  ) {}
+  ) {
+    this.backdrop = new Backdrop({ earth, codec, vault, map: () => this.map }, () => this.scenery.emit());
+  }
 
   async refresh(): Promise<void> {
     try {
-      this.worlds = await this.vault.list();
+      const all = await this.vault.list();
+      this.worlds = all.filter((world) => world.discarded === undefined);
+      // Deleted just before the page was closed, with nobody left to finish it.
+      for (const world of all) {
+        if (world.discarded !== undefined && world.id !== this.discarded?.id && Date.now() - world.discarded > UNDO_MS * 2) void this.vault.remove(world.id);
+      }
     } catch {
       this.worlds = [];
     }
+    this.looking = false;
     this.store.emit();
+    if (this.session || this.busy) return;
+    this.backdrop.show(this.worlds[0] ?? null);
+    void this.describe();
+  }
+
+  private readonly described = new Set<string>();
+  /** Finds what the list shows of worlds saved before it was kept with them, one after another. */
+  private async describe(): Promise<void> {
+    for (const world of this.worlds) {
+      if (this.session || this.busy || !this.map) return;
+      if (world.picture || this.described.has(world.id)) continue;
+      this.described.add(world.id);
+      try {
+        const past = await this.vault.past(world.id);
+        if (!past) continue;
+        const pictures = new Keyframes(this.earth, this.codec);
+        pictures.frames = past.frames.sort((a, b) => a.year - b.year);
+        const facts = factsOf(await pictures.decode(pictures.frames.at(-1)!), this.earth, past.colours);
+        await this.vault.amend(world.id, facts);
+        this.worlds = this.worlds.map((w) => (w.id === world.id ? { ...w, ...facts } : w));
+        this.store.emit();
+      } catch (error) {
+        console.warn('A saved world could not be pictured.', error);
+      }
+    }
   }
 
   /** The map arrives a moment after the page, and again never: a session started before it catches up here. */
   attach(map: AtlasMap | null): void {
     this.map = map;
     const session = this.session;
+    if (map) map.bare = !session;
     if (map && session) {
       map.setLayer(session.layer);
       map.setCamps(session.camps);
@@ -1700,7 +1770,8 @@ export class Shell {
       const name = seed.trim() || 'hearth';
       const history = await this.sources.createHistoryClient({ seed: name, mode });
       const session = new Session(this, history, this.sources.createRegister(name), null);
-      this.camera.flyTo(18, 22, this.camera.minScale * 1.02, 0);
+      // From the planet behind the start screen, which unrolls into the map.
+      this.camera.flyTo(18, 22, this.camera.minScale * 1.02, this.map && !prefersStill() ? 2 : 0);
       // Kept from its first moment, so that a reload straight away does not lose it.
       void session.save();
       return session;
@@ -1721,14 +1792,20 @@ export class Shell {
     this.busy = busy;
     this.error = null;
     this.store.emit();
+    this.backdrop.stop();
     try {
       this.session = await make();
       this.session.applyInsets();
+      if (this.map) this.map.bare = false;
+      // An address that offered this world would offer it again on a reload.
+      if (this.invited) history.replaceState(null, '', location.pathname);
+      this.invited = null;
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     }
     this.busy = null;
     this.store.emit();
+    if (!this.session) this.backdrop.show(this.worlds[0] ?? null);
     return this.session;
   }
 
@@ -1758,40 +1835,106 @@ export class Shell {
     await session.save(true);
     session.close();
     this.session = null;
-    this.map?.setWorld(emptyWorld(session.live));
-    // An Earth with nobody on it has nothing to show close up.
-    if (this.camera.scale > ATLAS_SCALE / 4) this.camera.flyTo(this.camera.lon, this.camera.lat, this.camera.minScale * 1.02, 0);
+    if (this.map) this.map.bare = true;
+    // The planet shows every world in the colours of its states, whatever was asked of the last one.
+    this.map?.setCamps(false);
+    this.toPlanet();
     await this.refresh();
   }
 
+  /** Draws back until the Earth is the planet behind the start screen. */
+  toPlanet(seconds = prefersStill() ? 0 : 1.8): void {
+    const camera = this.camera;
+    // From down among the houses the way out is long, and there is nothing to see on it any more.
+    if (camera.scale > ATLAS_SCALE / 4) camera.flyTo(camera.lon, camera.lat, camera.minScale * 1.02, 0);
+    camera.flyTo(camera.lon, 18, camera.globeScale, seconds);
+  }
+
+  // ---------------------------------------------------------------- saved worlds
+
+  /** Deletes a world for good. */
   async remove(id: string): Promise<void> {
     await this.vault.remove(id);
     await this.refresh();
   }
-}
 
-/** The Earth with nobody on it, for behind the start screen. */
-function emptyWorld(like: WorldSnapshot): WorldSnapshot {
-  const cells = like.cells;
-  return {
-    year: -9999,
-    cells: {
-      population: new Float32Array(cells.population.length),
-      polity: new Uint16Array(cells.polity.length),
-      culture: new Uint16Array(cells.culture.length),
-      faith: new Uint16Array(cells.faith.length),
-      farmed: new Uint8Array(cells.farmed.length),
-      forest: new Uint8Array(cells.forest.length).fill(255),
-      urban: new Uint8Array(cells.urban.length),
-      light: new Uint8Array(cells.light.length),
-      wealth: new Uint8Array(cells.wealth.length),
-      strife: new Uint8Array(cells.strife.length),
-    },
-    polities: [],
-    cities: [],
-    cultures: [],
-    faiths: [],
-    routes: [],
-    stats: like.stats,
-  };
+  private undo: ReturnType<typeof setTimeout> | undefined;
+
+  /** Deletes a world, and for a moment keeps it where it can be had back. */
+  async discard(id: string): Promise<void> {
+    const world = this.worlds.find((w) => w.id === id);
+    if (!world) return;
+    // Only the last one can be had back: an earlier one goes now.
+    const earlier = this.discarded;
+    clearTimeout(this.undo);
+    this.discarded = world;
+    this.undo = setTimeout(() => void this.forget(), UNDO_MS);
+    await this.vault.amend(id, { discarded: Date.now() });
+    if (earlier) await this.vault.remove(earlier.id);
+    await this.refresh();
+  }
+
+  /** Brings back the world just deleted. */
+  async restore(): Promise<void> {
+    const world = this.discarded;
+    if (!world) return;
+    clearTimeout(this.undo);
+    this.discarded = null;
+    await this.vault.amend(world.id, { discarded: undefined });
+    await this.refresh();
+  }
+
+  private async forget(): Promise<void> {
+    const world = this.discarded;
+    if (!world) return;
+    this.discarded = null;
+    await this.remove(world.id);
+  }
+
+  /** Gives a world a name of its own. An empty one, or its seed, takes the name away. */
+  async rename(id: string, wanted: string): Promise<void> {
+    const seed = this.worlds.find((w) => w.id === id)?.seed ?? this.session?.seed;
+    const trimmed = wanted.trim();
+    const name = trimmed && trimmed !== seed ? trimmed : undefined;
+    if (this.session?.id === id) this.session.rename(name);
+    await this.vault.amend(id, { name });
+    await this.refresh();
+  }
+
+  /** Writes a world to a file the user keeps. */
+  async exportWorld(id: string): Promise<void> {
+    await this.doing('Writing the file', async () => {
+      if (this.session?.id === id) await this.session.save(true);
+      const world = await this.vault.load(id);
+      if (!world) throw new Error('That world is no longer there.');
+      const { name, seed, year } = world.meta;
+      download(await toFile(world, this.vault, this.codec), fileName(name ?? seed, formatYear(year)));
+    });
+  }
+
+  /** Puts the world of a file among the saved ones. A world that is there already is left as it is, and this one comes beside it. */
+  async importWorld(file: Blob): Promise<void> {
+    await this.doing('Reading the file', async () => {
+      const world = await fromFile(file, this.codec);
+      const taken = (await this.vault.list()).some((w) => w.id === world.meta.id);
+      const id = taken ? `${world.meta.seed}-${Date.now().toString(36)}` : world.meta.id;
+      await this.vault.save({ ...world, meta: { ...world.meta, id, savedAt: Date.now() }, data: { ...world.data, id } });
+    });
+    await this.refresh();
+  }
+
+  /** Does something the page waits for, and says so meanwhile, or why it failed. */
+  private async doing(what: string, work: () => Promise<void>): Promise<void> {
+    if (this.busy) return;
+    this.busy = what;
+    this.error = null;
+    this.store.emit();
+    try {
+      await work();
+    } catch (error) {
+      this.error = noRoom(error) ? 'The browser has no room for that world. Delete one and try again.' : error instanceof Error ? error.message : String(error);
+    }
+    this.busy = null;
+    this.store.emit();
+  }
 }

@@ -64,6 +64,26 @@ world (old saves are like real history) and can be set in the address as `?seed=
 or `mode=real`. `bun scripts/history-spread.ts` runs twenty seeds side by side and prints how far
 apart they end up.
 
+## Your worlds
+
+The start screen puts the world last played first: **Continue** goes on with it, and behind the card
+the planet shows it as it was left and then lives through its history again (from the pictures the
+timeline keeps; with reduced motion asked for it stands still). Below are the saved worlds, each with
+a small map of its states, its age, its people and its largest state. These are worked out with every
+save and kept with the world's entry; worlds saved before that get them the first time they are
+listed. The three dots on a world, and the menu inside one, hold the rest:
+
+- **Rename**: a name in place of the seed. The seed stays what it was.
+- **Copy a link**: an address like `?world=ember+412&mode=real`, which offers that world on someone's
+  start screen. It begins nothing until they say so, and carries only the seed and the kind of
+  history: what you did in the world yourself is not part of it.
+- **Save to a file**: all of the world, the timeline and the moments kept for going back included, in
+  one `.hearth` file. **Open a file** on the start screen brings it in, beside the world it was made
+  from if that is still there. Worlds live in the browser, so this is how to keep one safe or move it.
+- **Delete** (start screen only): the world can be had back for ten seconds.
+
+`?seed=hearth&mode=wild` is another thing: it begins a world at once, for screenshots and measurements.
+
 ## Rewind and branch
 
 Drag the timeline back and press **Branch from here**. A new world is made that continues from

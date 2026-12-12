@@ -39,6 +39,14 @@ export interface WorldMeta {
   savedAt: number;
   /** Set on a branch: the world it was made from, and the year it was made at. */
   parent?: Parent;
+  /** What the user calls it, in place of its seed. */
+  name?: string;
+  /** The name of its age, its largest state and a small map of it (see `miniature.ts`). Worlds saved before these were kept get them on the start screen. */
+  age?: string;
+  largest?: string;
+  picture?: string;
+  /** When it was deleted. It can be had back for a moment, and is then removed for good. */
+  discarded?: number;
 }
 
 export interface Parent {
@@ -76,6 +84,10 @@ export interface SavedWorld {
 export interface Vault {
   list(): Promise<WorldMeta[]>;
   load(id: string): Promise<SavedWorld | null>;
+  /** The timeline of a world, without the world itself. */
+  past(id: string): Promise<(Pick<SavedWorld, 'frames' | 'routes'> & Pick<WorldData, 'colours'>) | null>;
+  /** Changes what the list says of a world, and leaves the world alone. A field set to undefined goes. */
+  amend(id: string, changes: Partial<Omit<WorldMeta, 'id'>>): Promise<void>;
   /**
    * Writes the world. Keyframes and routes already stored are left alone; ones no longer kept are
    * removed. May give back the milliseconds of it spent packing, which do not hold up the page.
@@ -88,6 +100,8 @@ export interface Vault {
 }
 
 const newestFirst = (a: WorldMeta, b: WorldMeta): number => b.savedAt - a.savedAt;
+
+const amended = (meta: WorldMeta, changes: Partial<WorldMeta>): WorldMeta => Object.fromEntries(Object.entries({ ...meta, ...changes }).filter(([, value]) => value !== undefined)) as unknown as WorldMeta;
 
 /** Keeps worlds in memory: for tests, and for browsers that refuse a database. */
 export function memoryVault(): Vault {
@@ -104,6 +118,14 @@ export function memoryVault(): Vault {
     load: async (id) => {
       const w = worlds.get(id);
       return w ? { ...w, checkpoints: (w.checkpoints ?? []).map(({ bytes: _, ...ref }) => ref) } : null;
+    },
+    past: async (id) => {
+      const w = worlds.get(id);
+      return w ? { frames: [...w.frames], routes: new Map(w.routes), colours: w.data.colours } : null;
+    },
+    amend: async (id, changes) => {
+      const w = worlds.get(id);
+      if (w) worlds.set(id, { ...w, meta: amended(w.meta, changes) });
     },
     save: async (world) => {
       const before = worlds.get(world.meta.id);
@@ -228,6 +250,24 @@ export function databaseVault(codec: Codec = inPlace): Vault {
       if (!meta || !data) return null;
       for (const frame of frames) written.add(frame);
       return { meta, data: { ...data, history: await unpacked(codec, data.history) }, frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])), checkpoints: rows };
+    },
+    async past(id) {
+      const t = (await database()).transaction(['data', 'frames', 'routes']);
+      const [data, frames, routeKeys, routeValues] = await Promise.all([
+        request(t.objectStore('data').get(id)) as Promise<WorldData | undefined>,
+        request(t.objectStore('frames').getAll(ofWorld(id))) as Promise<Keyframe[]>,
+        request(t.objectStore('routes').getAllKeys(ofWorld(id))) as Promise<[string, string][]>,
+        request(t.objectStore('routes').getAll(ofWorld(id))) as Promise<Uint8Array[]>,
+      ]);
+      return frames.length > 0 ? { frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])), colours: data?.colours } : null;
+    },
+    async amend(id, changes) {
+      const t = (await database()).transaction('worlds', 'readwrite');
+      const store = t.objectStore('worlds');
+      const meta = (await request(store.get(id))) as WorldMeta | undefined;
+      if (!meta) return;
+      store.put(amended(meta, changes));
+      await done(t);
     },
     async save(world) {
       const id = world.meta.id;
