@@ -13,7 +13,7 @@ import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } f
 import { Cause, PULLS, type BreakCause, type Battle, type Fall, type Government, type Jolt, type Obituary, type Peril, type Pull, type StateAffairs, type WarCause, type WarEnd, type WarRecord } from '../shared/world.ts';
 import { answered, breakLeague, callAllies, congress, councils, greatCamps, names, openGreatWar, sameLeague, settle } from './coalitions.ts';
 import { blocsOf, diplomacy, faithless, forgetState, mayBow, patronsOf, submit, tieBetween, tributariesOf } from './diplomacy.ts';
-import { EdgeKind } from './geo.ts';
+import { EdgeKind, SITES } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
 import { clamp, pow, ramp } from './math.ts';
@@ -858,6 +858,26 @@ function moveCapital(w: World, pol: Polity): void {
   if (best >= 0) pol.capital = best;
 }
 
+/** A court whose town has fallen, or which never had one, goes to the greatest town of the realm. */
+function reseat(w: World, pol: Polity): void {
+  const s = w.s;
+  const was = pol.capital;
+  moveCapital(w, pol);
+  const town = w.cityOf(pol.capital);
+  if (!town) {
+    pol.capital = was;
+    return;
+  }
+  const share = pol.pop / Math.max(1, s.worldPop);
+  if (!pol.hailed && share < 0.01) return;
+  let fallen: string | undefined;
+  for (let k = 0; k < SITES && !fallen; k++) {
+    const i = w.cityAt[was * SITES + k];
+    if (i >= 0) fallen = s.cities[i].name;
+  }
+  w.log('state', pol.hailed === 2 || share >= 0.03 ? 2 : 1, fallen ? `${fallen} lies in ruins, and the seat of ${pol.name} moves to ${town.name}${w.whereabouts(pol.capital)}.` : `${pol.name} takes ${town.name}${w.whereabouts(pol.capital)}, its greatest town, as its seat.`, w.cityCell(town));
+}
+
 /** Sets two states at war. `aid` is the number of the war an ally begins this one to help in. */
 export function startWar(w: World, a: Polity, b: Polity, conflict: number, big: boolean, over?: number, why?: WarCause, aid?: number): War | undefined {
   if (atWar(a, b) || a === b) return undefined;
@@ -1219,6 +1239,7 @@ function order(w: World, dt: number): void {
   for (let i = 0; i < count; i++) {
     const pol = s.polities[s.alive[i] - 1];
     if (pol.ended || pol.provinces <= 0) continue;
+    if (pol.townsfolk > 0 && !w.cityOf(pol.capital)) reseat(w, pol);
     const cap = pol.capital;
     const pop = Math.max(1, pol.pop);
     const elected = ELECTED.includes(pol.government);

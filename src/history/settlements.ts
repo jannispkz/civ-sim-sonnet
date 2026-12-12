@@ -88,11 +88,14 @@ function settleProvince(w: World, p: number, dt: number): number {
     const i = w.cityAt[p * SITES + k];
     if (i < 0) continue;
     const city = s.cities[i];
-    const due = weights > 0 ? (gathered * SHARE[k]) / (city.ruined ? weights + SHARE[k] : weights) : 0;
+    // Where every town has fallen, the first to rise again draws all who would live in one.
+    const among = city.ruined ? weights + SHARE[k] : weights;
+    const due = among > 0 ? (gathered * SHARE[k]) / among : 0;
     if (city.ruined) {
       // People drift back to a good site in the end.
-      if (!city.lost && due >= Math.max(400, 0.2 * city.peak) && !(s.wild && w.ashUntil[p] > s.year) && !razed(w, city)) {
+      if (!city.lost && due >= Math.max(400, Math.min(0.2 * city.peak, REFOUNDED)) && !(s.wild && w.ashUntil[p] > s.year) && !razed(w, city)) {
         city.ruined = false;
+        weights += SHARE[k];
         city.vigor = 0.5;
         city.peak = due * 0.5;
       } else {
@@ -114,7 +117,7 @@ function settleProvince(w: World, p: number, dt: number): number {
         if (first) s.firsts.million = s.year;
         w.log('city', first ? 3 : 1, first ? `${city.name} is the first city of a million people.` : `${city.name} passes a million people.`, w.cityCell(city));
       } else if (was < 1e7 && now >= 1e7) w.log('city', modern(w) ? 1 : 2, `${city.name} has grown into a city of ten million.`, w.cityCell(city));
-    } else if (city.peak >= 2500 && now < 0.1 * city.peak && before > 0) {
+    } else if (city.peak >= 2500 && now < Math.min(0.1 * city.peak, HAMLET) && before > 0) {
       city.ruined = true;
       city.pop = 0;
       inTowns -= now;
@@ -134,6 +137,11 @@ function settleProvince(w: World, p: number, dt: number): number {
   w.cityShare[p] = Math.min(0.98, inTowns / pop);
   return urban;
 }
+
+/** A shrunken great town is still a town, as Rome was after its empire: it is given up only when fewer than this are left. */
+const HAMLET = 1500;
+/** As many as this who would live in a town build one again on the best ruins, however great the town that fell. */
+const REFOUNDED = 5000;
 
 /** The share of the people it burnt with that makes a burnt town a town again and no longer ruins. */
 const REBUILT = 0.25;

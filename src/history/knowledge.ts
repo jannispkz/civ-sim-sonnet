@@ -7,8 +7,8 @@ import { GREATNESS } from '../shared/acts.ts';
 import { BEASTS, CROPS } from '../shared/earth.ts';
 import { personName } from '../shared/names.ts';
 import { TODAY } from '../shared/time.ts';
-import { canUse, recomputeCapacity, refreshUse, sameSky, seedField } from './field.ts';
-import { EdgeKind } from './geo.ts';
+import { canUse, cropsFor, overWater, recomputeCapacity, refreshUse, sameSky, seedField, wanting } from './field.ts';
+import { EdgeKind, SITES } from './geo.ts';
 import { clamp, exp, ln, pow, ramp } from './math.ts';
 import { addNotable } from './people.ts';
 import { modern } from './future.ts';
@@ -497,8 +497,8 @@ function hear(w: World, p: number, lo: number, hi: number, from: number, chance:
     }
   }
   // Seed from a far market comes with no knowledge of how it does in another climate.
-  if ((lo >>> T.farming) & 1 && w.crops[from] & w.geo.pCropOk[p] & ~w.crops[p] && w.roll(SALT_TAUGHT, p, salt + 100) < chance * (1 - 0.95 * ramp(Math.abs(w.geo.pTemp[p] - w.geo.pTemp[from]), 2, 8))) {
-    w.crops[p] |= w.crops[from] & w.geo.pCropOk[p];
+  if ((lo >>> T.farming) & 1 && w.crops[from] & cropsFor(w, p) & ~w.crops[p] && w.roll(SALT_TAUGHT, p, salt + 100) < chance * (1 - 0.95 * ramp(Math.abs(w.geo.pTemp[p] - w.geo.pTemp[from]), 2, 8))) {
+    w.crops[p] |= w.crops[from] & cropsFor(w, p);
     learnt = true;
   }
   if ((lo >>> T.herding) & 1 && w.beasts[from] & ~w.beasts[p] && w.roll(SALT_TAUGHT, p, salt + 101) < chance) {
@@ -541,19 +541,19 @@ function spreadTo(w: World, p: number, dt: number, pace: number): void {
         let ease = TECHS[t].spread * news;
         if (w.s.wild && shut(w, t)) continue;
         if (t === T.farming) {
-          if (geo.edgeKind[e] > EdgeKind.Coast || !(w.crops[q] & geo.pCropOk[p])) continue;
-          ease = 0.1 * sameSky(geo.edgeAlong[e], geo.pLat[p]);
+          if (geo.edgeKind[e] > EdgeKind.Coast || !(w.crops[q] & cropsFor(w, p))) continue;
+          ease = 0.1 * sameSky(geo.edgeAlong[e], geo.pLat[p]) * overWater(geo, p, e) * wanting(geo, geo.sites[p * SITES]);
         }
         if (w.roll(SALT_SPREAD + t * 131, p, q) >= pace * c * ease) continue;
         if (t < 32) lo |= 1 << t;
         else hi |= 1 << (t - 32);
         changed = true;
-        if (t === T.farming) w.crops[p] |= w.crops[q] & geo.pCropOk[p];
+        if (t === T.farming) w.crops[p] |= w.crops[q] & cropsFor(w, p);
       }
     }
     if (farms) {
       // Seed passes to where it will grow, and from north to south only slowly (see `sameSky`).
-      const crops = w.crops[q] & geo.pCropOk[p] & ~w.crops[p];
+      const crops = w.crops[q] & cropsFor(w, p) & ~w.crops[p];
       if (crops) {
         const fits = 0.03 * sameSky(geo.edgeAlong[e], geo.pLat[p]);
         for (let k = 0; k < 8; k++) {
