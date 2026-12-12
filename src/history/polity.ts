@@ -422,6 +422,7 @@ function arrives(days: number, reach: number): number {
 function act(w: World, dt: number): void {
   const geo = w.geo;
   const s = w.s;
+  const dread = 0.5 + 3.5 * ramp(s.year - (s.greatWarAt ?? s.techFirst[T.electricity] ?? s.year), 15, 45);
   for (let p = 0; p < geo.P; p++) {
     const id = w.owner[p];
     if (!id || w.movedAt[p] === s.step) continue;
@@ -495,7 +496,8 @@ function act(w: World, dt: number): void {
     if (uses(w, pol, T.television)) hazard *= 0.25;
     if (s.wild && s.wild.seal === id) hazard *= 5;
     // The great industrial powers watch each other, arm against each other and stumble into war.
-    if (uses(w, pol, T.electricity) && great.includes(id) && great.includes(other)) hazard *= 2 * (1 + pol.provinces / 30);
+    // Those who remember the last great war do not want another; those who never saw one think it will be short.
+    if (uses(w, pol, T.electricity) && great.includes(id) && great.includes(other)) hazard *= dread * (1 + pol.provinces / 30);
     // A colony wants the whole country.
     if (pol.government === 'colony') hazard *= 6;
     if (bond?.kind === 'alliance') hazard *= 0.5;
@@ -608,6 +610,8 @@ function unite(w: World, pol: Polity, them: Polity, dt: number, p: number, q: nu
   // A people that reads about itself is not bought or married away to strangers, and the larger
   // a realm already is, the more its neighbours fear joining it.
   if (!kin && (w.literacy[them.capital] > 0.3 || them.pop > 0.01 * s.worldPop)) return false;
+  // Small thrones are given up for one great country; a great one is not, whatever its people speak.
+  if (weighty(w, them)) return false;
   const big = (pol.pop + them.pop) / Math.max(1, s.worldPop) / 0.08;
   hazard /= 1 + big * big;
   if (hazard === 0 || w.roll(SALT_UNITE, p, q) >= hazard) return false;
@@ -616,6 +620,11 @@ function unite(w: World, pol: Polity, them: Polity, dt: number, p: number, q: nu
   absorb(w, them, pol);
   w.log('state', share >= 0.02 ? 2 : 1, kin ? `${them.name} joins ${pol.name}: one country now for the ${s.cultures[pol.culture - 1].name}.` : `${pol.name} annexes its small neighbour ${them.name} without a war.`, w.cellOfProvince(them.capital));
   return true;
+}
+
+/** Whether a state is among the larger ones of its time: one in seventy of mankind, or a million and a half square kilometres. */
+function weighty(w: World, pol: Polity): boolean {
+  return pol.pop > 0.014 * w.s.worldPop || pol.area > 1.5e6;
 }
 
 /** Land beyond the sea is held through a colony, once ships can cross oceans. */
@@ -1103,7 +1112,8 @@ function wars(w: World, dt: number): void {
     // Those who fought beside either, before they go home.
     const helpers = s.wars.filter((other) => other.aid === war.id).map((other) => s.polities[other.a - 1]);
     if (helpers.length >= 2) settle(w, winner, loser, [winner, loser, ...helpers]);
-    const small = loser.provinces <= Math.max(3, 0.4 * winner.provinces);
+    // A large country whose people follow what is done in its name loses provinces, but can no longer be taken whole and held.
+    const small = loser.provinces <= Math.max(3, 0.4 * winner.provinces) && !(weighty(w, loser) && political(w, loser.capital));
     // Under a crown without engines, one beaten may be left its own house for tribute. One small enough to swallow seldom is.
     const bows = war.aid === undefined && gains >= 1 && (small || gains >= 2) && mayBow(w, loser, winner) && tributariesOf(w, loser.id).length === 0 && w.roll(SALT_BOW, war.id) < (small ? 0.08 : 0.4);
     // A beaten state much smaller than its conqueror is taken whole.
@@ -1275,10 +1285,12 @@ function order(w: World, dt: number): void {
       continue;
     }
     if (pol.provinces >= 8 && pol.rebel >= 0 && w.owner[pol.rebel] === pol.id) {
+      const awake = w.culture[pol.rebel] !== pol.culture && w.uses(pol.rebel, T.radio) ? ramp(w.literacy[pol.rebel], 0.25, 0.7) : 0;
       // The more peoples a state holds, the more places a rising can start.
       const hazard = dt * 0.018 * (1 - pol.stability) * (2 * (pol.far / pop) + 2 * nation * (pol.foreign / pop) + 0.1) * Math.min(4, 1 + Math.max(0, pol.provinces - 800) / 600) *
         // Roads, couriers and written law hold distant peoples that custom alone would lose.
-        (w.uses(pol.capital, T.roads) ? 0.15 : 1) *
+        // Once strangers read and hear of peoples that rule themselves, no road holds them.
+        (w.uses(pol.capital, T.roads) ? 0.15 + 2 * awake : 1) *
         // The more of mankind one government holds, the more of it wants out.
         (1 + 20 * ramp(pop / Math.max(1, s.worldPop), 0.12, 0.3));
       if (w.roll(SALT_SECEDE, pol.id, 1) < hazard) secede(w, pol, pol.rebel);

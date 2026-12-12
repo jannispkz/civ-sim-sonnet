@@ -402,6 +402,8 @@ export class World {
   /** Where a province that knows farming but has no field yet would clear its first one; -1 otherwise. */
   bestCell: Int32Array;
   farmSince: Float32Array;
+  /** How far the customs of a place have been opened to industry by trade, schooling and example, 0 to 1, on top of what its people and state began with. */
+  opened: Float32Array;
   /** Years each wild plant has been gathered on each landmass, at `crop * 1024 + landmass`. */
   gathered: Float32Array;
   cityAt: Int32Array;
@@ -454,6 +456,7 @@ export class World {
     this.tfr = new Float32Array(P).fill(5.2);
     this.literacy = new Float32Array(P);
     this.ind = new Float32Array(P);
+    this.opened = new Float32Array(P);
     this.elec = new Float32Array(P);
     this.car = new Float32Array(P);
     this.phone = new Float32Array(P);

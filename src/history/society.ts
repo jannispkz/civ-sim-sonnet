@@ -3,6 +3,7 @@
  * they earn, how long they live, what they own. Slow quantities that follow what the province
  * knows and trades, each with its own lag.
  */
+import type { Government } from '../shared/world.ts';
 import { gardens, recomputeCapacity, refreshUse } from './field.ts';
 import { catchUp, increase, longevity, modern as isModern, prosperity, since, wantedBirths } from './future.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
@@ -12,6 +13,13 @@ import { unsteered, wildHarvest, wildLand } from './wild.ts';
 import type { World } from './world.ts';
 
 const SALT_INSTITUTIONS = 97;
+
+/** Customs as open as this hold no industry back. */
+const OPEN = 0.6;
+/** How fast customs change in a year where all read, all trade and the rulers will it. */
+const LEARN_CUSTOMS = 0.12;
+/** Governments that answer to those they govern. */
+const FREE: Government[] = ['republic', 'democracy', 'federation'];
 /** The bit of `World.crops` that stands for rice. */
 const RICE = 2;
 
@@ -22,6 +30,7 @@ const K_FARMING = T.farming;
 const K_HERDING = T.herding;
 const K_FACTORIES = T.factories;
 const K_ELECTRICITY = T.electricity;
+const K_RADIO = T.radio;
 const K_AUTOMOBILE = T.automobile;
 const K_MASONRY = T.masonry;
 const K_WRITING = T.writing;
@@ -197,10 +206,20 @@ function province(w: World, p: number, dt: number, year: number, births: number,
     // Customs of property, learning and trust differ from people to people and from realm to
     // realm, and nobody chooses theirs. A ruler of another tongue builds for itself: mines and
     // a port, not an industry among its subjects. Fevers sap the workers until there are cures.
-    const custom = w.fixed(SALT_INSTITUTIONS, w.culture[p]) * 0.7 + (pol ? w.fixed(SALT_INSTITUTIONS + 1, pol.id) : 0.2) * 0.3;
+    const born = w.fixed(SALT_INSTITUTIONS, w.culture[p]) * 0.7 + (pol ? w.fixed(SALT_INSTITUTIONS + 1, pol.id) : 0.2) * 0.3;
+    // But customs are not fate. Once the wireless tells everyone how others live, those who read
+    // and those who trade begin to want the same, and what they change stays changed. It goes as
+    // fast as their rulers let it: each generation of them opens the country or shuts it.
+    let won = w.opened[p];
+    if (pol && u(lo, hi, K_RADIO)) {
+      const will = ramp(w.fixed(SALT_INSTITUTIONS + 2, pol.id, Math.floor(year / 25)) + (FREE.includes(pol.government) ? 0.2 : 0), 0.3, 0.8);
+      const told = 1 + 0.5 * u(lo, hi, K_CONTAINERS) + 0.5 * u(lo, hi, K_INTERNET);
+      w.opened[p] = won += (1 - won) * near(dt, LEARN_CUSTOMS * will * stable * told * (w.literacy[p] + trades) * (atWar ? 0.3 : 1));
+    }
+    const custom = born + won * Math.max(0, OPEN - born);
     const foreign = pol !== undefined && pol.culture !== w.culture[p];
     const fever = geo.pDisease[p] * (u(lo, hi, K_ANTIBIOTICS) ? 0.3 : 1);
-    const open = ramp(custom, 0.18, 0.52) * (foreign ? 0.3 : 1) * (1 - 0.5 * fever);
+    const open = ramp(custom, 0.18, 0.52) * (foreign ? 0.3 + 0.5 * won : 1) * (1 - 0.5 * fever);
     const goal = clamp(0.02 + open * (0.6 + 0.25 * market + 0.25 * stable + (geo.pRes[p] & COAL ? 0.15 : 0)), 0, 1);
     // Each age of cheaper carriage and talk brings the example closer.
     const rate = dt * 0.08 * (1 + w.integ[p]) * (atWar ? 0.3 : 1);
