@@ -411,12 +411,14 @@ such as silk, sugar, tea and porcelain are carried in time to other lands that s
 Every few years history works out who can have what from where, and at what price. Goods take the
 cheapest way along the roads, rivers and sea lanes there are, and cost more the longer and harder it
 is: a border, a war and bad money all add to it. What carriers and market towns earn on the way makes
-those places richer and larger. No route is written in. When a mine gives out, a way is shut or a
+those places richer and larger. People who grow rich buy only so much more pepper or silk, and part of what
+is left over goes on machines. No route is written in. When a mine gives out, a way is shut or a
 crop is planted nearer to home, trade moves.
 
 Ten straits and canals matter to it, from the Danish straits to Malacca. Whoever holds the shore can
 take a toll, and shuts the strait to enemies in a war. Trade then goes round or stops. States that
-live by a strait fall out with whoever holds it, and some go to war over it. The card of the war says so.
+live by a strait fall out with whoever holds it. One with harbours and ships may go to war over it from
+far off and land on its shore. The card of the war says so.
 
 Money comes in stages:
 
