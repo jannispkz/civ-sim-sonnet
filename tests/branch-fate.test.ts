@@ -30,12 +30,16 @@ describe('a branch of a world with fates', () => {
       await parent.advanceTo(-1500);
 
       // A notable alive now: the youngest history has named, with the most years still ahead.
+      // Some are to die soon whatever anyone does, so a copy of the world goes ahead to see who does not.
+      const scout = await resumed(await parent.save());
+      await scout.advanceTo(-1480);
       let notable: Notable | null = null;
       for (let id = 1; ; id++) {
         const n = await parent.notable!(id);
         if (!n) break;
-        if (n.died === -1 && (!notable || n.born >= notable.born)) notable = n;
+        if (n.died === -1 && (await scout.notable!(id))!.died === -1 && (!notable || n.born >= notable.born)) notable = n;
       }
+      scout.dispose();
       expect(notable).not.toBeNull();
       const n = notable!;
       const atNotable = await parent.fingerprint();

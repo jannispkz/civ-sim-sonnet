@@ -93,7 +93,7 @@ function settleProvince(w: World, p: number, dt: number): number {
     const due = among > 0 ? (gathered * SHARE[k]) / among : 0;
     if (city.ruined) {
       // People drift back to a good site in the end.
-      if (!city.lost && due >= Math.max(400, Math.min(0.2 * city.peak, REFOUNDED)) && !(s.wild && w.ashUntil[p] > s.year) && !razed(w, city)) {
+      if (!city.lost && due >= Math.max(400, Math.min(0.2 * city.peak, city.razed === undefined ? REFOUNDED : Infinity)) && !(s.wild && w.ashUntil[p] > s.year) && !razed(w, city)) {
         city.ruined = false;
         weights += SHARE[k];
         city.vigor = 0.5;
@@ -140,7 +140,7 @@ function settleProvince(w: World, p: number, dt: number): number {
 
 /** A shrunken great town is still a town, as Rome was after its empire: it is given up only when fewer than this are left. */
 const HAMLET = 1500;
-/** As many as this who would live in a town build one again on the best ruins, however great the town that fell. */
+/** As many as this who would live in a town build one again on the best ruins, however great the town that fell. Where fire came from the sky it takes more to bring them back. */
 const REFOUNDED = 5000;
 
 /** The share of the people it burnt with that makes a burnt town a town again and no longer ruins. */
