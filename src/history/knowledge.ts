@@ -553,7 +553,8 @@ function spreadTo(w: World, p: number, dt: number, pace: number): void {
     }
     if (farms) {
       // Seed passes to where it will grow, and from north to south only slowly (see `sameSky`).
-      const crops = w.crops[q] & cropsFor(w, p) & ~w.crops[p];
+      let crops = w.crops[q] & ~w.crops[p];
+      if (crops) crops &= cropsFor(w, p);
       if (crops) {
         const fits = 0.03 * sameSky(geo.edgeAlong[e], geo.pLat[p]);
         for (let k = 0; k < 8; k++) {

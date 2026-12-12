@@ -396,7 +396,7 @@ let pace = new Uint8Array(0);
  */
 export function cropsFor(w: World, p: number): number {
   const ok = w.geo.pCropOk[p];
-  if (!(ok & RICE)) return ok;
+  if (!(ok & RICE) || w.geo.pTemp[p] >= RICE_HOME) return ok;
   const year = w.s.year;
   return w.geo.pTemp[p] >= RICE_HOME - (RICE_HOME - RICE_HARDY) * ramp(year, -4500, -300) - (RICE_HARDY - RICE_NORTHERN) * ramp(year, -300, 1850) ? ok : ok & ~RICE;
 }
