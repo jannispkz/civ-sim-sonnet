@@ -260,6 +260,7 @@ export const SHORTCUTS: [string, string][] = [
   [', and .', 'Slower and faster'],
   ['1 to 7', 'Map layers'],
   ['/', 'Find a place or a year'],
+  ['B', 'Sit back, or take over again'],
   ['N', 'Skip to the next big moment'],
   ['C', 'Chronicle'],
   ['W', 'Wars'],

@@ -5,6 +5,7 @@
  */
 import type { Earth } from '../shared/earth.ts';
 import { stepLength, TODAY, watchYearsPerSecond, yearsOwed } from '../shared/time.ts';
+import { Attention } from '../shared/interest.ts';
 import { momentAmong, seenKinds } from '../shared/moments.ts';
 import type { ChronicleEvent, EventKind, HistoryStatus, Pace, StatsSample, WorldSnapshot } from '../shared/world.ts';
 import { nextCheckpoint } from './checkpoints.ts';
@@ -26,6 +27,9 @@ export interface Host {
 export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply: Reply, transfer: Transferable[]) => void): Host {
   let engine: Engine | undefined;
   let pace: Pace = 'paused';
+  /** What has been seen at the Watch pace, which decides how fast that is, and the event time has slowed for. */
+  let attention = new Attention();
+  let news: number | undefined;
   /** Years the clock owes the world at the current pace. */
   let owed = 0;
   let last = 0;
@@ -71,15 +75,28 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
     due = nextCheckpoint(e.year);
   };
 
-  /** One step of the engine, and a checkpoint if the step carried the year over a boundary. */
-  const stepOn = (): void => {
+  /** One step of the engine, and a checkpoint if the step carried the year over a boundary. Returns whether it brought news to slow down for. */
+  const stepOn = (): boolean => {
     const e = engine!;
+    const had = e.events.length;
     e.step();
     sample();
     if (e.year >= due) keep();
+    return hear(had);
   };
 
-  const status = (): HistoryStatus => ({ year: engine!.year, pace, finished: engine!.finished });
+  /** Takes in the events since there were `had` of them. Only whoever watches at the Watch pace has time for them. */
+  const hear = (had: number): boolean => {
+    const events = engine!.events;
+    if (events.length === had) return false;
+    const watched = pace === 'watch' && targets.length === 0;
+    if (!watched) attention.pass(events.slice(had));
+    const found = watched ? attention.hear(events.slice(had)) : null;
+    if (found) news = found.id;
+    return found !== null;
+  };
+
+  const status = (): HistoryStatus => ({ year: engine!.year, pace, finished: engine!.finished, ...(news === undefined ? null : { news }) });
 
   const send = (withSnapshot: boolean): void => {
     const e = engine!;
@@ -137,12 +154,17 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
       if (pace === 'max') {
         while (e.year < limit && performance.now() - began < SLICE) stepOn();
       } else {
-        const rate = (e.mode === 'wild' ? wildPace(e.world) : watchYearsPerSecond(e.year)) * (pace === 'fast' ? FAST : 1);
+        const average = e.mode === 'wild' ? wildPace(e.world) : watchYearsPerSecond(e.year);
+        const rate = pace === 'fast' ? average * FAST : attention.rate(average, Math.min(0.25, (began - last) / 1000));
         // After a long pause of the thread (a hidden tab) do not try to catch up all at once.
         owed = yearsOwed(owed, (began - last) / 1000, rate, e.year);
         while (e.year < limit && owed >= stepLength(e.year) && performance.now() - began < SLICE) {
           owed -= stepLength(e.year);
-          stepOn();
+          if (!stepOn()) continue;
+          // Something to see: it is shown as it is at this very step, and time slows from here.
+          owed = 0;
+          report(true);
+          break;
         }
       }
       last = began;
@@ -167,6 +189,8 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
     switch (request.type) {
       case 'pace':
         pace = request.pace;
+        if (request.away) attention.lost(request.away);
+        if (request.linger) attention.linger(request.linger);
         last = performance.now();
         owed = 0;
         report(false);
@@ -204,7 +228,9 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         // The world just before the act is kept, exactly, so that it is always cheap to go back to and branch from.
         // A checkpoint already stands at this step when one was due, or when another act came first.
         if (e.world.s.step !== keptStep) keep();
+        const had = e.events.length;
         const result = e.act(request.act);
+        hear(had);
         // The page sees what it did at once, and the answer comes after the snapshot that shows it.
         if (result.ok) {
           sample();
@@ -247,6 +273,7 @@ export function createHost(loadEarth: () => Promise<Earth> | Earth, post: (reply
         void (async () => {
           try {
             engine = createEngine(await loadEarth(), request.seed, request.saved, request.mode);
+            attention = new Attention(engine.events);
             sample();
             send(true);
             // A new world keeps its first moment; a resumed one has had its own.

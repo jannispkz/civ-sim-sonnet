@@ -2671,6 +2671,56 @@ kbd {
   display: none;
 }
 
+/* The app has the camera: what it shows is told at the foot, and the rest of the interface makes way. */
+.sit-bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  max-width: 100%;
+  padding: 10px 14px 11px 18px;
+  animation: arrive 0.4s ease-out;
+}
+.sit-bar p {
+  margin: 0;
+  line-height: 1.4;
+}
+.sit-bar .actions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+.sit-bar.on {
+  width: min(720px, 100%);
+  justify-content: space-between;
+}
+.sit-bar button {
+  flex: none;
+  white-space: nowrap;
+}
+.sit-told {
+  min-width: 0;
+  font-size: 15.5px;
+}
+.sit-told .sit-when {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.sit-when b {
+  margin-right: 9px;
+  color: var(--gold);
+  font-weight: normal;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.sit-told .sit-more {
+  color: var(--muted);
+  font-size: 13.5px;
+  font-style: italic;
+}
+.app:has(.sit-bar.on) :is(.toolbar, .top-middle, .side, .sheet-holder, .find-holder, .hs-person),
+.app:has(.sit-bar.on) .foot > :not(.timeline, .sit-bar) {
+  display: none;
+}
+
 /* Finding a place or a year: a box over the top of the map. A click beside it puts it away. */
 .find-holder {
   position: absolute;
@@ -2914,6 +2964,18 @@ kbd {
   }
   .leap {
     margin-top: 5px;
+  }
+  .sit-bar {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 8px 12px 9px;
+  }
+  .sit-bar.on {
+    flex-wrap: nowrap;
+    align-items: flex-end;
+  }
+  .sit-told {
+    font-size: 14px;
   }
   .toolbar {
     order: 1;

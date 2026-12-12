@@ -2,7 +2,7 @@
  * The page's handle on a history running in a worker (see `HistoryClient` in the contract).
  * The page never touches the engine: it reads the latest snapshot and asks questions.
  */
-import type { ActPreview, ActResult, Checkpoint, ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Notable, Obituary, Pace, PlaceContext, StatsSample, TeachOption, WorldSnapshot } from '../shared/world.ts';
+import type { ActPreview, ActResult, Checkpoint, ChronicleEvent, CreateHistoryClient, HistoryClient, HistoryOptions, HistoryStatus, HistoryUpdate, Notable, Obituary, Pace, PlaceContext, StatsSample, TeachOption, Watching, WorldSnapshot } from '../shared/world.ts';
 import type { Reply, Request, WorkerLike } from './protocol.ts';
 
 interface Waiting {
@@ -64,10 +64,10 @@ export function connect(worker: WorkerLike, options: HistoryOptions): Promise<Hi
           listeners.delete(listener);
         };
       },
-      setPace(pace: Pace) {
+      setPace(pace: Pace, how?: Watching) {
         // Shown at once; the worker's next word confirms it.
         if (status) status = { ...status, pace };
-        send({ type: 'pace', pace });
+        send({ type: 'pace', pace, ...how });
       },
       advanceTo: (year) => ask<null>((id) => ({ type: 'advance', id, year })).then(() => undefined),
       seek: (year, moments) => ask<ChronicleEvent | null>((id) => ({ type: 'seek', id, year, moments })),

@@ -11,6 +11,7 @@ import { MapView } from './MapView.tsx';
 import { NearBar, NearNews, NearPerson } from './Near.tsx';
 import { OtherwiseSheet } from './Otherwise.tsx';
 import { PowerBar } from './Powers.tsx';
+import { onSit, SitBar } from './SitBar.tsx';
 import { SidePanel } from './Panels.tsx';
 import { SoundControl } from './SoundControl.tsx';
 import { SpacePanel, SpaceView, TravelBar } from './Space.tsx';
@@ -28,6 +29,10 @@ export function pressKey(shell: Shell, key: string): boolean {
   }
   const session = shell.session;
   if (!session || shell.progress) return false;
+  if (key === 'b' || key === 'B') {
+    session.sitback.toggle();
+    return true;
+  }
   const camera = shell.camera;
   const near = session.near;
   // On another world the arrows turn it, and what belongs to the Earth's map does nothing.
@@ -169,6 +174,7 @@ function World({ session, shell }: { session: Session; shell: Shell }) {
             <NearBar session={session} />
           </>
         )}
+        <SitBar session={session} />
         <Timeline session={session} />
       </div>
       {session.sheet === 'wars' && <WarsSheet session={session} />}
@@ -192,12 +198,23 @@ export function App({ shell }: { shell: Shell }) {
     let clicked: Element | null = null;
     const onPointer = (event: Event) => {
       clicked = (event.target as Element).closest('button');
+      wake(event);
+    };
+    // Whoever touches anything while the app has the camera has it back at once.
+    const wake = (event: Event) => {
+      if (!onSit(event.target)) shell.session?.sitback.stop(event.timeStamp);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Tab') clicked = null;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.key === 'Shift') return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
+      const sitback = shell.session?.sitback;
+      // Enter or Space on the button that gives it back is left to the button.
+      if (sitback?.on && !(onSit(target) && (event.key === ' ' || event.key === 'Enter'))) {
+        sitback.stop();
+        if (event.key === 'Escape' || event.key.toLowerCase() === 'b') return event.preventDefault();
+      }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       // A button reached by keyboard answers to Space and Enter. After a click, Space is for time again.
       if (tag === 'BUTTON' && (event.key === ' ' || event.key === 'Enter')) {
@@ -213,6 +230,7 @@ export function App({ shell }: { shell: Shell }) {
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('pointerdown', onPointer, true);
+    window.addEventListener('wheel', wake, { capture: true, passive: true });
     document.addEventListener('visibilitychange', onHide);
     const deafen = shell.sound.listen();
     void shell.refresh();
@@ -220,6 +238,7 @@ export function App({ shell }: { shell: Shell }) {
       deafen();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onPointer, true);
+      window.removeEventListener('wheel', wake, true);
       document.removeEventListener('visibilitychange', onHide);
     };
   });

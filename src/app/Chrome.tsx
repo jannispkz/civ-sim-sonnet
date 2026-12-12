@@ -12,6 +12,7 @@ import { count } from './format.ts';
 import { useStore } from './hooks.ts';
 import { FastIcon, FindIcon, FlatOutIcon, MenuIcon, PauseIcon, PlayIcon } from './icons.tsx';
 import type { CardKind, Session } from './session.ts';
+import { SitToggle } from './SitBar.tsx';
 import { SoundControl } from './SoundControl.tsx';
 import { placeOf } from './story.ts';
 import { clock } from './wiring.ts';
@@ -91,21 +92,30 @@ export function Masthead({ session }: { session: Session }) {
           <span class="pace-name">{session.race ? 'Racing' : session.status.finished && active === 'paused' && year < TODAY + 0.5 ? 'Today' : PACES.find((p) => p.pace === active)?.doing}</span>
         </div>
       )}
-      {!past && !near.close && <Leap session={session} />}
+      {!past && <Leap session={session} />}
       {past && <BranchOffer session={session} />}
     </div>
   );
 }
 
-/** Under the pace: a way past the quiet years, or what is being run to just now. */
+/** Under the pace: a way past the quiet years, or what is being run to just now; and the way to sit back. */
 function Leap({ session }: { session: Session }) {
+  useStore(session.sitback);
   const race = session.race;
+  if (session.near.close || session.sitback.on) {
+    return (
+      <div class="leap">
+        <SitToggle session={session} />
+      </div>
+    );
+  }
   if (!race) {
     return (
       <div class="leap">
         <button class="small quiet" onClick={() => session.skip()} title="Run ahead until something worth seeing happens, and stop there (N)">
           Skip to the next big moment
         </button>
+        <SitToggle session={session} />
       </div>
     );
   }
