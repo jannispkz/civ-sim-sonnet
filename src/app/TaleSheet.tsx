@@ -210,7 +210,7 @@ export function TaleSheet({ session }: { session: Session }) {
   const met = new Set<string>();
   const told = (name: string): boolean => met.has(name) || !met.add(name);
   return (
-    <Sheet title={`The story of ${called(who, who.name)}`} sub={high && then ? `At their height in ${formatYear(high[0])}: ${count(high[1])} people, ${placeInWorld(high[2])} ${KIND[then.kind]} in the world${high[4] >= 0.01 ? ` and ${percent(high[4])} of everyone alive` : ''}.` : undefined} onClose={close} wide kind="tale">
+    <Sheet title={`The story of ${called(who, who.name)}`} sub={high && then ? `${then.kind === 'culture' ? 'They' : 'It'} stood highest in ${formatYear(high[0])}: ${placeInWorld(high[2])} ${KIND[then.kind]} in the world, with ${count(high[1])} people${high[4] >= 0.01 ? `, ${percent(high[4])} of everyone alive` : ''}.` : undefined} onClose={close} wide kind="tale">
       {tale.course.length > 1 ? <Course session={session} tale={tale} /> : <p class="note">Their story has only just begun.</p>}
       <div class="tale-columns">
         <section>
