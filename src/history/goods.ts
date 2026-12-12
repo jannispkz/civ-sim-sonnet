@@ -182,6 +182,9 @@ export function yieldOf(w: World, p: number, good: number): number {
   return hands * (1 + 3 * ind);
 }
 
+/** The first computing machines run on glass valves: this many years go by before there are chips to sell. */
+const VALVES = 25;
+
 /**
  * What industry makes for others. Every industrial country builds some machines, but the ones that
  * sell are those ahead of the world; and a few places have the plant and the skill for chips.
@@ -190,7 +193,7 @@ export function industryOf(w: World, p: number): number {
   const ind = w.ind[p];
   if (ind <= 0.3) return 0;
   const ahead = w.income[p] / w.s.stats.income;
-  return (ahead > 1.5 ? 1 << G.machines : 0) | (ind > 0.55 && ahead > 1.8 && w.fixed(SALT_CLAY, p, 7) < 0.2 ? 1 << G.chips : 0);
+  return (ahead > 1.5 ? 1 << G.machines : 0) | (ind > 0.55 && ahead > 1.8 && w.s.year >= (w.s.techFirst[T.computing] ?? Infinity) + VALVES && w.fixed(SALT_CLAY, p, 7) < 0.2 ? 1 << G.chips : 0);
 }
 
 /** Whether a province keeps horses to sell: it has the herds and the open grass. */

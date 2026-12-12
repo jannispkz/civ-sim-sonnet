@@ -187,9 +187,15 @@ describe('news that can be followed up', () => {
     const old = session().events(3).find((e) => e.cell >= 0 && e.kind === 'state')!;
     await key('c');
     await click('Turning points');
-    all('.chronicle .event')
-      .find((row) => row.textContent?.includes(old.text))!
-      .click();
+    // The list draws only the rows that show, newest first: scroll down to it as a reader would.
+    const list = find('.chronicle-list')!;
+    const row = () => all('.chronicle .event').find((r) => r.textContent?.includes(old.text));
+    for (let top = 0; !row() && top < 62 * session().events(3).length; top += 400) {
+      list.scrollTop = top;
+      list.dispatchEvent(new window.Event('scroll'));
+      await page.frames(2);
+    }
+    row()!.click();
     await page.frames(3);
     await key('c');
     expect(find('.story-text')?.textContent).toBe(old.text);
