@@ -4,6 +4,7 @@
  */
 import type { AtlasMap } from '../atlas/map.ts';
 import { ATLAS_SCALE, Camera, MAX_SCALE, wrapLon } from '../atlas/camera.ts';
+import { mapColours } from '../atlas/colours.ts';
 import type { Layer, Rgb } from '../atlas/layers.ts';
 import type { Earth } from '../shared/earth.ts';
 import { geographyOf } from '../shared/geography.ts';
@@ -17,6 +18,7 @@ import { Sound } from '../sound/sound.ts';
 import type { Focus, SpaceScene } from '../space/scene.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { Keyframes, type Keyframe } from './keyframes.ts';
+import { CityRecord } from './records.ts';
 import { GROUP_RGB, POWERS, freshPlan, groupOf, inRange, townAt, toAct, type BarKind, type Plan, type Range } from './powers.ts';
 import { choicesOf, rootingFor, type Choice } from './follow.ts';
 import type { Rooting } from './rooting.ts';
@@ -204,6 +206,8 @@ export class Session {
   /** The latest year of the checkpoints handed over so far. */
   private handedUpTo = -Infinity;
   private placeAskedAt = 0;
+  private readonly record = new CityRecord();
+  private recalled = false;
   private replayWanted: Keyframe | null = null;
   private replayBusy = false;
   private heraldTimer: ReturnType<typeof setTimeout> | undefined;
@@ -232,6 +236,8 @@ export class Session {
     this.id = saved?.meta.id ?? `${history.seed}-${Date.now().toString(36)}`;
     this.status = { ...history.status };
     this.live = this.shown = history.snapshot;
+    mapColours.open(saved?.data.colours);
+    mapColours.write(this.live.year);
     this.keyframes = new Keyframes(shell.earth, shell.codec);
     this.series = new Series(saved?.data.series);
     this.series.cutAfter(history.status.year);
@@ -260,6 +266,7 @@ export class Session {
       this.savedAt = saved.meta.savedAt;
       this.savedYear = history.status.year;
     }
+    void this.recallRecord();
     this.near = new NearView({
       earth: shell.earth,
       camera: shell.camera,
@@ -339,7 +346,9 @@ export class Session {
       if (this.sheet === 'people') this.datePeople();
       else this.askAfter();
       if (!this.replay) {
-        this.show(this.live);
+        // Years run through in a race are not watched: the map takes their outcome as it finds it.
+        this.show(this.live, !this.race);
+        this.newRecord();
         this.refreshPlace();
         this.near.worldChanged();
         this.askObituary();
@@ -388,8 +397,27 @@ export class Session {
     void this.save();
   }
 
+  /** Looks through the kept pictures of a saved world for the largest city it has had, so that no lesser one is called a record. */
+  private async recallRecord(): Promise<void> {
+    const frames = this.keyframes.frames.slice();
+    const every = Math.max(1, Math.ceil(frames.length / 40));
+    try {
+      for (let i = 0; i < frames.length && !this.closed; i += every) this.record.recall((await this.keyframes.summary(frames[i])).cities);
+    } catch (error) {
+      console.error(error);
+    }
+    this.recalled = true;
+  }
+
+  /** Puts a mark on the map when a city has become the largest there has ever been. */
+  private newRecord(): void {
+    const news = this.recalled ? this.record.update(this.live) : null;
+    if (!news || this.race) return;
+    const at = this.spot(news.cell);
+    this.map?.tell(news, at.lon, at.lat);
+  }
+
   private absorb(events: readonly ChronicleEvent[], fresh: boolean, theirs?: ReadonlySet<number>): void {
-    let ripples = 0;
     let herald: ChronicleEvent | null = null;
     for (const event of events) {
       if (event.importance >= 2) this.notable.push(event);
@@ -399,14 +427,13 @@ export class Session {
         // What the user did is never pushed aside by anything.
         if (!theirs?.has(event.id) && (event.act || (!herald?.act && (!herald?.fork || event.fork)))) herald = event;
       }
-      // At speed a great many things happen at once; a handful of ripples says enough.
       if (fresh && !this.replay && event.act && event.cell >= 0) {
         const at = this.spot(event.cell);
         this.map?.ripple(at.lon, at.lat, GROUP_RGB[event.group ?? 'wrath'], true);
-      } else if (fresh && !this.replay && event.importance >= 2 && event.cell >= 0 && ripples < 5) {
-        ripples++;
+      } else if (fresh && !this.replay && !this.race && event.cell >= 0 && !event.body) {
+        // The map gives each kind its own mark, and room to only a few at once.
         const at = this.spot(event.cell);
-        this.map?.ripple(at.lon, at.lat, EVENT_COLORS[event.kind] ?? GOLD);
+        this.map?.tell(event, at.lon, at.lat);
       }
     }
     if (fresh && herald && !this.replay && (herald.act || (!this.herald?.act && (!this.herald?.fork || herald.fork)))) {
@@ -615,9 +642,10 @@ export class Session {
 
   // ---------------------------------------------------------------- what the map shows
 
-  private show(snapshot: WorldSnapshot): void {
+  private show(snapshot: WorldSnapshot, lived = false): void {
     this.shown = snapshot;
-    this.map?.setWorld(snapshot);
+    if (!this.replay) mapColours.write(snapshot.year);
+    this.map?.setWorld(snapshot, lived);
   }
 
   setLayer(layer: Layer): void {
@@ -1559,7 +1587,7 @@ export class Session {
       const meta = this.meta;
       const world = {
         meta,
-        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.layer, sawToday: this.sawToday, rooting: this.rooting.data() },
+        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.layer, sawToday: this.sawToday, colours: mapColours.notes(), rooting: this.rooting.data() },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
       };

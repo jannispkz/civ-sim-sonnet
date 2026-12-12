@@ -3,10 +3,11 @@
  * the picture of rendered text they are cut from.
  */
 import type { Earth, Feature, FeatureKind } from '../shared/earth.ts';
-import type { Camera } from './camera.ts';
+import { wrapLon, type Camera } from './camera.ts';
 import { CANALS, type CanalId } from './canal.ts';
 import type { Rgb } from './layers.ts';
 import type { PlacedCity } from './scene.ts';
+import { NEWS_RADIUS } from './news.ts';
 import { MARK_LIFT, MARK_RADIUS, warAlpha, warSize, type BattleMark } from './war.ts';
 
 export const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'P052', 'C059', 'Century Schoolbook', 'Noto Serif', Georgia, serif";
@@ -60,6 +61,26 @@ const TOWN_ABOVE_PX = 2600;
 
 /** Where the name of a country is tried, in its own heights up and down from the middle. */
 const NUDGES = [0, -1.1, 1.1, -2.2, 2.2];
+/** The sizes states are lettered in: a name grows and shrinks with its land on the screen. */
+const STATE_SIZES = [12, 14, 16, 19, 22];
+/** Letter spacing as a share of the size, and the width a letter then takes. */
+const STATE_SPACING = 0.27;
+const STATE_LETTER = 0.93;
+/** How quickly a name follows its country, and the seconds the name of a fallen state takes to go. */
+const FOLLOW = 3.2;
+const FALLEN_SECONDS = 2;
+
+/**
+ * The size for the name of a state whose land is so many pixels wide and high. One that is
+ * lettered already changes only when its land has clearly outgrown the size it has.
+ */
+export function stateSize(width: number, height: number, letters: number, now = 0): number {
+  const room = (width * 0.9 - 20) / (Math.max(3, letters) * STATE_LETTER);
+  const want = Math.min(12 + Math.max(0, room - 13) * 0.32, Math.max(12, height * 0.34));
+  const off = (size: number) => Math.abs(size - want) - (size === now ? 0.9 : 0);
+  return STATE_SIZES.reduce((best, size) => (off(size) < off(best) ? size : best));
+}
+
 /** Zoom (screen pixels per degree) from which a feature of a rank is named. */
 const RANK_PX = [0, 5, 10, 21, 42, 85, 150];
 
@@ -81,6 +102,8 @@ interface Candidate {
   reach?: number;
   /** For the name of a country: its height in degrees, within which the name may be moved. */
   room?: number;
+  /** For the name of a state: how wide its land is in degrees, by which it is sized. */
+  span?: number;
 }
 
 /** A name written across a country: a state, or a stretch of one faith or culture. */
@@ -115,6 +138,19 @@ interface Shown {
   side: number;
   /** Fading out only to come back on another side. */
   moving?: boolean;
+  /** Where the name of a country is and how large, on its way to where it should be. */
+  lon: number;
+  lat: number;
+  size: number;
+  /** The picture it was last cut from, used until one of its new size is drawn. */
+  picture?: string;
+  /** The size that picture was drawn in, the size and tone last looked up, and whether that one is still to be drawn. */
+  drawn?: number;
+  wants?: number;
+  tone?: Tone;
+  late?: boolean;
+  /** Its state is no more: it goes slowly. */
+  fallen?: boolean;
 }
 
 interface Slot {
@@ -124,7 +160,7 @@ interface Slot {
   height: number;
 }
 
-const FLOATS = 10;
+export const LABEL_STRIDE = 11;
 
 export class Labels {
   private features: Candidate[] = [];
@@ -132,6 +168,10 @@ export class Labels {
   private territories: Candidate[] = [];
   private pins: readonly BattleMark[] = [];
   private pinned = '';
+  private notes: readonly { lon: number; lat: number; dx: number; dy: number }[] = [];
+  private jumped = true;
+  /** Change without movement. */
+  still = false;
   private canals: Candidate[] = [];
   private readonly shown = new Map<string, Shown>();
   private readonly metrics = new Map<string, Metrics>();
@@ -145,7 +185,7 @@ export class Labels {
   private stale = true;
   private tone: Tone = 'day';
   /** Instances ready for the shader. */
-  data = new Float32Array(FLOATS * 256);
+  data = new Float32Array(LABEL_STRIDE * 256);
   count = 0;
   /** Called with a rendered name to copy into the picture. */
   onRaster: (x: number, y: number, image: ImageData) => void = () => {};
@@ -199,7 +239,9 @@ export class Labels {
     this.stale = true;
   }
 
-  setTerritories(shapes: readonly Territory[]): void {
+  /** `lived` is whether the world has only moved on since the last time, and not jumped to another year. */
+  setTerritories(shapes: readonly Territory[], lived = false): void {
+    this.jumped = !lived;
     this.territories = shapes.map((s) => {
       const [r, g, b] = s.color.map((v) => Math.round(v * 0.24));
       const state = s.kind === 'state';
@@ -207,7 +249,7 @@ export class Labels {
         // The colour is part of the picture, so a name is drawn again when its country changes colour.
         key: `${s.key}:${s.text}:${r},${g},${b}`,
         text: s.text,
-        style: { size: state ? 13 : 13.5, spacing: state ? 3.5 : 0.8, upper: state, italic: !state, weight: 600, color: `rgba(${r}, ${g}, ${b}, 0.95)`, halo: 'rgba(250, 245, 232, 0.78)', haloWidth: 2.4 },
+        style: { size: state ? 14 : 13.5, spacing: state ? 14 * STATE_SPACING : 0.8, upper: state, italic: !state, weight: 600, color: `rgba(${r}, ${g}, ${b}, 0.95)`, halo: 'rgba(250, 245, 232, 0.78)', haloWidth: 2.4 },
         lon: s.lon,
         lat: s.lat,
         priority: 70 + Math.log10(s.cells + 1) * 8,
@@ -218,6 +260,7 @@ export class Labels {
         angle: 0,
         lift: 0,
         room: s.height,
+        span: state ? s.width : undefined,
       };
     });
     this.stale = true;
@@ -232,6 +275,14 @@ export class Labels {
     this.pins = shown;
     this.stale = true;
   }
+
+  /** The marks of the news, and how far each floats from its place, which names keep clear of too. */
+  setNotes(notes: readonly { lon: number; lat: number; dx: number; dy: number }[]): void {
+    this.notes = notes;
+    this.crowded = true;
+  }
+  /** The marks have moved since the names were laid out. */
+  private crowded = false;
 
   /** The canals dug by now. A cut a few pixels long is found by its name. */
   setCanals(open: readonly CanalId[]): void {
@@ -265,7 +316,8 @@ export class Labels {
   }
 
   private measure(candidate: Candidate): Metrics {
-    let m = this.metrics.get(candidate.key);
+    const key = pictureOf(candidate);
+    let m = this.metrics.get(key);
     if (m) return m;
     const style = candidate.style;
     const ctx = this.context;
@@ -274,13 +326,13 @@ export class Labels {
     const text = style.upper ? candidate.text.toUpperCase() : candidate.text;
     const pad = Math.ceil(style.haloWidth * this.dpr) + 2;
     m = { width: Math.ceil(ctx.measureText(text).width) + pad * 2, height: Math.ceil(style.size * this.dpr * 1.42) + pad * 2 };
-    this.metrics.set(candidate.key, m);
+    this.metrics.set(key, m);
     return m;
   }
 
   /** Draws one name and hands it over; false when the picture is full. */
   private raster(label: Shown): boolean {
-    const key = `${this.tone}:${label.candidate.key}`;
+    const key = `${this.tone}:${pictureOf(label.candidate)}`;
     if (this.slots.has(key)) return true;
     const { width, height } = label.metrics;
     if (width > 1024 || height > 96) return true;
@@ -388,11 +440,25 @@ export class Labels {
       }
     }
 
+    if (warAlpha(px) >= 0.5) {
+      const size = warSize(px);
+      const r = NEWS_RADIUS * size + 2;
+      for (const note of this.notes) {
+        const { x, y, facing } = camera.locate(note.lon, note.lat);
+        if (facing <= 0.08 || x < -40 || x > w + 40 || y < -20 || y > h + 80) continue;
+        claim(x + note.dx * size - r, y - note.dy * size - r, x + note.dx * size + r, y - note.dy * size + r);
+      }
+    }
+
     const kept = new Set<string>();
     const sameName = new Map<string, [number, number][]>();
     let placed = 0;
     for (const c of pool) {
       if (placed >= 260) break;
+      if (c.span !== undefined) {
+        const size = stateSize(c.span * px, c.room! * px, c.text.length, this.shown.get(c.key)?.candidate.style.size);
+        if (size !== c.style.size) c.style = { ...c.style, size, spacing: size * STATE_SPACING };
+      }
       const m = this.measure(c);
       const lw = m.width / d;
       const lh = m.height / d;
@@ -453,6 +519,7 @@ export class Labels {
         before.candidate = c;
         before.metrics = m;
         before.target = 1;
+        before.fallen = false;
         // A visible name does not jump to another side of its dot; it fades out and back in.
         before.moving = before.side !== chosen.side && before.alpha > 0.05;
         if (before.moving) before.target = 0;
@@ -462,10 +529,15 @@ export class Labels {
           before.side = chosen.side;
         }
       } else {
-        this.shown.set(c.key, { candidate: c, metrics: m, dx: chosen.dx, dy: chosen.dy, alpha: 0, target: 1, side: chosen.side });
+        this.shown.set(c.key, { candidate: c, metrics: m, dx: chosen.dx, dy: chosen.dy, alpha: 0, target: 1, side: chosen.side, lon: c.lon, lat: c.lat, size: c.style.size });
       }
     }
-    for (const [key, label] of this.shown) if (!kept.has(key)) label.target = 0;
+    const standing = new Set(this.territories.map((c) => c.key.split(':', 1)[0]));
+    for (const [key, label] of this.shown) {
+      if (kept.has(key)) continue;
+      if (label.target > 0) label.fallen = showTerritories && !this.jumped && label.candidate.span !== undefined && !standing.has(key.split(':', 1)[0]);
+      label.target = 0;
+    }
   }
 
   /**
@@ -473,11 +545,14 @@ export class Labels {
    * Returns whether anything is still fading, so that the map keeps drawing.
    */
   update(camera: Camera, now: number, dt: number, showTerritories: boolean): boolean {
+    // Names make way for marks with the next change of the world, or soon if there is none.
+    if (this.crowded && now - this.last.at > 400) this.stale = true;
     const moved = Math.abs(camera.px / this.last.scale - 1) > 0.03 || Math.abs(camera.curl - this.last.curl) > 0.04 || Math.hypot((camera.lon - this.last.lon) * camera.scaleX, (camera.lat - this.last.lat) * camera.px) > 28;
     if ((this.stale || moved) && now - this.last.at > (this.stale ? 0 : 90)) {
       if (this.stale && this.slots.size > 0 && this.toneOfSlots !== this.tone) this.clearAtlas();
       this.toneOfSlots = this.tone;
       this.layout(camera, showTerritories);
+      this.crowded = false;
       this.last = { lon: camera.lon, lat: camera.lat, scale: camera.px, curl: camera.curl, at: now };
       this.stale = false;
     }
@@ -486,7 +561,9 @@ export class Labels {
     let budget = 14;
     for (const label of this.shown.values()) {
       if (budget <= 0) break;
-      if (label.target <= 0 || this.slots.has(`${this.tone}:${label.candidate.key}`)) continue;
+      if (label.target <= 0) continue;
+      const known = label.late === false && label.wants === label.candidate.style.size && label.tone === this.tone;
+      if (this.slots.has(known ? label.picture! : `${this.tone}:${pictureOf(label.candidate)}`)) continue;
       budget--;
       if (!this.raster(label)) {
         // Full. Start over; what is on screen gets drawn again over the next frames.
@@ -495,16 +572,24 @@ export class Labels {
       }
     }
 
-    if (this.data.length < this.shown.size * FLOATS) this.data = new Float32Array(this.shown.size * FLOATS * 2);
+    if (this.data.length < this.shown.size * LABEL_STRIDE) this.data = new Float32Array(this.shown.size * LABEL_STRIDE * 2);
     let o = 0;
     let fading = false;
     const step = dt / 0.22;
     const d = this.dpr;
+    const follow = this.still || this.jumped ? 1 : 1 - Math.exp(-dt * FOLLOW);
     for (const [key, label] of this.shown) {
-      const slot = this.slots.get(`${this.tone}:${label.candidate.key}`);
+      if (label.late !== false || label.wants !== label.candidate.style.size || label.tone !== this.tone) {
+        const own = `${this.tone}:${pictureOf(label.candidate)}`;
+        label.wants = label.candidate.style.size;
+        label.tone = this.tone;
+        label.late = !this.slots.has(own);
+        if (!label.late) [label.picture, label.drawn] = [own, label.wants];
+      }
+      const slot = label.picture === undefined ? undefined : this.slots.get(label.picture);
       const target = slot ? label.target : 0;
       if (label.alpha < target) label.alpha = Math.min(target, label.alpha + step);
-      else if (label.alpha > target) label.alpha = Math.max(target, label.alpha - step * 1.4);
+      else if (label.alpha > target) label.alpha = Math.max(target, label.alpha - (label.fallen ? dt / FALLEN_SECONDS : step * 1.4));
       if (label.alpha !== label.target) fading = true;
       if (label.alpha <= 0 && label.target <= 0) {
         this.shown.delete(key);
@@ -514,8 +599,24 @@ export class Labels {
       }
       if (!slot || label.alpha <= 0) continue;
       const c = label.candidate;
-      this.data[o] = c.lon;
-      this.data[o + 1] = c.lat;
+      const east = wrapLon(c.lon - label.lon);
+      const north = c.lat - label.lat;
+      const size = c.style.size;
+      // The name of a country slides along with it and grows with it; every other one stays where it is.
+      if (c.room === undefined || Math.hypot(east, north) * camera.px < 0.4) [label.lon, label.lat] = [c.lon, c.lat];
+      else {
+        label.lon = wrapLon(label.lon + east * follow);
+        label.lat += north * follow;
+        fading = true;
+      }
+      if (c.room === undefined || Math.abs(size - label.size) < 0.12) label.size = size;
+      else {
+        label.size += (size - label.size) * follow;
+        fading = true;
+      }
+      const scale = label.size / label.drawn!;
+      this.data[o] = label.lon;
+      this.data[o + 1] = label.lat;
       this.data[o + 2] = label.dx * d;
       this.data[o + 3] = -label.dy * d;
       this.data[o + 4] = slot.x;
@@ -524,9 +625,10 @@ export class Labels {
       this.data[o + 7] = slot.height;
       this.data[o + 8] = label.alpha;
       this.data[o + 9] = c.angle;
-      o += FLOATS;
+      this.data[o + 10] = Math.abs(scale - 1) < 0.001 ? 1 : scale;
+      o += LABEL_STRIDE;
     }
-    this.count = o / FLOATS;
+    this.count = o / LABEL_STRIDE;
     return fading;
   }
   private toneOfSlots: Tone = 'day';
@@ -536,6 +638,9 @@ export class Labels {
     return [...this.shown.values()].filter((l) => l.target > 0).map((l) => l.candidate.text);
   }
 }
+
+/** A name in the size it is wanted: each size is a picture of its own. */
+const pictureOf = (c: Candidate): string => `${c.key}@${c.style.size}`;
 
 function featureCandidates(earth: Earth, onLand: (lon: number, lat: number) => boolean): Candidate[] {
   const out: Candidate[] = [];

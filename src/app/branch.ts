@@ -4,6 +4,7 @@
  * world of its own with the shared past copied in. The world it came from is saved first and never
  * touched: a history is only its seed, its mode, its changes and the time it has run.
  */
+import { mapColours } from '../atlas/colours.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import type { ActRecord, HistoryClient } from '../shared/world.ts';
 import { branchYears } from './branches.ts';
@@ -177,7 +178,7 @@ async function describe(shell: Shell, parent: Session, client: HistoryClient, at
   client.samples?.((sample) => series.put(sample.year, sample.stats))?.();
   return {
     meta: { id, seed: parent.seed, mode, year: at, population: stats.population, states: stats.states, finished: client.status.finished, savedAt: Date.now(), parent: { id: parent.id, year: at, ...(line.length > 0 ? { line } : null) } },
-    data: { id, history: await client.save(), register: branchRegister(parent.register.serialize(), at), series: series.data, view: { ...view }, layer: parent.layer, sawToday: client.status.finished, rooting: past.rooting },
+    data: { id, history: await client.save(), register: branchRegister(parent.register.serialize(), at), series: series.data, view: { ...view }, layer: parent.layer, sawToday: client.status.finished, colours: mapColours.notes(), rooting: past.rooting },
     frames: past.frames,
     routes: past.routes,
     checkpoints: parent.checkpoints.upTo(at),

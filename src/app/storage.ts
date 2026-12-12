@@ -4,6 +4,7 @@
  * are stored one by one, so that an autosave writes only the few that are new. The engine's save is
  * written with every autosave, so the database keeps it packed.
  */
+import type { ColourNotes } from '../atlas/colours.ts';
 import type { Layer } from '../atlas/layers.ts';
 import type { Mode } from '../shared/world.ts';
 import type { Keyframe } from './keyframes.ts';
@@ -62,6 +63,8 @@ export interface WorldData {
   sawToday: boolean;
   /** Whom the viewer follows through history, and the wagers made. Absent from worlds saved before there was such a thing. */
   rooting?: RootingData;
+  /** Which colour everything had on the map, and since when. Left out by worlds saved before it was kept. */
+  colours?: ColourNotes;
 }
 
 export interface SavedWorld {

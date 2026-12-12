@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createCanvas } from '@napi-rs/canvas';
 import { ATLAS_SCALE, Camera, MAX_SCALE } from '../src/atlas/camera.ts';
 import { plots } from '../src/atlas/ground.ts';
-import { Labels } from '../src/atlas/labels.ts';
+import { LABEL_STRIDE, Labels } from '../src/atlas/labels.ts';
 import { RAMPS, densityToUnit, incomeToUnit, rampColor, unitToIncome } from '../src/atlas/layers.ts';
 import { geographyOf } from '../src/shared/geography.ts';
 import { buildRoutes, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, townReach } from '../src/atlas/scene.ts';
@@ -249,7 +249,7 @@ describe('names on the map', () => {
   const boxes = (c: Camera): { text: number; left: number; right: number; top: number; bottom: number }[] => {
     const out = [];
     for (let i = 0; i < labels.count; i++) {
-      const d = labels.data.subarray(i * 10, i * 10 + 10);
+      const d = labels.data.subarray(i * LABEL_STRIDE, (i + 1) * LABEL_STRIDE);
       // Names that run along a river are slanted; their boxes say little.
       if (d[9] !== 0) continue;
       const [x, y] = c.toScreen(d[0], d[1]);
