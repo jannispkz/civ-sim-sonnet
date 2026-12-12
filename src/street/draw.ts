@@ -115,12 +115,14 @@ export function eaves(c: Brush, w: number, d: number, h: number, rise: number, t
   for (const [x, y] of [[bx, by], [dx, dy], [p1x, p1y], [p2x, p2y]]) rect(c, t.top, x - 1, y - 2, 2, 2);
 }
 
-export function dome(c: Brush, x: number, y: number, r: number, t: Tone, tall = 1) {
+/** `plain`: a roof and no more, without a gilded knob on top. */
+export function dome(c: Brush, x: number, y: number, r: number, t: Tone, tall = 1, plain = false) {
   const ry = r * 0.95 * tall;
   oval(c, t.side, x, y, r, r * 0.45);
   oval(c, t.front, x, y, r, ry, Math.PI, Math.PI * 2);
   oval(c, t.side, x + r * 0.34, y, r * 0.62, ry * 0.86, Math.PI * 1.5, Math.PI * 2);
   oval(c, t.top, x - r * 0.38, y - ry * 0.5, r * 0.28, ry * 0.26);
+  if (plain) return;
   rect(c, t.top, x - 0.5, y - ry - 3, 1, 3);
   oval(c, '#e8c566', x, y - ry - 3, 1.2, 1.2);
 }

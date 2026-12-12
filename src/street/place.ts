@@ -3,9 +3,9 @@ import type { Spot } from '../shared/geography.ts';
 import { cellLat } from '../shared/grid.ts';
 import { hashString, mix, roll } from '../shared/rng.ts';
 import type { ChronicleEvent, PlaceContext } from '../shared/world.ts';
-import { type Landmark, LANDMARKS } from './monuments.ts';
 import { dryLine, EXTENT, type Paths, type Layout, layoutFor, OLD_QUARTER, type Plot, type Point, type Quarter } from './layout.ts';
 import { type Style, styleFor } from './style.ts';
+import { atLeast, FAMED, FAMED_FROM, type Landmark } from './ways.ts';
 import type { Site } from './work.ts';
 
 export type { Point };
@@ -246,10 +246,11 @@ export class Ground {
     this.rugged = earth.rugged[place.cell] / 255;
     const town = place.settlement;
     this.layout = layoutFor(place.seed, place.cell, earth, town?.founded ?? 0, Boolean(place.transport.port || town?.port), spot);
-    this.style = styleFor(place.culture, earth, place.cell);
+    this.style = styleFor(place, earth);
     this.water = this.layout.water;
     const seaside = this.layout.coasts.length > 0 || this.layout.island > 0;
-    this.landmark = seaside && roll(this.layout.key, 101) < 0.3 ? 'lighthouse' : LANDMARKS[mix(this.layout.key, 102) % (LANDMARKS.length - 1)];
+    const famed = FAMED[this.style.way];
+    this.landmark = seaside && roll(this.layout.key, 101) < 0.3 ? 'lighthouse' : famed[mix(this.layout.key, 102) % famed.length];
     const has = (t: PlaceContext['techniques'][number]) => place.techniques.includes(t);
     this.paved = has('roads') || place.transport.road;
     this.modern = has('automobile') || has('computing');
@@ -278,6 +279,10 @@ export class Ground {
     this.market = this.props.some((p) => p.kind === 'market');
   }
 
+  /** Whether the thing the town will be known for stands yet. */
+  get famous(): boolean {
+    return this.radius >= 8 && atLeast(this.style.craft, FAMED_FROM[this.landmark]);
+  }
   /** How far out the town's own ground reaches before it is just country. */
   get apron(): number {
     if (!this.place.population && !this.ruined) return 0;
@@ -462,7 +467,8 @@ export class Ground {
     this.clear({ u: 0, v: 0 }, 2.9);
     const sacred = p.faith && p.faith.kind !== 'secular';
     if (this.radius >= 8) {
-      this.great('landmark', layout.landmark, built ? 'square' : undefined, { broken: this.ruined || this.scorch > 0.5 || (this.dark && this.reach > this.radius), charred: this.scorch > 0.5 });
+      // Great works of stone wait for people who can cut it; an old tree needs nobody.
+      if (this.famous) this.great('landmark', layout.landmark, built ? 'square' : undefined, { broken: this.ruined || this.scorch > 0.5 || (this.dark && this.reach > this.radius), charred: this.scorch > 0.5 });
       this.clear(layout.landmark, 3.2);
     }
     if (built && this.scorch < 1 && (sacred || (p.faith && this.radius >= 12))) {
@@ -638,7 +644,7 @@ export class Ground {
     const has = (t: PlaceContext['techniques'][number]) => p.techniques.includes(t);
     const old = plot.dist < OLD_QUARTER + 0.5;
     const dry = this.style.climate === 'desert';
-    const traditional: Building = has('masonry') ? (dry || this.style.family === 'flat' ? 'adobe' : 'cottage') : dry && has('pottery') ? 'adobe' : 'hut';
+    const traditional: Building = has('masonry') ? (dry || this.style.walls === 'mud' ? 'adobe' : 'cottage') : dry && has('pottery') ? 'adobe' : 'hut';
     const chance = roll(plot.key, 21);
     const income = p.economy.incomePerHead;
     const grand: Building = plot.quarter === 'rich' && has('masonry') ? 'villa' : traditional;

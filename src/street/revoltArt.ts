@@ -96,7 +96,7 @@ function picture(revolt: Revolt, ground: Ground, rebel: Rebel): Sprite {
   const variant = rebel.key % 18;
   const moving = rebel.bearing === 'walk';
   const up = rebel.bearing === 'cheer' || (rebel.bearing === 'stand' && rebel.frame === 1);
-  const id = ['revolt', rebel.kind, variant, rebel.key % 5 === 0, moving, rebel.frame, up, left, revolt.manner, revolt.of.to.hue, revolt.of.from.hue, ground.style.accent, ground.style.family, ground.modern].join(':');
+  const id = ['revolt', rebel.kind, variant, rebel.key % 5 === 0, moving, rebel.frame, up, left, revolt.manner, revolt.of.to.hue, revolt.of.from.hue, ground.style.accent, ground.style.look, ground.modern].join(':');
   return sprite(id, 40, 44, 18, 35, (c) => {
     if (left) c.scale(-1, 1);
     rect(c, '#1c1a1440', -3, -1, 8, 2);

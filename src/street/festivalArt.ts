@@ -57,7 +57,7 @@ function instrument(c: Brush, feast: Feast, up: boolean) {
 function person(ground: Ground, feast: Feast, key: number, walking: boolean, frame: number, left: boolean, plays: boolean) {
   const variant = key % 18;
   const coat = key % 3 === 0 ? colours(feast.hues[1]).coat : key % 3 === 1 ? colours(feast.hues[0]).coat : colours(feast.hues[0]).light;
-  const id = ['feast', variant, key % 3, walking, frame, left, plays ? feast.music : '', feast.hues[0], feast.hues[1], ground.style.family, ground.style.accent, ground.modern].join(':');
+  const id = ['feast', variant, key % 3, walking, frame, left, plays ? feast.music : '', feast.hues[0], feast.hues[1], ground.style.look, ground.style.accent, ground.modern].join(':');
   return sprite(id, 40, 44, 18, 35, (c) => {
     figure(c, ground, variant, walking, frame, coat, left);
     if (!plays) return;

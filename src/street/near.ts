@@ -385,7 +385,7 @@ export class NearView {
     const place = stage.place, ground = stage.ground, weather = stage.weather, earth = stage.earth;
     const area = earth.features[earth.region[place.cell]]?.name;
     const river = earth.features[earth.riverName[place.cell]]?.name;
-    const known = ground.camp || ground.ruined || ground.radius <= 0 ? [] : [PLAN_NAMES[ground.layout.kind], 'known for ' + LANDMARK_NAMES[ground.landmark]];
+    const known = ground.camp || ground.ruined || ground.radius <= 0 ? [] : [PLAN_NAMES[ground.layout.kind], ...(ground.famous ? ['known for ' + LANDMARK_NAMES[ground.landmark]] : [])];
     const siege = stage.war;
     const war = siege?.war;
     const t = siege ? this.warClock - siege.since : 0;

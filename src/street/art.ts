@@ -4,7 +4,8 @@ import { block, type Brush, gable, line, openings, oval, pane, poly, rect, top }
 import { eraOf } from './family.ts';
 import { arcology, biodome, farmTower, fusion, maglevSpan, pad, platform, scrubber, seawall } from './future.ts';
 import { type Age, house, modern, shack, tentPitch, villaGarden } from './houses.ts';
-import { civic, landmark, sacred, seat, wallPiece } from './monuments.ts';
+import { civic, landmark, seat, wallPiece } from './monuments.ts';
+import { sacred } from './sanctuary.ts';
 import { GRAVEYARD, type Ground, type Prop, type Weather } from './place.ts';
 import { blend, type Style, tone } from './style.ts';
 import type { Work } from './work.ts';
@@ -280,6 +281,11 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
   if (k === 'temple' || k === 'shrine') return sacred(c, style, g.place.faith, k);
   if (k === 'civic') return civic(c, style);
   if (k === 'hall' || k === 'palace') return seat(c, style, k === 'palace');
+  if (k === 'school' && !g.industrial && !g.modern) {
+    // Scribes and pupils sit in a house like their rulers', only smaller.
+    c.scale(0.78, 0.78);
+    return seat(c, style, false);
+  }
   if (k === 'arcology') return arcology(c, style, p);
   if (k === 'farmtower') return farmTower(c, style, p);
   if (k === 'platform') return platform(c, style, p);
@@ -376,7 +382,7 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
       const x = i * 12 - 9, y = -i * 4;
       block(c, x, y, 7, 8, 3, '#9d7449', '#7e5c40', '#c3a16b');
       for (const a of [-7, 6]) rect(c, '#766347', x + a, y - 12, 1, 10);
-      if (style.family === 'dome' || style.family === 'round') {
+      if (style.way === 'dry' || style.way === 'savanna' || style.way === 'sahel') {
         c.fillStyle = accent;
         c.beginPath();
         c.ellipse(x, y - 11, 10, 7, 0, Math.PI, Math.PI * 2);
@@ -425,7 +431,7 @@ export function paintProp(c: Brush, g: Ground, p: Prop, weather: Weather) {
     rect(c, '#a35349', -7, -h + 2, 2, 4);
     rect(c, '#a35349', -8, -h + 3, 4, 2);
   } else {
-    gable(c, w, d, h, 6 * style.pitch, style.roof, wall.top);
+    if (style.family !== 'flat') gable(c, w, d, h, 6 * style.pitch, style.roof, wall.top);
     rect(c, '#81765c', 6, -16, 1, 12);
     poly(c, accent, 7, -16, 12, -15, 7, -13);
   }
@@ -501,17 +507,18 @@ export function paintFigure(
   } else if (wear?.flowers) {
     for (let i = 0; i < 3; i++) rect(c, i % 2 ? '#f3d37d' : '#f4efe2', -1 + i * 2, -15, 1.4, 1.4);
   } else if (style && !modern && !wear?.coat && mix(key, 9) % 3) {
-    if (style.family === 'eaves' || style.climate === 'rainforest') {
+    const { way } = style;
+    if (way === 'east' || way === 'monsoon' || way === 'river') {
       rect(c, '#c9a55a', -3, -14, 8, 1);
       rect(c, '#c9a55a', -1, -16, 4, 2);
-    } else if (style.climate === 'desert' || style.family === 'dome') {
+    } else if (way === 'dry' || way === 'ganges') {
       rect(c, '#efe8d2', -2, -15, 6, 3);
       rect(c, '#efe8d2', -3, -12, 2, 4);
-    } else if (style.climate === 'snow') {
+    } else if (style.climate === 'snow' || way === 'steppe') {
       rect(c, style.second, -2, -16, 5, 3);
       rect(c, '#e8e0d0', -2, -13, 6, 1);
-    } else if (style.family === 'flat' || style.family === 'round') rect(c, style.accent, -2, -15, 6, 2);
-    else if (style.family === 'step' || style.family === 'gable') {
+    } else if (way !== 'north' || style.craft !== 'late') rect(c, way === 'north' ? '#7a6248' : style.accent, -2, -15, 6, 2);
+    else {
       rect(c, '#4c4038', -2, -14, 6, 1);
       rect(c, '#4c4038', -1, -16, 4, 2);
     }

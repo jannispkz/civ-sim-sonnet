@@ -2,7 +2,7 @@
 import { block, type Brush, cone, cylinder, dome, eaves, gable, glazed, glazing, hip, line, type Opening, openings, oval, pane, poly, rect, solid, top, vault } from './draw.ts';
 import { roll } from '../shared/rng.ts';
 import type { Prop, Weather } from './place.ts';
-import { blend, type Style, type Tone, tone } from './style.ts';
+import { blend, houseStyle, type Style, type Tone, tone } from './style.ts';
 
 const snowed = (t: Tone, snow: boolean): Tone => snow ? { front: blend(t.front, '#f4f6f4', 0.62), side: blend(t.side, '#dfe6ea', 0.55), top: '#fbfcf8' } : t;
 /** No two roofs on a street are quite the same age. */
@@ -35,6 +35,9 @@ export type Age = 'early' | 'old' | 'industrial' | 'modern' | 'future';
 /** What a house has beyond its four walls. */
 type Extra = 'none' | 'leanto' | 'porch' | 'wing' | 'clutter';
 
+/** The manner in which this one of the town's houses is built. */
+const mannerFor = (style: Style, p: Prop) => houseStyle(style, roll(p.key, 99));
+
 /**
  * The shape of a traditional house, which `house` builds and others paint on afterwards. It follows
  * from the house itself, so no two along a street need be alike.
@@ -46,8 +49,9 @@ function shapeOf(style: Style, p: Prop) {
   // Some families have built a second floor.
   const storeys = !primitive && !tall && !rich && roll(key, 91) < 0.22;
   const h = tall ? 15 + key % 7 : rich ? 12 : primitive ? 7 : 8 + (key % 3) + (storeys ? 5 : 0);
-  const family = primitive && (style.family === 'dome' || style.family === 'step' || style.family === 'hip') ? 'gable' : style.family;
-  const round = family === 'round' && !(tall && key % 3 === 0);
+  // A round house of several floors would be a tower, so the tall ones are square.
+  const family = tall && style.family === 'round' ? (style.cover === 'thatch' ? 'hip' : 'flat') : style.family;
+  const round = family === 'round';
   // The ridge and the door of one lie one way, of the next the other.
   const turned = !round && roll(key, 92) < 0.5;
   const usual: Opening = family === 'dome' ? 'arch' : family === 'flat' ? 'slit' : family === 'eaves' ? 'tall' : 'square';
@@ -59,10 +63,11 @@ function shapeOf(style: Style, p: Prop) {
 }
 
 /** Where smoke leaves a house, from the spot it stands on, before it is scaled up (see `paintProp`). */
-export function smokeAt(style: Style, p: Prop): { x: number; y: number } {
-  const { w, d, h, turned, tall, primitive } = shapeOf(style, p);
-  // A gabled house has its chimney; the others let the smoke out through the roof.
-  if (style.family === 'gable' && !primitive && !tall) return { x: ((w - d) / 2 + d * 0.45) * (turned ? -1 : 1), y: (w + d) / 4 - d * 0.2 - h - 4 * style.pitch - 7 };
+export function smokeAt(town: Style, p: Prop): { x: number; y: number } {
+  const style = mannerFor(town, p);
+  const { w, d, h, family, turned, tall, primitive } = shapeOf(style, p);
+  // Some houses have a chimney; the others let the smoke out through the roof.
+  if (style.chimney && (family === 'gable' || family === 'step') && !primitive && !tall) return { x: ((w - d) / 2 + d * 0.45) * (turned ? -1 : 1), y: (w + d) / 4 - d * 0.2 - h - 4 * style.pitch - 7 };
   return { x: 0, y: -h - 5 - 3 * style.pitch };
 }
 
@@ -71,7 +76,8 @@ export function smokeAt(style: Style, p: Prop): { x: number; y: number } {
  * nearest corner stands from its spot, before it is scaled up, and how big its faces are. For a
  * house that is `turned`, all of it is to be mirrored about its spot.
  */
-export function walls(style: Style, p: Prop) {
+export function walls(town: Style, p: Prop) {
+  const style = mannerFor(town, p);
   const { w, d, h, round, turned, form, tall } = shapeOf(style, p);
   return { x: (w - d) / 2, y: (w + d) / 4 - (style.stilts && !tall ? 7 : 0), w, d, h, round, turned, form };
 }
@@ -85,27 +91,50 @@ function materials(style: Style, p: Prop, age: Age) {
   const own = roll(key, 95), cover = roll(key, 96);
   let wall = style.wall.front, roof = style.roof.front;
   if (primitive) {
-    wall = blend(wall, ['#8b6a44', '#9c7d52', '#755a3c', '#a98b66'][key % 4], 0.55);
-    roof = blend(roof, ['#bf9c52', '#a98a48', '#8f7a45', '#c9ab68'][(key >>> 2) % 4], 0.68);
-  } else {
-    if (style.family === 'step' && key % 3 === 1) wall = blend(wall, style.second, 0.5);
-    else if (own < 0.14) wall = blend(wall, '#f4ecd8', 0.35);
-    else if (own < 0.26) wall = blend(wall, '#b4744c', 0.3);
-    else if (own < 0.36) wall = blend(wall, '#8d8a7c', 0.35);
-    else if (own < 0.44) wall = blend(wall, style.second, 0.22);
-    // A roof of thatch among the tiles, or of dark stone.
-    if (cover < 0.16) roof = blend(roof, '#c2a05a', age === 'old' ? 0.7 : 0.25);
-    else if (cover < 0.3) roof = blend(roof, '#59606c', 0.4);
-    else if (cover < 0.42) roof = blend(roof, '#a8502f', 0.35);
-    if (age === 'industrial') {
-      if (own > 0.5) wall = blend(wall, ['#a8654c', '#94523f', '#b57a55'][key % 3], 0.65);
-      if (cover > 0.45) roof = blend(roof, '#4d5663', 0.65);
-    } else if (age === 'modern' || age === 'future') {
-      if (own > 0.5) wall = blend(wall, ['#f1ede2', '#e8d9c0', '#cfdbe0', '#e6c3ac'][key % 4], 0.7);
-      if (cover > 0.55) roof = blend(roof, ['#4a4f55', '#8c9296', '#6e4438'][(key >>> 3) % 3], 0.6);
-    }
+    if (style.cover !== 'felt') wall = blend(wall, ['#8b6a44', '#9c7d52', '#755a3c', '#a98b66'][key % 4], 0.4);
+    roof = blend(roof, ['#bf9c52', '#a98a48', '#8f7a45', '#c9ab68'][(key >>> 2) % 4], style.cover === 'felt' ? 0.14 : 0.4);
+    return { wall: tone(wall), roof: weathered(tone(roof), key) };
+  }
+  const limed = style.walls === 'plaster' || style.walls === 'board';
+  if (limed) {
+    // Lime takes colour: white for most, ochre, rose or the people's own for some.
+    if (own < 0.3) wall = blend(wall, '#fbf5e6', 0.5);
+    else if (own < 0.44) wall = blend(wall, '#d9a45e', 0.32);
+    else if (own < 0.54) wall = blend(wall, '#c98468', 0.3);
+    else if (own < 0.64) wall = blend(wall, style.second, 0.24);
+  } else if (own < 0.2) wall = blend(wall, '#f0e2c4', 0.24);
+  else if (own < 0.4) wall = blend(wall, '#6e5238', 0.16);
+  else if (own < 0.5 && style.walls === 'mud') wall = blend(wall, '#b4744c', 0.26);
+  if (style.cover === 'tile' || style.cover === 'grey') {
+    // A roof of thatch among the tiles, or of tiles from another kiln.
+    if (cover < 0.16 && style.craft !== 'late') roof = blend(roof, '#b39552', 0.75);
+    else if (cover < 0.32) roof = blend(roof, '#4f4a4c', 0.25);
+    else if (cover < 0.44) roof = blend(roof, '#d08a5c', 0.25);
+  }
+  const woods = style.way === 'north' || style.way === 'pine' || style.way === 'bark';
+  if (age === 'industrial') {
+    if (own > (woods ? 0.5 : 0.78)) wall = blend(wall, ['#a8654c', '#94523f', '#b57a55'][key % 3], 0.65);
+    if (cover > (woods ? 0.45 : 0.75)) roof = blend(roof, '#4d5663', 0.65);
+  } else if (age === 'modern' || age === 'future') {
+    if (own > 0.5) wall = blend(wall, ['#f1ede2', '#e8d9c0', '#cfdbe0', '#e6c3ac'][key % 4], 0.7);
+    if (cover > 0.55) roof = blend(roof, ['#4a4f55', '#8c9296', '#6e4438'][(key >>> 3) % 3], 0.6);
   }
   return { wall: tone(wall), roof: weathered(tone(roof), key) };
+}
+
+/** What walls are made of shows in them: logs, courses of stone, boards or the weave of reeds. */
+function grain(c: Brush, style: Style, w: number, d: number, h: number, wall: Tone, key: number) {
+  if (style.walls === 'log') for (let y = 2.5; y < h; y += 2.6) line(c, wall.side, 0.7, -w, -w / 2 - y, 0, -y, d, -d / 2 - y);
+  else if (style.walls === 'board') for (let y = 2; y < h; y += 2) line(c, blend(wall.side, wall.front, 0.45), 0.5, -w, -w / 2 - y, 0, -y, d, -d / 2 - y);
+  else if (style.walls === 'reed' || style.walls === 'timber') {
+    for (let i = 2; i < w; i += 2.6) line(c, blend(wall.side, wall.front, 0.4), 0.5, -i, -i / 2, -i, -i / 2 - h);
+    for (let i = 2; i < d; i += 2.6) line(c, blend(wall.side, '#2c2a35', 0.12), 0.5, i, -i / 2, i, -i / 2 - h);
+  } else if (style.walls === 'stone') {
+    for (let i = 0; i < 9; i++) {
+      const x = 1 + roll(key, i, 71) * (w - 3), y = 1 + roll(key, i, 72) * (h - 3);
+      rect(c, i % 2 ? wall.top : blend(wall.front, '#5c564a', 0.35), -x - 1.6, -x / 2 - y - 1, 2, 1);
+    }
+  }
 }
 
 /** A shed against the side, a porch, a second wing or the things a household leaves about. */
@@ -147,8 +176,8 @@ function extras(c: Brush, style: Style, extra: Extra, w: number, d: number, h: n
 }
 
 /** A dwelling of timber, mud, stone or brick: the traditional building of a people. */
-export function house(c: Brush, style: Style, p: Prop, weather: Weather, age: Age = 'old') {
-  const key = p.key;
+export function house(c: Brush, town: Style, p: Prop, weather: Weather, age: Age = 'old') {
+  const key = p.key, style = mannerFor(town, p);
   const { w, d, h, family, round, turned, form, extra, rich, tall, primitive } = shapeOf(style, p);
   const snow = weather.temperature < 1 && style.climate !== 'desert';
   let { wall, roof } = materials(style, p, age);
@@ -167,7 +196,7 @@ export function house(c: Brush, style: Style, p: Prop, weather: Weather, age: Ag
   if (style.stilts && !tall) stilts(c, w, d, style.trim);
   // A wing and a walled yard mark out a family with means.
   if (rich || extra === 'wing') solid(c, d * 0.75, -d * 0.2, 7, 9, rich ? h - 4 : h - 3, wall);
-  if (extra === 'wing') gable(c, 7, 9, h - 3, 4 * style.pitch, roof, wall.front);
+  if (extra === 'wing' && family !== 'flat' && family !== 'dome') gable(c, 7, 9, h - 3, 4 * style.pitch, roof, wall.front);
 
   if (round) {
     const r = (w + d) / 4.4, x = (d - w) / 2, y = -(w + d) / 4;
@@ -176,10 +205,12 @@ export function house(c: Brush, style: Style, p: Prop, weather: Weather, age: Ag
     if (!primitive && key % 4) line(c, key % 8 < 5 ? style.accent : style.second, 2, x - r, y - height + 4, x, y - height + 4 + r * 0.5, x + r, y - height + 4);
     for (let row = 0; row < height - 8; row += 6) for (let k = -1; k <= 1; k++) rect(c, pane(glass), x + k * r * 0.55 - 1, y - height + 7 + row, 2, 3);
     rect(c, pane(blend(trim, '#241a14', 0.5)), x - 3.5 + (key % 3 - 1) * 2.5, y + r * 0.5 - 6, 3.5, 6);
-    const point = (7 + (key >>> 3) % 9) * style.pitch + (style.climate === 'desert' ? 4 : 0);
+    const point = (style.cover === 'felt' ? 6 : 6 + (key >>> 3) % 6) * style.pitch;
     cone(c, x, y - height, r + 2 + key % 3, point, roof);
     // A knob, a second tier or a smoke hole tops it off.
-    if (key % 5 === 1) cone(c, x, y - height - point * 0.6, r * 0.5, point * 0.6, roof);
+    if (style.cover === 'felt') oval(c, style.accent, x, y - height - point, 2.4, 1.3);
+    else if (primitive) return;
+    else if (key % 5 === 1) cone(c, x, y - height - point * 0.6, r * 0.5, point * 0.6, roof);
     else if (key % 5 === 2) oval(c, style.accent, x, y - height - point, 1.6, 2);
     return;
   }
@@ -190,17 +221,16 @@ export function house(c: Brush, style: Style, p: Prop, weather: Weather, age: Ag
     poly(c, wall.side, 0, 0, d, -d / 2, d - lean, -d / 2 - h, -lean * 0.4, -h);
     top(c, wall.top, 0, -h, w - lean, d - lean);
   } else solid(c, 0, 0, w, d, h, wall);
-  // Where the winters are hard the walls are of logs.
-  if (style.climate === 'snow' && !tall && age !== 'industrial' && key % 3) for (let y = 2.5; y < h; y += 2.6) line(c, wall.side, 0.7, -w, -w / 2 - y, 0, -y, d, -d / 2 - y);
+  if (!tall && !(age === 'industrial' && key % 2)) grain(c, style, w, d, h, wall, key);
   openings(c, w, d, h, glass, trim, form);
 
   if (family === 'gable') {
-    if (!primitive && age !== 'industrial' && key % 5 !== 3) {
+    if (style.frame && !primitive && age !== 'industrial' && key % 5 !== 3) {
       for (let i = 1; i < w; i += 5) line(c, style.trim, 0.9, -i, -i / 2, -i, -h - i / 2);
       line(c, style.trim, 0.9, -w, -w / 2 - h * 0.55, 0, -h * 0.55, d, -d / 2 - h * 0.55);
     }
-    gable(c, w, d, h, (6 + (key >>> 3) % 6) * style.pitch, roof, primitive ? wall.front : style.wall.top);
-    if (!primitive && !tall) solid(c, d * 0.45, -d * 0.2 - h - 4 * style.pitch, 2.4, 2.4, 5, tone('#8e6652'));
+    gable(c, w, d, h, (6 + (key >>> 3) % 6) * style.pitch, roof, style.walls === 'plaster' ? wall.top : wall.front);
+    if (style.chimney && !primitive && !tall) solid(c, d * 0.45, -d * 0.2 - h - 4 * style.pitch, 2.4, 2.4, 5, tone('#8e6652'));
   } else if (family === 'eaves') {
     const post = blend(style.accent, '#a8322a', 0.6);
     for (const x of [-w + 0.5, -w * 0.62, -w * 0.3, -0.8]) line(c, post, 1.5, x, x / 2, x, x / 2 - h);
@@ -213,21 +243,28 @@ export function house(c: Brush, style: Style, p: Prop, weather: Weather, age: Ag
     const cap = turned ? mirrored(style.roof) : style.roof;
     // Not every household can pay for a dome of its own.
     if (key % 7 === 3 && !snow) flatTop(c, w, d, h - 0.4, style, roof, key >>> 2);
-    else dome(c, x, y, r, snow ? roof : key % 5 === 1 ? tone(blend(cap.front, wall.top, 0.6)) : cap, style.climate === 'snow' ? 1.35 : 1);
-    if (key % 4 === 0) dome(c, x + d * 0.36, y - d * 0.1 + 2, r * 0.8, roof);
+    else dome(c, x, y, r, snow ? roof : key % 5 === 1 ? tone(blend(cap.front, wall.top, 0.6)) : cap, style.climate === 'snow' ? 1.35 : 1, true);
+    if (key % 4 === 0) dome(c, x + d * 0.36, y - d * 0.1 + 2, r * 0.8, roof, 1, true);
   } else if (family === 'flat') {
     for (let i = 3; i < w - 2; i += 4) rect(c, style.trim, -i - 0.5, -h - i / 2 + 2.5, 1.5, 2.5);
-    if (style.climate === 'snow' || style.climate === 'rainforest') gable(c, w, d, h, (5 + key % 3) * style.pitch, roof, wall.front);
-    else flatTop(c, w, d, h, style, roof, key);
+    flatTop(c, w, d, h, style, roof, key);
+    // Horns of mud at the corners shed what little rain there is, south of the great desert.
+    if (style.way === 'sahel' && !primitive) for (const [x, y] of [[0, 0], [-w, -w / 2], [d, -d / 2]]) poly(c, wall.front, x - 1.4, y - h - 1, x, y - h - 6.5, x + 1.4, y - h - 1);
   } else if (family === 'vault') {
     const rise = (6 + (key >>> 3) % 5) * Math.max(0.8, style.pitch * 0.8);
     vault(c, w, d, h - (primitive ? 3 : 1), rise, roof, wall.front);
     const peak = -w / 4 - h - rise + 1;
+    if (style.cover === 'bark' || style.cover === 'reed') {
+      // Bent poles hold the cover down.
+      for (let i = 2.5; i < d; i += 3.4) line(c, blend(roof.front, '#3a2c1e', 0.3), 0.7, i, -i / 2 - h, i - w * 0.2, -i / 2 - h - w * 0.1 - rise * 0.6, i - w / 2, -i / 2 - w / 4 - h - rise);
+      return extras(c, style, extra, w, d, h, wall, roof, key, age);
+    }
     line(c, style.trim, 1.2, -w / 2 - 3, peak - 4, -w / 2 + 2, peak + 1);
     line(c, style.trim, 1.2, -w / 2 + 3, peak - 4, -w / 2 - 2, peak + 1);
     if (key % 4) oval(c, key % 8 < 5 ? style.accent : style.second, -w / 2, -w / 4 - h + 3, 2, 2);
   } else if (family === 'hip') {
-    if (!primitive && key % 3) {
+    // Those who can pay for it stand a row of columns before the door.
+    if (style.way === 'south' && (rich || key % 5 === 0)) {
       for (let i = 1.5; i < w; i += 3.8) block(c, -i, -i / 2 + 1.2, 1.3, 1.3, h, '#efe8d4', '#bdb49c', '#fff8e4');
     }
     hip(c, w, d, h, (5 + (key >>> 3) % 6) * style.pitch, roof);
@@ -243,7 +280,7 @@ export function house(c: Brush, style: Style, p: Prop, weather: Weather, age: Ag
   }
   if (tall) {
     line(c, style.wall.top, 1.2, -w, -w / 2 - h * 0.5, 0, -h * 0.5, d, -d / 2 - h * 0.5);
-    if (age === 'industrial') for (let i = 0; i < 3; i++) solid(c, d * (0.2 + i * 0.3), -d * (0.1 + i * 0.15) - h - 2, 2, 2, 5 + (key >>> i) % 3, tone('#8e6652'));
+    if (age === 'industrial' && style.chimney) for (let i = 0; i < 3; i++) solid(c, d * (0.2 + i * 0.3), -d * (0.1 + i * 0.15) - h - 2, 2, 2, 5 + (key >>> i) % 3, tone('#8e6652'));
   } else if (key % 3 === 0 && !primitive && extra !== 'porch') {
     poly(c, key % 2 ? style.accent : style.second, 2, -6.5, 9, -10, 11, -7.5, 4, -4);
     line(c, style.trim, 1, 4, -4, 4, 0);
@@ -310,7 +347,24 @@ function glassSlab(c: Brush, w: number, d: number, h: number, glass: string, lin
   poly(c, '#ffffff38', -w * 0.75, -w * 0.375 - h * 0.15, -w * 0.45, -w * 0.225 - h * 0.15, -w * 0.15, -w * 0.075 - h * 0.85, -w * 0.45, -w * 0.225 - h * 0.85);
 }
 
-/** Apartment blocks, offices and towers keep their people's habits in concrete and glass. */
+/** A block as they are built everywhere: a frame of concrete, brick or glass under a flat roof. */
+function plainBlock(c: Brush, style: Style, w: number, d: number, h: number, kind: Modern, glass: string, key: number) {
+  const woods = style.way === 'north' || style.way === 'pine' || style.way === 'bark';
+  const pick = roll(key, 89);
+  if (kind === 'tower' ? pick < 0.5 : kind === 'office' ? pick < 0.45 : false) return glassSlab(c, w, d, h, glass, '#e6efe6');
+  const render = woods && pick > 0.6 ? ['#a8604a', '#b5795a', '#9a5a48'][key % 3] : ['#e4ded0', '#d4cdbd', '#dfe2e0', '#e8d7ba', '#cfc6b4'][(key >>> 2) % 5];
+  const body = tone(blend(render, style.wall.front, 0.22));
+  solid(c, 0, 0, w, d, h, body);
+  openings(c, w, d, h, kind === 'office' ? glass : '#4f6a76', body.top, kind === 'office' || key % 3 === 0 ? 'band' : 'square');
+  if (kind === 'apartment' && key % 2) {
+    // A column of balconies, with the washing and the flower pots of those who live there.
+    for (let y = 8; y < h - 2; y += 6) block(c, -w * 0.55, -w * 0.275 - y, 5, 2, 1.4, key % 4 === 1 ? style.accent : body.top, body.side, body.top);
+  }
+  block(c, 0, -h, w + 0.6, d + 0.6, 1.5, body.top, body.side, blend(body.front, '#8a8c88', 0.4));
+  if (kind === 'tower') solid(c, (d - w) / 2, -(w + d) / 4 - h + 1, 5, 5, 5, body);
+}
+
+/** Apartment blocks, offices and towers. One in four keeps its people's habits in concrete and glass. */
 export function modern(c: Brush, people: Style, p: Prop) {
   const key = p.key, kind = p.kind as Modern;
   // The same manner of building, in this one's own shade.
@@ -324,8 +378,10 @@ export function modern(c: Brush, people: Style, p: Prop) {
   top(c, '#2e2a1c35', 7, 3, w + 3, d + 6);
   const light = '#e6efe6', family = style.family;
   const cx = (d - w) / 2, cy = -(w + d) / 4;
+  const plain = roll(key, 88) > (kind === 'apartment' ? 0.3 : 0.2);
 
-  if (family === 'gable') {
+  if (plain) plainBlock(c, style, w, d, h, kind, glass, key);
+  else if (family === 'gable') {
     const brick = tone(blend(style.wall.front, ['#a8523c', '#b86a45', '#8d4a3c'][key % 3], 0.65));
     if (kind === 'office' && key % 2) return glassSlab(c, w, d, h, glass, light);
     solid(c, 0, 0, w, d, h, brick);
@@ -457,7 +513,7 @@ export function modern(c: Brush, people: Style, p: Prop) {
   } else if (kind !== 'tower') {
     const on = Math.floor(roll(key, 98) * 5);
     if (on === 0) line(c, '#5c6a64', 1, cx + 2, cy - h - 3, cx + 2, cy - h - 10, cx + 5, cy - h - 11);
-    else if (on === 1 && (family === 'gable' || family === 'flat' || family === 'dome' || family === 'step')) {
+    else if (on === 1 && (plain || family === 'gable' || family === 'flat' || family === 'dome' || family === 'step')) {
       // A water tank on legs.
       line(c, '#5c5348', 0.8, cx - 7, cy - h - 2, cx - 7, cy - h - 7);
       line(c, '#5c5348', 0.8, cx - 3, cy - h - 2, cx - 3, cy - h - 7);

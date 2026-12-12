@@ -1,46 +1,46 @@
 /** Houses of gods and rulers, and the one thing every town is known for. */
 import { block, type Brush, cone, cylinder, dome, eaves, gable, hip, line, openings, oval, poly, rect, solid, top, vault } from './draw.ts';
 import type { Prop } from './place.ts';
-import { blend, type Style, type Tone, tone, hue } from './style.ts';
-import type { FaithInfo } from '../shared/world.ts';
+import { blend, type Style, type Tone, tone } from './style.ts';
+import { atLeast, type Craft, type Landmark } from './ways.ts';
 
-export const LANDMARKS = ['belltower', 'needle', 'colossus', 'greattree', 'rotunda', 'citadel', 'arch', 'pyramid', 'theatre', 'twins', 'lighthouse'] as const;
-export type Landmark = (typeof LANDMARKS)[number];
 export const LANDMARK_NAMES: Record<Landmark, string> = {
   belltower: 'the great tower',
   needle: 'the sun needle',
   colossus: 'the colossus',
   greattree: 'the elder tree',
-  rotunda: 'the great dome',
+  rotunda: 'the great round hall',
   citadel: 'the citadel',
   arch: 'the high arch',
   pyramid: 'the stepped mount',
   theatre: 'the round theatre',
-  twins: 'the twin spires',
+  twins: 'the two great towers',
   lighthouse: 'the lighthouse',
 };
 
-const stoneOf = (style: Style): Tone => tone(blend(style.wall.front, '#d8d0bc', 0.45));
+/** Dressed stone, or the mud and brick of a land that has no better. */
+export const stoneOf = (style: Style): Tone => tone(blend(style.wall.front, style.walls === 'mud' || style.walls === 'brick' ? '#dcc7a0' : '#d8d0bc', style.walls === 'mud' ? 0.25 : 0.6));
+export const since = (style: Style, craft: Craft) => atLeast(style.craft, craft);
 const gold = '#e3b845';
 
 /** The roof a people puts on anything that matters. */
-function crown(c: Brush, style: Style, w: number, d: number, h: number, rise: number) {
+export function crown(c: Brush, style: Style, w: number, d: number, h: number, rise: number) {
   const x = (d - w) / 2, y = -(w + d) / 4 - h;
   switch (style.family) {
     case 'eaves':
-      return eaves(c, w, d, h, rise, style.roof, 5);
+      return eaves(c, w, d, h, rise, style.crown, 5);
     case 'dome':
-      return dome(c, x, y, Math.min(w, d) * 0.6, style.roof, 1.1);
+      return dome(c, x, y, Math.min(w, d) * 0.6, style.crown, 1.1);
     case 'round':
-      return cone(c, x, y, Math.min(w, d) * 0.65, rise * 1.8, style.roof);
+      return cone(c, x, y, Math.min(w, d) * 0.65, rise * 1.8, style.crown);
     case 'vault':
-      return vault(c, w, d, h, rise, style.roof, style.wall.top);
+      return vault(c, w, d, h, rise, style.crown, style.wall.top);
     case 'flat':
-      return void block(c, 0, -h, w + 1, d + 1, 3, style.roof.front, style.roof.side, style.wall.top);
+      return void block(c, 0, -h, w + 1, d + 1, 3, style.crown.front, style.crown.side, style.wall.top);
     case 'hip':
-      return hip(c, w, d, h, rise, style.roof, 2);
+      return hip(c, w, d, h, rise, style.crown, 2);
     default:
-      return gable(c, w, d, h, rise, style.roof, style.wall.top);
+      return gable(c, w, d, h, rise, style.crown, style.wall.top);
   }
 }
 
@@ -103,14 +103,26 @@ export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
   switch (kind) {
     case 'belltower': {
       solid(c, 0, 5, 12, 12, 52, stone);
-      for (let y = 14; y < 44; y += 12) openings(c, 12, 12, y, '#39414a', stone.side, 'arch', false);
+      const clock = since(style, 'late') && style.way !== 'east';
+      if (clock) for (let y = 14; y < 44; y += 12) openings(c, 12, 12, y, '#39414a', stone.side, 'arch', false);
+      else {
+        // A watch tower: a few slits, and a band of the town's colour.
+        for (const y of [16, 40]) {
+          rect(c, '#39414a', -7, -y - 5, 1.6, 5);
+          rect(c, '#39414a', 5.4, -y - 5, 1.6, 5);
+        }
+        line(c, style.accent, 1.6, -12, -33, 0, -27, 12, -33);
+      }
       c.translate(0, 5);
       block(c, 0, -52, 14, 14, 2, style.accent, style.roof.side, stone.top);
-      oval(c, '#f6f0da', -6, -45, 3.4, 3.8);
-      line(c, '#3b352c', 0.9, -6, -45, -6, -48, -6, -45, -4, -44);
+      if (clock) {
+        oval(c, '#f6f0da', -6, -45, 3.4, 3.8);
+        line(c, '#3b352c', 0.9, -6, -45, -6, -48, -6, -45, -4, -44);
+      }
       solid(c, 0, -54, 10, 10, 8, stone);
-      openings(c, 10, 10, 63, '#2c333c', stone.side, 'arch', false);
-      c.translate(0, -62);
+      c.translate(0, -54);
+      openings(c, 10, 10, 8, '#2c333c', stone.side, 'arch', false);
+      c.translate(0, -8);
       crown(c, style, 12, 12, 0, 18);
       banner(c, 0, -22, style.second);
       break;
@@ -126,7 +138,7 @@ export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
       break;
     }
     case 'colossus': {
-      const bronze = tone(['#8f7a4a', '#5f8c7a', '#b9b2a0', '#a2603f'][p.key % 4]);
+      const bronze = tone(since(style, 'iron') ? ['#8f7a4a', '#5f8c7a', '#b9b2a0', '#a2603f'][p.key % 4] : ['#b9b2a0', '#a89a80'][p.key % 2]);
       solid(c, 0, 8, 20, 20, 12, stone);
       c.translate(0, -2);
       solid(c, -4, -4, 4, 4, 18, bronze);
@@ -160,9 +172,23 @@ export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
       cylinder(c, 0, -9, 18, 16, stone);
       for (let i = -3; i <= 3; i++) rect(c, '#46505a', i * 5 - 1, -18 + (3 - Math.abs(i)) * 1.4, 2.6, 8);
       cylinder(c, 0, -25, 20, 3, tone(style.accent));
-      dome(c, 0, -28, 19, style.roof, 1.2);
-      cylinder(c, 0, -51, 4, 7, stone);
-      dome(c, 0, -58, 4.5, tone(gold));
+      if (style.way === 'south' && since(style, 'iron')) {
+        dome(c, 0, -28, 19, style.crown, 1.2);
+        cylinder(c, 0, -51, 4, 7, stone);
+        dome(c, 0, -58, 4.5, tone(gold));
+        break;
+      }
+      // Without arches of stone the hall is roofed in rings of timber, tiles or thatch.
+      const rings = since(style, 'iron') && (style.way === 'east' || style.way === 'monsoon') ? 3 : 1;
+      let y = -27;
+      for (let ring = 0; ring < rings; ring++) {
+        const r = 23 - ring * 6, rise = rings === 1 ? 24 : 9;
+        cone(c, 0, y, r, rise, style.crown);
+        y -= rise * 0.55;
+        if (ring < rings - 1) cylinder(c, 0, y, r * 0.62, 5, tone(style.accent));
+        y -= 5;
+      }
+      oval(c, gold, 0, rings === 1 ? -52 : y - 1, 2.4, 2.8);
       break;
     }
     case 'citadel': {
@@ -234,11 +260,10 @@ export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
         c.save();
         c.translate(x, y);
         solid(c, 0, 0, 9, 9, 40, stone);
-        openings(c, 9, 9, 38, '#35404a', stone.side, 'arch', false);
+        for (const high of since(style, 'middle') ? [38, 26, 14] : [38]) openings(c, 9, 9, high, '#35404a', stone.side, 'slit', false);
         block(c, 0, -40, 11, 11, 2, style.accent, style.roof.side, stone.top);
-        poly(c, style.roof.front, -10, -47, 0, -42, 0, -74);
-        poly(c, style.roof.side, 0, -42, 10, -47, 0, -74);
-        rect(c, gold, -1, -78, 2, 4);
+        c.translate(0, -1);
+        crown(c, style, 10, 10, 40, 13);
         c.restore();
       };
       tower(-12, -2);
@@ -253,6 +278,16 @@ export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
     }
     case 'lighthouse': {
       cylinder(c, 0, 0, 14, 7, stone);
+      if (!since(style, 'late')) {
+        // A tower of stone in steps, with an open fire at the top.
+        solid(c, 0, 0, 13, 13, 26, stone);
+        openings(c, 13, 13, 24, '#39414a', stone.side, 'slit', false);
+        solid(c, 0, -27, 9, 9, 18, stone);
+        cylinder(c, 0, -49, 5, 9, stone);
+        poly(c, '#d2702f', -4, -59, -2, -67, 0, -63, 2, -71, 4, -59);
+        poly(c, '#ffd27a', -2, -59, 0, -65, 2, -59);
+        break;
+      }
       for (let band = 0; band < 6; band++) cylinder(c, 0, -7 - band * 9, 9 - band * 0.8, 9, tone(band % 2 ? style.accent : '#efe8d6'));
       cylinder(c, 0, -61, 7, 2, stone);
       rect(c, '#ffe9a0', -4, -71, 8, 8);
@@ -261,131 +296,6 @@ export function landmark(c: Brush, style: Style, kind: Landmark, p: Prop) {
       poly(c, '#fff2b055', 4, -68, 44, -80, 44, -58);
       break;
     }
-  }
-}
-
-/** The faith decides what the sacred building is, and its builders what it looks like. */
-export function sacred(c: Brush, style: Style, faith: FaithInfo | null, kind: Prop['kind']) {
-  const stone = stoneOf(style);
-  const colour = faith ? hue(faith.hue, 0.55, 0.46) : style.accent;
-  top(c, '#2e2a1c35', 10, 8, 20, 26);
-  if (kind === 'shrine') {
-    // Standing stones and painted posts round a mound.
-    oval(c, '#8d9a5c', 0, 0, 15, 7.5);
-    for (let i = 0; i < 7; i++) {
-      const a = i * 0.9 + 0.3;
-      solid(c, Math.cos(a) * 13, Math.sin(a) * 6.5, 3, 3, 7 + (i % 3) * 2, stone);
-    }
-    solid(c, 0, 0, 4, 4, 19, tone('#8a6240'));
-    for (let i = 0; i < 3; i++) block(c, 0, -5 - i * 5, 5, 5, 2.5, i % 2 ? colour : style.second, style.roof.side, style.accent);
-    line(c, '#5a4c3a', 1, -14, -13, 0, -22, 14, -13);
-    for (let i = 0; i < 6; i++) rect(c, i % 2 ? colour : style.second, -12 + i * 4.6, -15 - (3 - Math.abs(i - 2.5)) * 2.6, 2, 3);
-    return;
-  }
-  if (faith?.kind === 'philosophical') {
-    // An open round pavilion for argument.
-    oval(c, stone.side, 0, 2, 22, 11);
-    oval(c, stone.top, 0, 0, 22, 11);
-    for (let i = 0; i < 9; i++) {
-      const a = i / 9 * Math.PI * 2 + 0.2;
-      rect(c, i % 2 ? stone.front : '#f2ecda', Math.cos(a) * 17 - 1.5, Math.sin(a) * 8.5 - 20, 3, 20);
-    }
-    cylinder(c, 0, -20, 19, 4, stone);
-    cone(c, 0, -24, 18, style.family === 'dome' ? 8 : 13, style.roof);
-    oval(c, colour, 0, -39, 3, 3);
-    return;
-  }
-  const temple = faith?.kind === 'temple';
-  const family = style.family;
-  if (family === 'eaves') {
-    // A pagoda for a temple, a broad double-roofed hall for a revelation.
-    solid(c, 0, 3, 24, 24, 3, stone);
-    const tiers = temple ? 5 : 2;
-    let y = 0;
-    for (let t = 0; t < tiers; t++) {
-      const s = (temple ? 15 : 22) - t * (temple ? 2 : 5), h = temple ? 8 : 10;
-      c.save();
-      c.translate(0, -y - (24 - s) / 2);
-      solid(c, 0, 0, s, s, h, tone(blend(style.accent, '#a8322a', 0.6)));
-      openings(c, s, s, h, '#3a2a20', gold, 'tall', t === 0);
-      eaves(c, s, s, h, t === tiers - 1 ? 9 : 3, style.roof, 6);
-      c.restore();
-      y += h + 2;
-    }
-    line(c, gold, 1.5, 0, -y - 14, 0, -y - 25);
-  } else if (family === 'flat') {
-    // A ziggurat, or a tall mud tower studded with beams.
-    if (temple) {
-      let y = 3;
-      for (let t = 0; t < 4; t++) {
-        const s = 28 - t * 6;
-        c.save();
-        c.translate(0, (s - 28) / 2);
-        solid(c, 0, y, s, s, 8, style.wall);
-        c.restore();
-        y -= 8;
-      }
-      line(c, style.wall.top, 4, -9, 0, -6, -36);
-      solid(c, 0, -42, 8, 8, 8, tone(colour));
-    } else {
-      solid(c, 0, 3, 22, 22, 17, style.wall);
-      for (const [x, y, h] of [[-15, -6, 20], [0, 3, 34], [15, -6, 20]]) {
-        poly(c, style.wall.front, x, y - 17, x - 6, y - 20, x - 1, y - 17 - h);
-        poly(c, style.wall.side, x, y - 17, x + 6, y - 20, x + 1, y - 17 - h);
-        for (let k = 6; k < h - 4; k += 7) line(c, style.trim, 1, x - 7 + k / 6, y - 20 - k, x + 7 - k / 6, y - 20 - k);
-        oval(c, colour, x, y - 18 - h, 1.8, 1.8);
-      }
-    }
-  } else if (family === 'dome') {
-    solid(c, 0, 3, 22, 22, 18, stone);
-    c.save();
-    c.translate(0, 3);
-    openings(c, 22, 22, 18, '#33424e', style.roof.front, 'arch');
-    c.restore();
-    dome(c, 0, -26, 15, temple ? tone(colour) : style.roof, 1.15);
-    for (const [x, y] of temple ? [[-20, -8], [20, -8]] : [[-23, -9], [23, -9], [0, 7]]) {
-      cylinder(c, x, y, 3, temple ? 30 : 46, stone);
-      cylinder(c, x, y - (temple ? 30 : 46), 4.2, 2, tone(style.accent));
-      dome(c, x, y - (temple ? 32 : 48), 3.4, style.roof, 1.6);
-    }
-  } else if (family === 'round') {
-    cylinder(c, 0, -2, 18, 15, stone);
-    for (let i = -2; i <= 2; i++) rect(c, colour, i * 7 - 1.5, -8 + (2 - Math.abs(i)) * 2, 3, 9);
-    cone(c, 0, -17, 23, temple ? 26 : 20, style.roof);
-    if (!temple) {
-      cylinder(c, 0, -34, 7, 10, stone);
-      cone(c, 0, -44, 10, 18, style.roof);
-    }
-    line(c, '#5a4c3a', 1.4, 0, -43, 0, temple ? -54 : -72);
-    oval(c, gold, 0, temple ? -54 : -72, 2.5, 2.5);
-  } else if (temple) {
-    // A columned house under a broad pediment.
-    solid(c, 0, 4, 26, 24, 4, stone);
-    solid(c, 0, 0, 22, 20, 15, tone(blend(stone.front, '#6a5a48', 0.3)));
-    for (let i = 1; i < 23; i += 4.2) block(c, -i, -i / 2 + 1.5, 2, 2, 15, '#f4eedb', '#c0b69e', '#fffaea');
-    for (let i = 4; i < 22; i += 4.2) block(c, i, -i / 2 + 1.5, 2, 2, 15, '#e6dec6', '#b2a890', '#fffaea');
-    block(c, 0, -14, 24, 22, 3, stone.front, stone.side, stone.top);
-    c.translate(0, -3);
-    if (family === 'hip') hip(c, 23, 21, 14, 11, style.roof, 2);
-    else gable(c, 23, 21, 14, 11, style.roof, stone.top);
-    oval(c, colour, -11, -24, 3, 3);
-  } else {
-    // A long nave and a spire that can be seen from the fields.
-    solid(c, 4, 3, 14, 26, 19, stone);
-    c.save();
-    c.translate(4, 3);
-    openings(c, 14, 26, 19, colour, stone.side, 'tall', false);
-    gable(c, 14, 26, 19, 13, style.roof, stone.front);
-    c.restore();
-    solid(c, -6, 0, 10, 10, 36, stone);
-    c.save();
-    c.translate(-6, 0);
-    openings(c, 10, 10, 36, '#333c46', stone.side, 'arch');
-    poly(c, style.roof.front, -10, -41, 0, -36, 0, -72);
-    poly(c, style.roof.side, 0, -36, 10, -41, 0, -72);
-    line(c, gold, 1.4, 0, -72, 0, -80);
-    line(c, gold, 1.4, -3, -77, 3, -77);
-    c.restore();
   }
 }
 
@@ -425,7 +335,7 @@ export function seat(c: Brush, style: Style, palace: boolean) {
 }
 
 export function wallPiece(c: Brush, style: Style, du: number, dv: number, gate: boolean, broken: boolean, key: number) {
-  const stone = style.climate === 'desert' || style.family === 'flat' ? tone(blend(style.wall.front, '#b98c5c', 0.3)) : tone(blend(style.wall.front, '#8f897a', 0.6));
+  const stone = style.walls === 'mud' || style.climate === 'desert' ? tone(blend(style.wall.front, '#b98c5c', 0.3)) : tone(blend(style.wall.front, '#8f897a', 0.7));
   const ax = -(du - dv) * 16, ay = -(du + dv) * 8, bx = -ax, by = -ay;
   const h = broken ? 5 + key % 7 : 15;
   const face = bx * (by - ay) > 0 ? stone.side : stone.front;

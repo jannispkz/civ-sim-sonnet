@@ -140,6 +140,12 @@ minute to ten years each second). History waits while those controls are in char
 old pace when you zoom out. Dragging goes from town to town through open country. Dragging the
 timeline into the past brings the view back up to the map, which is all that is kept of the past.
 
+Houses follow the land they stand on: its climate and rain, the timber, stone and clay at hand, and
+what its people know how to build. Dry river lands have mud brick and flat roofs, wet ones thatch,
+reed and stilts, cold woods logs, and the north gets its beams and plaster only in its middle ages.
+Peoples who are kin share colours and trim, not houses. The great house of a faith is of its own
+region, age and kind of faith as well. A town keeps its looks until its craft changes.
+
 Looking never changes history: where you point the camera cannot decide who lives or dies.
 Acting does, and says so (see the next section).
 
