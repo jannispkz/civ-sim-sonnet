@@ -4,6 +4,7 @@
  * length of a header; the header (JSON) says what follows and how long each piece is.
  */
 import type { Mode } from '../shared/world.ts';
+import { SWATCHES, type ColourNotes } from '../atlas/colours.ts';
 import { LAYERS, type Layer } from '../atlas/layers.ts';
 import type { Keyframe } from './keyframes.ts';
 import { isPicture } from './miniature.ts';
@@ -94,6 +95,15 @@ function metaOf(v: WorldMeta): WorldMeta | null {
   };
 }
 
+/** The colours everything had, if they are all there: a world without them is given new ones. */
+function coloursOf(v: unknown): ColourNotes | undefined {
+  const notes = v as ColourNotes | undefined;
+  const whole = (list: unknown): boolean =>
+    Array.isArray(list) &&
+    list.every((entry) => Array.isArray(entry) && number(entry[0]) && Array.isArray(entry[1]) && entry[1].length > 0 && entry[1].every((s) => number(s?.from) && number(s.since) && Number.isInteger(s.slot) && s.slot >= 0 && s.slot < SWATCHES.length));
+  return notes && whole(notes.political) && whole(notes.faith) && whole(notes.culture) ? { political: notes.political, faith: notes.faith, culture: notes.culture } : undefined;
+}
+
 const notOne = new Error('That file does not hold a world.');
 
 /** Reads a file back into a world, with the bytes of its checkpoints. Says in plain words why it cannot. */
@@ -139,9 +149,10 @@ async function read(file: Blob, codec: Codec): Promise<SavedWorld & { checkpoint
   const values = Object.fromEntries(Object.entries(data.series.values).map(([key, list]) => [key, list.map((v) => v ?? NaN)])) as SeriesData['values'];
   const view = number(data.view?.lon) && number(data.view.lat) && number(data.view.scale) ? data.view : { lon: 10, lat: 20, scale: 0 };
   const layer: Layer = LAYERS.includes(data.layer) ? data.layer : 'natural';
+  const colours = coloursOf(data.colours);
   return {
     meta,
-    data: { id: meta.id, history, register: data.register, series: { years: data.series.years, values }, view, layer, sawToday: data.sawToday === true },
+    data: { id: meta.id, history, register: data.register, series: { years: data.series.years, values }, view, layer, sawToday: data.sawToday === true, ...(colours ? { colours } : null) },
     frames: kept,
     routes: ways,
     checkpoints: moments,

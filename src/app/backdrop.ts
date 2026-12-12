@@ -2,6 +2,7 @@
  * The planet behind the start screen, living through the history of the world last played: first as
  * it was left, then from its beginning, again and again. The pictures are the ones its timeline has.
  */
+import { mapColours } from '../atlas/colours.ts';
 import type { AtlasMap } from '../atlas/map.ts';
 import type { Earth } from '../shared/earth.ts';
 import { CELLS } from '../shared/grid.ts';
@@ -91,6 +92,11 @@ export class Backdrop {
       const snapshot = await pictures.decode(pictures.frames[at]);
       const map = this.on.map();
       if (turn !== this.turn || !map) return;
+      // The states wear what they wore when the world was played, then as now.
+      if (!this.now) {
+        mapColours.open(past.colours);
+        mapColours.write(snapshot.year);
+      }
       const peopled = snapshot.polities.length > 0;
       map.setLayer(peopled ? 'political' : 'natural');
       map.setWorld(snapshot);

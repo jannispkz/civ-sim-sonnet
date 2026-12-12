@@ -5,6 +5,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { openPage } from './dom.ts';
 import type { AtlasMap } from '../src/atlas/map.ts';
+import type { ColourNotes } from '../src/atlas/colours.ts';
 import type { Layer } from '../src/atlas/layers.ts';
 import type { WorldSnapshot } from '../src/shared/world.ts';
 import type { SavedWorld, WorldMeta } from '../src/app/storage.ts';
@@ -18,6 +19,7 @@ const { Backdrop, emptyWorld } = await import('../src/app/backdrop.ts');
 const { Keyframes } = await import('../src/app/keyframes.ts');
 const { PICTURE, factsOf, miniature } = await import('../src/app/miniature.ts');
 const { fileName, fromFile, toFile } = await import('../src/app/parcel.ts');
+const { SWATCHES, mapColours } = await import('../src/atlas/colours.ts');
 const { linkTo, sharedIn } = await import('../src/app/share.ts');
 const { inPlace } = await import('../src/app/squeeze.ts');
 const { worldTitle } = await import('../src/app/branches.ts');
@@ -67,6 +69,9 @@ function split(year: number): WorldSnapshot {
 
 const meta = (id: string, more: Partial<WorldMeta> = {}): WorldMeta => ({ id, seed: 'ember 412', mode: 'real', year: 1348, population: 2.1e8, states: 43, finished: false, savedAt: 5, ...more });
 
+/** The colours noted with a world: these two states had the sixth and the tenth, which are far from their own hues. */
+const noted = (): ColourNotes => ({ political: [[1, [{ from: 300, slot: 5, since: 300 }]], [2, [{ from: 300, slot: 9, since: 300 }]]], faith: [], culture: [] });
+
 /** A saved world with a timeline of its own, though no engine could run it on. */
 async function saved(more: Partial<WorldMeta> = {}): Promise<SavedWorld> {
   const pictures = new Keyframes(earth);
@@ -84,6 +89,7 @@ async function saved(more: Partial<WorldMeta> = {}): Promise<SavedWorld> {
       view: { lon: 12, lat: 40, scale: 30 },
       layer: 'faith',
       sawToday: false,
+      colours: noted(),
     },
     frames: pictures.frames,
     routes: pictures.routes,
@@ -129,6 +135,17 @@ describe('the picture of a world', () => {
     expect(apart(at(90, 55), at(-150, 10))).toBeGreaterThan(60);
   });
 
+  test('has the colours the world noted, and leaves those of the map alone', () => {
+    const at = (pixels: Uint8ClampedArray) => {
+      const o = (Math.floor((42 / 150) * PICTURE.height) * PICTURE.width + Math.floor((80 / 360) * PICTURE.width)) * 4;
+      return [...pixels.subarray(o, o + 3)];
+    };
+    const nearest = (c: number[]) => SWATCHES.map((s, i) => [Math.hypot(...s.map((v, k) => v - c[k])), i]).sort((a, b) => a[0] - b[0])[0][1];
+    const before = JSON.stringify(mapColours.notes());
+    expect(nearest(at(miniature(split(1348), earth, noted())))).toBe(5);
+    expect(JSON.stringify(mapColours.notes())).toBe(before);
+  });
+
   test('comes with its age and its largest state', () => {
     expect(factsOf(split(1348), earth)).toMatchObject({ age: 'The middle centuries', largest: 'Ostmark' });
     expect(factsOf(emptyWorld(), earth).largest).toBeUndefined();
@@ -169,6 +186,16 @@ describe('a world in a file', () => {
     await vault.save(await saved({ picture: 'https://elsewhere.example/seen.png' }));
     const back = await fromFile(await toFile((await vault.load('ember-1'))!, vault, inPlace), inPlace);
     expect(back.meta.picture).toBeUndefined();
+  });
+
+  test('leaves out colours that make no sense, and is read all the same', async () => {
+    const vault = memoryVault();
+    const world = await saved();
+    (world.data.colours!.political[0][1][0] as { slot: number }).slot = 99;
+    await vault.save(world);
+    const back = await fromFile(await toFile((await vault.load('ember-1'))!, vault, inPlace), inPlace);
+    expect(back.data.colours).toBeUndefined();
+    expect(back.frames.length).toBe(3);
   });
 
   test('is brought in beside the world it was made from, and leaves that one alone', async () => {
@@ -335,6 +362,17 @@ describe('the planet behind the start screen', () => {
     expect(backdrop.now).toBeNull();
     await Bun.sleep(50);
     expect(seen.length).toBe(1);
+  });
+
+  test('gives the states the colours they had in that world', async () => {
+    const { seen, backdrop } = await stand();
+    mapColours.open();
+    backdrop.show(meta('ember-1'));
+    await until(() => seen.length > 0);
+    const [west, east] = split(1340).polities;
+    expect([mapColours.rgb('political', west), mapColours.rgb('political', east)]).toEqual([SWATCHES[5], SWATCHES[9]]);
+    backdrop.stop();
+    mapColours.open();
   });
 
   test('empties when the last world is gone', async () => {

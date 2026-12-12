@@ -1512,7 +1512,7 @@ export class Session {
   // ---------------------------------------------------------------- saving
 
   get meta(): WorldMeta {
-    if (this.facts?.of !== this.live) this.facts = { of: this.live, found: factsOf(this.live, this.shell.earth) };
+    if (this.facts?.of !== this.live) this.facts = { of: this.live, found: factsOf(this.live, this.shell.earth, mapColours.notes()) };
     return { id: this.id, seed: this.seed, mode: this.mode, year: this.live.year, population: this.live.stats.population, states: this.live.stats.states, finished: this.status.finished, savedAt: Date.now(), ...(this.parent ? { parent: this.parent } : null), ...(this.name ? { name: this.name } : null), ...this.facts.found };
   }
   /** What the start screen will show of the present, so that two saves of one moment work it out once. */
@@ -1709,7 +1709,7 @@ export class Shell {
         if (!past) continue;
         const pictures = new Keyframes(this.earth, this.codec);
         pictures.frames = past.frames.sort((a, b) => a.year - b.year);
-        const facts = factsOf(await pictures.decode(pictures.frames.at(-1)!), this.earth);
+        const facts = factsOf(await pictures.decode(pictures.frames.at(-1)!), this.earth, past.colours);
         await this.vault.amend(world.id, facts);
         this.worlds = this.worlds.map((w) => (w.id === world.id ? { ...w, ...facts } : w));
         this.store.emit();

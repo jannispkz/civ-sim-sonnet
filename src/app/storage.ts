@@ -85,7 +85,7 @@ export interface Vault {
   list(): Promise<WorldMeta[]>;
   load(id: string): Promise<SavedWorld | null>;
   /** The timeline of a world, without the world itself. */
-  past(id: string): Promise<Pick<SavedWorld, 'frames' | 'routes'> | null>;
+  past(id: string): Promise<(Pick<SavedWorld, 'frames' | 'routes'> & Pick<WorldData, 'colours'>) | null>;
   /** Changes what the list says of a world, and leaves the world alone. A field set to undefined goes. */
   amend(id: string, changes: Partial<Omit<WorldMeta, 'id'>>): Promise<void>;
   /**
@@ -121,7 +121,7 @@ export function memoryVault(): Vault {
     },
     past: async (id) => {
       const w = worlds.get(id);
-      return w ? { frames: [...w.frames], routes: new Map(w.routes) } : null;
+      return w ? { frames: [...w.frames], routes: new Map(w.routes), colours: w.data.colours } : null;
     },
     amend: async (id, changes) => {
       const w = worlds.get(id);
@@ -252,13 +252,14 @@ export function databaseVault(codec: Codec = inPlace): Vault {
       return { meta, data: { ...data, history: await unpacked(codec, data.history) }, frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])), checkpoints: rows };
     },
     async past(id) {
-      const t = (await database()).transaction(['frames', 'routes']);
-      const [frames, routeKeys, routeValues] = await Promise.all([
+      const t = (await database()).transaction(['data', 'frames', 'routes']);
+      const [data, frames, routeKeys, routeValues] = await Promise.all([
+        request(t.objectStore('data').get(id)) as Promise<WorldData | undefined>,
         request(t.objectStore('frames').getAll(ofWorld(id))) as Promise<Keyframe[]>,
         request(t.objectStore('routes').getAllKeys(ofWorld(id))) as Promise<[string, string][]>,
         request(t.objectStore('routes').getAll(ofWorld(id))) as Promise<Uint8Array[]>,
       ]);
-      return frames.length > 0 ? { frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])) } : null;
+      return frames.length > 0 ? { frames, routes: new Map(routeKeys.map((key, i) => [key[1], routeValues[i]])), colours: data?.colours } : null;
     },
     async amend(id, changes) {
       const t = (await database()).transaction('worlds', 'readwrite');

@@ -7,7 +7,7 @@ import { HEIGHT, WIDTH } from '../shared/grid.ts';
 import { ageOf } from '../shared/time.ts';
 import type { WorldSnapshot } from '../shared/world.ts';
 import { staticsOf } from '../atlas/bake.ts';
-import { mapColours } from '../atlas/colours.ts';
+import { ColourBook, type ColourNotes } from '../atlas/colours.ts';
 import type { Rgb } from '../atlas/layers.ts';
 
 export interface WorldFacts {
@@ -27,12 +27,15 @@ const SOUTH = -66;
 const POINTS = 3;
 const SEA: Rgb = [27, 43, 58];
 
-/** The picture's pixels, four bytes each. */
-export function miniature(world: WorldSnapshot, earth: Earth): Uint8ClampedArray<ArrayBuffer> {
+/** The picture's pixels, four bytes each, in the colours the world has noted for its states. */
+export function miniature(world: WorldSnapshot, earth: Earth, notes?: ColourNotes): Uint8ClampedArray<ArrayBuffer> {
   const { width, height } = PICTURE;
   const statics = staticsOf(earth);
-  mapColours.settle(world, 'political', statics.land);
-  const colours = new Map(world.polities.map((state) => [state.id, mapColours.rgb('political', state)]));
+  // In a book of its own: the one the map reads may be open at another year.
+  const book = new ColourBook();
+  book.open(notes);
+  book.settle(world, 'political', statics.land);
+  const colours = new Map(world.polities.map((state) => [state.id, book.rgb('political', state)]));
   const out = new Uint8ClampedArray(width * height * 4);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -67,14 +70,14 @@ export function miniature(world: WorldSnapshot, earth: Earth): Uint8ClampedArray
 }
 
 /** The picture as an address an image can show, or nothing where there is no page to draw it on. */
-function pictureOf(world: WorldSnapshot, earth: Earth): string | undefined {
+function pictureOf(world: WorldSnapshot, earth: Earth, notes?: ColourNotes): string | undefined {
   if (typeof document === 'undefined') return undefined;
   try {
     const canvas = document.createElement('canvas');
     canvas.width = PICTURE.width;
     canvas.height = PICTURE.height;
     const context = canvas.getContext('2d')!;
-    context.putImageData(new ImageData(miniature(world, earth), PICTURE.width, PICTURE.height), 0, 0);
+    context.putImageData(new ImageData(miniature(world, earth, notes), PICTURE.width, PICTURE.height), 0, 0);
     const address = canvas.toDataURL('image/webp', 0.85);
     return isPicture(address) ? address : undefined;
   } catch {
@@ -85,9 +88,9 @@ function pictureOf(world: WorldSnapshot, earth: Earth): string | undefined {
 /** Whether an address holds its picture in itself: one from a file must not send the page anywhere. */
 export const isPicture = (address: unknown): address is string => typeof address === 'string' && address.startsWith('data:image/');
 
-export function factsOf(world: WorldSnapshot, earth: Earth): WorldFacts {
+export function factsOf(world: WorldSnapshot, earth: Earth, notes?: ColourNotes): WorldFacts {
   const largest = world.polities.reduce<{ name: string; population: number } | null>((best, state) => (state.population > (best?.population ?? 0) ? state : best), null);
-  const picture = pictureOf(world, earth);
+  const picture = pictureOf(world, earth, notes);
   return {
     age: world.wild?.age ?? ageOf(world.year, world.future?.age),
     ...(largest ? { largest: largest.name } : null),
