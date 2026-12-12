@@ -7,7 +7,7 @@ import type { ChronicleEvent, EventKind } from './world.ts';
 const FIRSTS: ReadonlySet<EventKind> = new Set<EventKind>(['state', 'city', 'empire', 'faith', 'plague', 'voyage', 'industry', 'war']);
 
 /** Whether a thing counts as having happened for the first of its kind. Any war does; of the rest, only what is notable. */
-const counts = (event: ChronicleEvent): boolean => FIRSTS.has(event.kind) && (event.kind === 'war' || event.importance >= 2);
+export const counts = (event: ChronicleEvent): boolean => FIRSTS.has(event.kind) && (event.kind === 'war' || event.importance >= 2);
 
 /** The kinds there is already a first of. */
 export function seenKinds(events: readonly ChronicleEvent[]): Set<EventKind> {

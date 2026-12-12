@@ -48,6 +48,13 @@ describe('which war a town is in', () => {
     expect(at(12)).toBeNull();
   });
 
+  test('a state that fell in the war keeps the name it fought under', () => {
+    const gone = { ...world(2, [taken(999)], false), polities: [state(2, 'Varn')] };
+    expect(warAt(gone, town, 1000, [])!.own.name).toBe('');
+    const log = [{ id: 1, sides: [2, 1], names: ['Varn', 'Ost'], hues: [180, 90], began: 998 }] as unknown as (typeof gone)['warLog'];
+    expect(warAt({ ...gone, warLog: log }, town, 1000, [])!.own).toMatchObject({ name: 'Ost', hue: 90 });
+  });
+
   test('the army’s own rear is not under attack', () => {
     const war = warAt(world(2, [taken(999, { cell: east, from: town })]), town, 1000, []);
     expect(war!.mode).toBe('muster');

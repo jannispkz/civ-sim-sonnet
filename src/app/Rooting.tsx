@@ -122,7 +122,7 @@ export function FollowStrip({ session }: { session: Session }) {
         </div>
       )}
       {!replay && rooting.heirs.length > 0 && (
-        <div class="strip-heirs" role="group" aria-label="Whom to go on with">
+        <div class="strip-heirs" role="group" aria-label="Whom to go on with" data-sit>
           <span>Go on with</span>
           {rooting.heirs.map((heir) => (
             <button key={`${heir.kind}${heir.id}`} class="small quiet" onClick={() => follow(session, heir)}>
@@ -179,13 +179,10 @@ export function WarQuestion({ session }: { session: Session }) {
 /** Seconds the choice of whom to follow stays up over a world that has begun to move. */
 const OFFER_SECONDS = 60;
 /** And years: by then the peoples are not what their lines say. */
-const OFFER_YEARS = 1200;
+const OFFER_YEARS = 2400;
 
 function Choosing({ session }: { session: Session }) {
-  const close = () => {
-    session.choices = null;
-    session.ui.emit();
-  };
+  const close = () => session.endChoices();
   useMountEffect(() => {
     let left = OFFER_SECONDS;
     const timer = setInterval(() => {

@@ -41,3 +41,17 @@ test('one drawing error does not stop the frames, and is not told every frame', 
     await page.close();
   }
 });
+
+test('a fire is drawn wherever it stands, also left of the middle of a town', async () => {
+  const page = openPage();
+  try {
+    const { flame } = await import('../src/street/blaze.ts');
+    const drawn: unknown[] = [];
+    const brush = { drawImage: (image: unknown) => drawn.push(image) } as unknown as Parameters<typeof flame>[0];
+    for (const seed of [-16, -5, 0, 5]) for (const time of [0, 0.3, 4]) flame(brush, seed, 0, 6, time, seed);
+    expect(drawn.length).toBe(12);
+    expect(drawn.every(Boolean)).toBe(true);
+  } finally {
+    await page.close();
+  }
+});

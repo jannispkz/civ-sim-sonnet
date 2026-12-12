@@ -31,22 +31,14 @@ import type { Shared } from './share.ts';
 import { inPlace, type Codec } from './squeeze.ts';
 import { noRoom, type Parent, type SavedWorld, type Vault, type WorldMeta } from './storage.ts';
 import type { Journey } from './journey.ts';
+import { SitBack } from './sitback.ts';
+import { Store } from './store.ts';
 import { APPEAR, CLOSE, NearView, alignRegister, askAfterNotables, createHistoryClient, createRegister, dateRegister } from './wiring.ts';
 
 /** A greater rock sounds larger and lower. */
 const METEOR_WEIGHT = { city: 0.88, country: 1, extinction: 1.22 };
 
-/** A value that components can wait on: they redraw when it says it changed. */
-export class Store {
-  private readonly listeners = new Set<() => void>();
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-  emit(): void {
-    for (const listener of [...this.listeners]) listener();
-  }
-}
+export { Store };
 
 export type CardKind = 'state' | 'faith' | 'culture';
 export type Sheet = 'wars' | 'stats' | 'people' | 'help' | 'menu' | 'compare' | 'otherwise' | 'tale';
@@ -144,6 +136,8 @@ export class Session {
   replay: { year: number } | null = null;
   /** The houses and people that show as the map comes close. */
   readonly near: NearView;
+  /** The app has the camera, or may be given it. */
+  readonly sitback: SitBack;
   tour: number | null = null;
   today = false;
   sawToday = false;
@@ -290,6 +284,7 @@ export class Session {
     });
     this.rooting = rootingFor(this, saved?.data.rooting, () => this.tidings.emit(), () => this.changes++);
     this.crier = setInterval(() => !this.replay && !this.race && this.rooting.tick(this.status.pace === 'paused'), 250);
+    this.sitback = new SitBack(this);
     this.absorb(history.events, false);
     this.ui.subscribe(() => this.markAim());
     // The followed lives this world was given (a branch gets its parent's) are what its acts make them.
@@ -371,6 +366,7 @@ export class Session {
       this.absorb(update.events, true, theirs);
       this.chronicle.emit();
     }
+    this.headline(update.status.news);
     // The card about today does not stay up over a world that has moved on.
     if (this.today && this.status.year > TODAY + 1) {
       this.today = false;
@@ -389,7 +385,7 @@ export class Session {
     if (!update.snapshot) return;
     const { pace } = this.status;
     // A guess is asked for only of someone who is watching, with nothing else in front of them.
-    const asks = (pace === 'watch' || pace === 'fast') && !this.race && !this.replay && !this.held && !this.choices && this.tour === null && !this.sheet && !(this.card && this.shell.camera.width < 1100);
+    const asks = (pace === 'watch' || pace === 'fast') && !this.race && !this.replay && !this.held && !this.sitback.on && !this.choices && this.tour === null && !this.sheet && !(this.card && this.shell.camera.width < 1100);
     const theirs = this.rooting.hear(update.snapshot, this.unheard, asks);
     this.unheard = [];
     this.tidings.emit();
@@ -445,18 +441,43 @@ export class Session {
         this.map?.tell(event, at.lon, at.lat);
       }
     }
-    if (fresh && herald && !this.replay && (herald.act || (!this.herald?.act && (!this.herald?.fork || herald.fork)))) {
-      this.herald = herald;
-      clearTimeout(this.heraldTimer);
-      this.heraldTimer = setTimeout(
-        () => {
-          this.herald = null;
-          this.ui.emit();
-        },
-        herald.fork ? 20000 : herald.act ? 14000 : 9000,
-      );
-      this.ui.emit();
-    }
+    if (fresh && herald) this.proclaim(herald);
+  }
+
+  /** When the news over the map was first said. */
+  private heraldAt = 0;
+
+  /** Says a piece of news over the map for a while, unless something greater is being said. A turn of the world stays up until it has been read, and longer if nothing follows. */
+  private proclaim(event: ChronicleEvent): void {
+    const unread = performance.now() - this.heraldAt < 9000;
+    if (this.replay || (!event.act && (this.herald?.act || (this.herald?.fork && !event.fork && unread)))) return;
+    this.herald = event;
+    this.heraldAt = performance.now();
+    clearTimeout(this.heraldTimer);
+    this.heraldTimer = setTimeout(
+      () => {
+        this.herald = null;
+        this.ui.emit();
+      },
+      event.fork ? 20000 : event.act ? 14000 : 9000,
+    );
+    this.ui.emit();
+  }
+
+  /** The event time last slowed down for. */
+  private news: number | undefined;
+
+  /** Time has slowed down for something at the Watch pace: it is said what, and where. */
+  private headline(news: number | undefined): void {
+    if (news === this.news) return;
+    this.news = news;
+    const event = this.history.events.findLast((e) => e.id === news);
+    if (!event || event.act || event.id === this.herald?.id || this.replay) return;
+    this.proclaim(event);
+    // The notable have sent their ripple already.
+    if (event.importance > 1 || event.cell < 0) return;
+    const at = this.spot(event.cell);
+    this.map?.ripple(at.lon, at.lat, EVENT_COLORS[event.kind] ?? GOLD);
   }
 
   /** The events the chronicle lists at a level of importance, oldest first. */
@@ -931,9 +952,14 @@ export class Session {
     if (revolt && this.live.year - revolt.year <= Math.max(FRESH_YEARS, stepLength(revolt.year))) this.watchBattle(this.townSpot(revolt.cell));
     else if (battle) this.watchBattle(this.spot(event.cell));
     else {
-      this.setOut();
-      this.near.go(event.cell);
+      this.lookIn(event.cell);
     }
+  }
+
+  /** Flies down to a place to look about, without following anyone there. */
+  lookIn(cell: number): void {
+    this.setOut();
+    this.near.go(cell);
   }
 
   /** Looks back at the map as it was in a year, keeping the news being followed up in hand. */
@@ -1072,10 +1098,10 @@ export class Session {
   }
 
   /** From a sheet down to where something was fought. */
-  goToFight(cell: number): void {
+  goToFight(cell: number, field = false): void {
     this.sheet = null;
     this.near.unfollow();
-    this.watchBattle(this.spot(cell));
+    this.watchBattle(field ? this.near.fieldOf(cell) : this.spot(cell));
     this.ui.emit();
   }
 
@@ -1083,6 +1109,11 @@ export class Session {
   applyInsets(): void {
     const camera = this.shell.camera;
     const narrow = camera.width < 1100;
+    if (this.sitback?.on) {
+      // Nothing beside the map, and what is told of the scene over its foot.
+      camera.inset = { top: 56, bottom: narrow ? 190 : 176, left: 0, right: 0 };
+      return;
+    }
     const beside = this.selection || this.card || this.story || this.near?.following || this.near?.busy;
     camera.inset = { top: 56, bottom: 92, left: this.chronicleOpen && !narrow ? 350 : 0, right: beside && !narrow ? 372 : 0 };
   }
@@ -1095,7 +1126,7 @@ export class Session {
     else if (this.plan || this.aim) return this.cancelPower(), true;
     else if (this.today) this.today = false;
     else if (this.sheet) this.sheet = null;
-    else if (this.choices && !this.away && !this.outThere) this.choices = null;
+    else if (this.choices && !this.away && !this.outThere) return this.endChoices(), true;
     else if (this.race) return this.stopRace(), true;
     else if (this.card) this.card = null;
     else if (this.story) return this.closeStory(), true;
@@ -1112,6 +1143,13 @@ export class Session {
     this.applyInsets();
     this.ui.emit();
     return true;
+  }
+
+  /** Whom to follow has been settled, or let go by: now the other way to watch may be offered. */
+  endChoices(): void {
+    this.choices = null;
+    this.ui.emit();
+    if (this.status.pace !== 'paused') this.sitback.offer();
   }
 
   // ---------------------------------------------------------------- powers
@@ -1532,6 +1570,7 @@ export class Session {
       this.outThere = outThere;
       this.ui.emit();
     }
+    this.sitback.tick(performance.now());
     if (!this.watching || this.shell.camera.flying) return;
     this.watching = false;
     // A wheel or a drag on the way down calls the visit off, and time goes on.
@@ -1612,7 +1651,7 @@ export class Session {
       const meta = this.meta;
       const world = {
         meta,
-        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.layer, sawToday: this.sawToday, colours: mapColours.notes(), rooting: this.rooting.data() },
+        data: { id: this.id, history, register: this.register.serialize(), series, view: this.shell.camera.view, layer: this.sitback.ownLayer, sawToday: this.sawToday, colours: mapColours.notes(), rooting: this.rooting.data() },
         frames: this.keyframes.frames,
         routes: this.keyframes.routes,
       };
@@ -1649,6 +1688,7 @@ export class Session {
 
   close(): void {
     this.closed = true;
+    this.sitback.close();
     clearInterval(this.autosave);
     clearInterval(this.crier);
     clearTimeout(this.heraldTimer);

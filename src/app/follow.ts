@@ -59,7 +59,7 @@ export const rootingFor = (session: Session, saved: RootingData | undefined, cha
 /** Begins to follow a people, a state or a town, as the world stands now. */
 export function follow(session: Session, who: Who): void {
   const known = session.rooting.tale;
-  session.choices = null;
+  if (session.choices) session.endChoices();
   if (!session.rooting.follow(who)) return;
   session.ui.emit();
   if (session.rooting.tale !== known) void recall(session);

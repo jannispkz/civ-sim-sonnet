@@ -2,13 +2,34 @@
 
 The longer story of how Hearth works. For what it is and how to run it, see the [README](../README.md).
 
+## Watching, and sitting back
+
+At the Watch speed time follows what happens. Quiet centuries go by quickly, time slows for a
+few seconds when there is news, and then it picks up again: on a new world the first fields come within
+seconds, and the first state, the first town and the first war mostly within three minutes. What time
+slows for is said over the map. A whole run to today still takes about 40 minutes. The choice is made
+from what has already happened and never from what is to come, and it only decides when history takes
+its next step, never what the step does: the same world comes out at any speed.
+
+**Sit back** hands the camera to the app. It is offered when a world begins, and is always under the
+date or on `B`. The app flies to what matters, puts on the map layer that explains it, and says the
+year, the place and what is happening in a line or two. What can be seen among the houses (a siege, a
+battle, a rising, a plague, a famine) it goes down to, stays until it has played, and comes up again.
+It keeps to its stories: the states and wars it has shown before come first, so a war that was seen to
+begin is seen to end. Between the dramas it spends an ordinary day with someone, or goes to a feast.
+After today it goes to the Moon and Mars too, once people live there.
+
+Any key, drag, turn of the wheel or click on the map gives the camera back at once, with your own
+layer. **Sit back again** goes on. If your system asks for less motion, the view cuts from place to
+place and does not fly.
+
 ## After today
 
 History halts once at today. "Let history run on", or any speed button, carries it on for as long
 as you like. Machines, new medicine, rockets, fusion and the rest are invented and spread; births
 fall and then recover; the climate warms and the sea rises, so coastal cities build walls, float,
 move inland or are lost; states join, split and fight; there are plagues, rare disasters, and
-people on the Moon and Mars. Watching speed is two years a second there. History up to today is
+people on the Moon and Mars. Watching speed is about a year a second there, a little more when nothing happens. History up to today is
 the same as before, and the future has been run to the year 2500.
 
 ### The Moon and Mars
@@ -406,6 +427,9 @@ Following only looks: it changes nothing in the history. Whom you follow, their 
 guesses are saved with the world and pass on to a branch, cut back to the year it begins in. Looking
 back, the strip shows them as they were then (`src/app/rooting.ts`; what is told is decided in
 `src/app/tidings.ts`).
+
+Sit back goes well with it: the app's camera puts what happens to them before other news, the strip
+stays in view, and no guesses are asked.
 
 ### Why things happen
 
