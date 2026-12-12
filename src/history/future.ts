@@ -13,6 +13,7 @@ import type { Body, BodyHistory, FutureInfo, SpaceInfo } from '../shared/world.t
 import { modernPlague } from './disease.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
 import { SITES } from './geo.ts';
+import { answered, callAllies } from './coalitions.ts';
 import { fragment, jolt, startWar, strike, unify } from './polity.ts';
 import { group, round, sack } from './settlements.ts';
 import { T } from './techs.ts';
@@ -722,8 +723,9 @@ function statecraft(w: World): void {
       const higher = borders(pol).filter((other) => !other.ended && other.overlord !== pol.id && pol.overlord !== other.id && !(pol.nuclear && other.nuclear));
       const them = higher[Math.floor(w.roll(SALT_CLASH, 2) * higher.length)];
       if (them) {
-        startWar(w, pol, them, 0, false, undefined, { by: 'sea' });
-        w.log('war', 2, `With its coasts going under, ${pol.name} marches into the dry uplands of ${them.name}.`, w.cellOfProvince(them.capital));
+        const war = startWar(w, pol, them, 0, false, undefined, { by: 'sea' });
+        const help = war ? answered(callAllies(w, war, pol, them), pol, them) : '';
+        w.log('war', 2, `With its coasts going under, ${pol.name} marches into the dry uplands of ${them.name}.${help}`, w.cellOfProvince(them.capital));
       }
     }
   }

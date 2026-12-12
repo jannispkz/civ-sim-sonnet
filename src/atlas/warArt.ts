@@ -8,20 +8,20 @@ import { SPRITES, type Sprite } from './war.ts';
 export const SPRITE_PIXELS = 64;
 export const SPRITE_COLUMNS = 8;
 
-const INK = '#000000';
-const TEAM = '#ff0000';
-const PALE = '#00ff00';
+export const INK = '#000000';
+export const TEAM = '#ff0000';
+export const PALE = '#00ff00';
 /** The width of the dark edge round everything, in picture pixels. */
 const EDGE = 7;
 
-type Part =
+export type Part =
   | { shape: [number, number][]; color: string }
   | { circle: [number, number, number]; color: string }
   | { line: [number, number][]; width: number; color: string };
 
-const shape = (color: string, ...points: [number, number][]): Part => ({ shape: points, color });
-const circle = (color: string, x: number, y: number, r: number): Part => ({ circle: [x, y, r], color });
-const line = (color: string, width: number, ...points: [number, number][]): Part => ({ line: points, width, color });
+export const shape = (color: string, ...points: [number, number][]): Part => ({ shape: points, color });
+export const circle = (color: string, x: number, y: number, r: number): Part => ({ circle: [x, y, r], color });
+export const line = (color: string, width: number, ...points: [number, number][]): Part => ({ line: points, width, color });
 
 /** A person on foot with the feet at y = 56. */
 const man = (x: number): Part[] => [
@@ -92,12 +92,12 @@ function trace(c: CanvasRenderingContext2D, points: [number, number][]): void {
   for (let i = 1; i < points.length; i++) c.lineTo(points[i][0], points[i][1]);
 }
 
-function paint(c: CanvasRenderingContext2D, part: Part, edge: boolean): void {
+function paint(c: CanvasRenderingContext2D, part: Part, edge: number): void {
   c.fillStyle = c.strokeStyle = edge ? INK : part.color;
   c.lineJoin = c.lineCap = 'round';
   if ('line' in part) {
     trace(c, part.line);
-    c.lineWidth = part.width + (edge ? EDGE : 0);
+    c.lineWidth = part.width + edge;
     c.stroke();
     return;
   }
@@ -110,26 +110,29 @@ function paint(c: CanvasRenderingContext2D, part: Part, edge: boolean): void {
   }
   c.fill();
   if (edge) {
-    c.lineWidth = EDGE;
+    c.lineWidth = edge;
     c.stroke();
   }
 }
 
-/** The whole strip: `SPRITE_COLUMNS` across, in the order of `SPRITES`. */
-export function drawWarAtlas(canvas: HTMLCanvasElement): HTMLCanvasElement {
+/** A strip of pictures, `SPRITE_COLUMNS` across, with a dark edge round each. */
+export function drawPictures(canvas: HTMLCanvasElement, pictures: readonly Part[][], edge = EDGE): HTMLCanvasElement {
   canvas.width = SPRITE_COLUMNS * SPRITE_PIXELS;
-  canvas.height = Math.ceil(SPRITES.length / SPRITE_COLUMNS) * SPRITE_PIXELS;
+  canvas.height = Math.ceil(pictures.length / SPRITE_COLUMNS) * SPRITE_PIXELS;
   const c = canvas.getContext('2d')!;
-  SPRITES.forEach((name, i) => {
+  pictures.forEach((parts, i) => {
     c.save();
     c.translate((i % SPRITE_COLUMNS) * SPRITE_PIXELS, Math.floor(i / SPRITE_COLUMNS) * SPRITE_PIXELS);
     // Room for the edge all round.
     c.translate(4, 4);
     c.scale(56 / 64, 56 / 64);
     // The dark edge of the whole figure goes down first, so that its parts do not cut each other up.
-    for (const part of PICTURES[name]) paint(c, part, true);
-    for (const part of PICTURES[name]) paint(c, part, false);
+    for (const part of parts) paint(c, part, edge);
+    for (const part of parts) paint(c, part, 0);
     c.restore();
   });
   return canvas;
 }
+
+/** The pictures of war, in the order of `SPRITES`. */
+export const drawWarAtlas = (canvas: HTMLCanvasElement): HTMLCanvasElement => drawPictures(canvas, SPRITES.map((name) => PICTURES[name]));

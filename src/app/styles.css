@@ -1004,6 +1004,19 @@ button.link:hover:not(:disabled) {
   color: var(--muted);
   font-style: italic;
 }
+.legend-political {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.legend-camps {
+  flex: none;
+  align-self: center;
+}
+.legend-camps[aria-pressed='true'] {
+  color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
 .legend-keys {
   display: flex;
   flex-wrap: wrap;
@@ -1056,6 +1069,27 @@ button.key {
 .key i.mark {
   width: 10px;
   height: 10px;
+}
+/* What the map shows as it happens: new fields, fresh conquests, settlers and news. */
+.key i.mark-fields {
+  background: linear-gradient(90deg, #dcb04a, #cdbf78);
+}
+.key i.mark-cleared {
+  background: #ffe9a0;
+  box-shadow: 0 0 5px 1px rgba(255, 226, 138, 0.75);
+}
+.key i.mark-taken {
+  background: linear-gradient(135deg, #fff6dc 45%, #4f9d8f);
+}
+.key i.mark-settlers {
+  width: 18px;
+  height: 4px;
+  background: radial-gradient(circle, #ecce8c 1.6px, transparent 2px) 0 0 / 6px 4px;
+}
+.key i.mark-news {
+  background: #f2e6c7;
+  border: 2px solid #ce9e22;
+  border-radius: 50%;
 }
 .key i.mark-bombed {
   background: #1a1412;
@@ -1595,6 +1629,44 @@ kbd {
 .war-more {
   display: block;
   margin-top: 8px;
+}
+.war-camps {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.war-camps b {
+  color: var(--text);
+  font-weight: 500;
+}
+/* The cold wars and the body of nations stand apart from the wars that are fought. */
+.war-list + h3,
+.war-great + h3,
+.war-more + h3,
+.note + h3 {
+  margin-top: 16px;
+}
+.note.league {
+  margin: 6px 0 14px;
+}
+.cold-war p + p {
+  margin-top: 3px;
+}
+.cold-war .war-swatch + button {
+  margin-right: 2px;
+}
+
+/* Friends and rivals */
+.standing h4:first-of-type {
+  margin-top: 0;
+}
+.bonds li {
+  padding: 2px 0;
+  font-size: 13.5px;
+}
+.standing > p {
+  margin-top: 9px;
 }
 
 /* Start */

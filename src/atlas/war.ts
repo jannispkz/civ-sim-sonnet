@@ -13,6 +13,7 @@ import { wrapLon, type Camera } from './camera.ts';
 import { onCanal } from './canal.ts';
 import { hsl, type Rgb } from './layers.ts';
 import type { Place, Way } from './route.ts';
+import type { Stream } from './streams.ts';
 
 const RAD = Math.PI / 180;
 
@@ -796,9 +797,9 @@ const HOSTS: Record<Arms, Host> = {
 export const hostFor = (arms: Arms): Host => HOSTS[arms];
 
 /** Kinds of quad, as the shader numbers them. `Arrow` and `Return` and `March` follow a way. */
-export const Quad = { Arrow: 0, March: 1, Stand: 2, Mark: 3, Smoke: 4, Flash: 5, Fly: 6, Front: 7, Return: 8 } as const;
-/** The lines drawn along ways: an advance, one beaten back, a war with no front yet, and a flight. */
-export const Ribbon = { Advance: 0, Beaten: 1, War: 2, Flight: 3 } as const;
+export const Quad = { Arrow: 0, March: 1, Stand: 2, Mark: 3, Smoke: 4, Flash: 5, Fly: 6, Front: 7, Return: 8, Settle: 9 } as const;
+/** The lines drawn along ways: an advance, one beaten back, a war with no front yet, a flight, and settlers going to new land. */
+export const Ribbon = { Advance: 0, Beaten: 1, War: 2, Flight: 3, Settle: 4 } as const;
 /** The marks of battle. */
 export const MarkLook = { Town: 0, Held: 1, Field: 2, Sea: 3, FieldHeld: 4, SeaHeld: 5 } as const;
 /** Floats per quad: place (4), kind, sprite, size, seed, colour (3), least zoom, offset (2), born, until. */
@@ -933,8 +934,10 @@ export function sampleWay(way: Way, into: number[], through: { lon: number; lat:
 /** Drab linen: the colour of people who are nobody's army. */
 const CIVIL: Rgb = [201, 178, 138];
 const WAR_RED: Rgb = [214, 60, 44];
+/** Those who go to settle new land, if no state sent them. */
+const SETTLERS: Rgb = [236, 206, 140];
 
-export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontStation[], world: Pick<WorldSnapshot, 'polities'>, arms: Arms, wars: readonly Standoff[] = []): WarQuads {
+export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontStation[], world: Pick<WorldSnapshot, 'polities'>, arms: Arms, wars: readonly Standoff[] = [], streams: readonly Stream[] = [], still = false): WarQuads {
   // Armies wear the colour their state has on the map.
   const hues = new Map(world.polities.map((p) => [p.id, mapColours.hue('political', p)]));
   // Layers from the ground up.
@@ -1002,6 +1005,16 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     // The enemy keeps watch on their own side.
     quad(troops, end, Quad.Stand, host.lead, 25, (seed + 0.45) % 1, b, 0, 5, -6, born, 1e9);
     quad(troops, end, Quad.Stand, host.troops[0], 23, (seed + 0.8) % 1, b, 0, 7, 12, born, 1e9);
+  }
+
+  for (const s of streams) {
+    if (!s.way) continue;
+    const place = follow(s.way);
+    const seed = roll(mix(s.from, s.to), 4);
+    const color = s.polity ? armyColor(hues.get(s.polity)) : SETTLERS;
+    ribbon(place, Ribbon.Settle, s.great ? 6 : 5, seed, color, 0, s.born, s.until);
+    // Where nothing is to move, the row of beads says enough.
+    for (let i = 0; !still && i < (s.great ? 4 : 3); i++) quad(troops, place, Quad.Settle, i === 1 ? 'cart' : 'walker', i === 1 ? 20 : 18, seed, color, 0, i, (i % 2 === 0 ? 1 : -1) * 2, s.born, s.until);
   }
 
   /** Armies already drawn from a place to the spot where they fight. */

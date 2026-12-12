@@ -243,6 +243,14 @@ function hashWorld(w: World): number {
     eat(pol.capital);
     eat(Math.round(pol.stability * 1e6));
   }
+  // Who stands with whom, when anyone does.
+  for (const tie of s.ties ?? []) {
+    eat(tie.a);
+    eat(tie.b);
+    eat(tie.why);
+  }
+  for (const book of [s.marriages, s.grudges]) for (const year of Object.values(book ?? {})) eat(Math.round(year));
+  for (const league of s.leagues ?? []) for (const id of league.members) eat(id);
   // What the user has done, when there is anything: each act with its place in the history.
   for (const record of s.acts ?? []) {
     eat(record.step);

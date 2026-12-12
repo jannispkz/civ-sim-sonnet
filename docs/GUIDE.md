@@ -264,6 +264,32 @@ the button sets how loud, and both are remembered. A hidden tab is silent.
 All of it is synthesized in `src/sound` with the Web Audio API. It reads the view and changes
 nothing in the world.
 
+### The map as it changes
+
+What the history works out is shown on the map of the world while it happens.
+
+- **Growth.** Land just cleared for farming glows for a few seconds and then settles into the
+  colour of fields. A new town arrives with a ring of light, and a place that has become a town, a
+  city or a metropolis is ringed once. From afar every settlement is a dot sized by its people, so
+  the land fills in over the millennia.
+- **People on the move.** A line of beads with a few walkers and a cart, or a boat over water, goes
+  where settlers went: to land nobody lived on, to land nobody had farmed, over the sea with a
+  voyage the chronicle tells of, or from a motherland to its new colony. The history says where
+  they arrived; for families the map takes the nearest land of their own people, or the nearest
+  older fields, as the place they came from. No more than six such streams show at once.
+- **Borders.** On the map of states, land that changes hands is swept over from the side of its new
+  owner, or outwards from the capital of a new state, and stays lighter for about three seconds.
+  The land and name of a fallen state fade. A state's name is lettered by the size of its land.
+- **News.** Each kind of news has its own small picture over its place. Point at one to read it,
+  click it for its story. At most six show at once, two of a kind, the weightiest first. They go
+  after six to fourteen seconds of running history, and stay while it is paused. One of them the
+  chronicle does not have: the largest city there has ever been, which the page works out from the
+  worlds it has seen.
+
+Only years you watch go by are shown as change. Drag the timeline, return to the present or skip
+ahead, and the map is simply that of the new year. If your system asks for reduced motion, colours
+and marks still change, but nothing sweeps, walks or bobs.
+
 ### War on the map
 
 Every attack is drawn as it happens: an arrow in the colour of the attacking state from where the
@@ -355,6 +381,21 @@ what was weighing on it, and a place names its sicknesses and famines and their 
 causes history itself used or wrote down as things happened (`src/history/polity.ts`,
 `src/app/affairs.ts`); none is worked out afterwards, so a world saved before they were kept says
 less about its past.
+
+### Friends, rivals and camps
+
+States swear alliances, send tribute and fall into rivalries, each for reasons that can be read:
+a shared border, language or faith, how they are governed, marriages between ruling houses, an
+enemy or a feared neighbour in common, old wars and broken promises. Allies and protectors are
+called when a friend is attacked, and some fail it. Two great industrial powers at war drag their
+friends in on both sides. Powers that hold the bomb do not fight each other: their quarrel is a
+cold war, fought through others. Great wars end in a congress, and an age with fast news founds a
+body of nations that makes war between its members less likely, until a great war breaks it.
+
+A state's card lists its allies, rivals and tribute with the reasons and the year. The **Wars**
+sheet shows the two sides of a great war, for whom a smaller war is fought, and the cold wars of
+the day. On the political map the **Camps** switch in the legend colours every state by the camp it
+is in (`src/history/diplomacy.ts`, `coalitions.ts`).
 
 ## God powers
 

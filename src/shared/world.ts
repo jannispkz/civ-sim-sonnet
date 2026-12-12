@@ -91,6 +91,57 @@ export type Government =
   /** Only in a world where anything can happen: machines govern. */
   | 'stewardship';
 
+/** Why two states stand to one another as they do: bits of `Tie.why`. */
+export const Cause = {
+  Neighbours: 1,
+  SharedEnemy: 2,
+  SharedThreat: 4,
+  Marriage: 8,
+  Faith: 16,
+  OtherFaith: 32,
+  Language: 64,
+  Government: 128,
+  OtherGovernment: 256,
+  Betrayal: 512,
+  OldWar: 1024,
+  Contest: 2048,
+  Bomb: 4096,
+  /** One is far the stronger. */
+  Might: 8192,
+  /** Tribute: the one paying was beaten in war. */
+  Beaten: 16384,
+  /** Allies who have fought side by side. */
+  Comrades: 32768,
+  /** A rivalry between two great powers with the bomb. */
+  ColdWar: 65536,
+} as const;
+
+export type TieKind = 'alliance' | 'tribute' | 'rivalry';
+
+/** What binds or divides two states. */
+export interface Tie {
+  /** For tribute, `a` is paid and `b` pays. */
+  a: number;
+  b: number;
+  kind: TieKind;
+  since: number;
+  /** `Cause` bits, as things stood when last looked at. */
+  why: number;
+}
+
+/** A lasting gathering of states, where quarrels are talked over before they are fought. */
+export interface League {
+  id: number;
+  name: string;
+  founded: number;
+  /** The year it was wound up or fell apart. Absent while it stands. */
+  ended?: number;
+  /** Where it sits. */
+  cell: number;
+  /** Ids of the states that belong to it. */
+  members: number[];
+}
+
 export interface PolityInfo {
   /** Ids start at 1 and are never reused; 0 in a cell means no state. */
   id: number;
@@ -107,6 +158,8 @@ export interface PolityInfo {
   /** Polity that rules this one, 0 if independent. */
   overlord: number;
   atWarWith: number[];
+  /** The state that leads the camp of allies it is in. Absent if it is in none. */
+  bloc?: number;
   /** Why it is as steady as it is. Absent from stand-ins that run no engine, and from old saves. */
   affairs?: StateAffairs;
 }
@@ -276,6 +329,8 @@ export type EventKind =
   | 'milestone'
   | 'space'
   | 'climate'
+  /** Alliances, tribute, rivalries and the gatherings of states. */
+  | 'treaty'
   /** Something the user did to the world. */
   | 'act';
 
@@ -622,6 +677,8 @@ export interface WarRecord {
   cell: number;
   /** Part of a great war, with this number. */
   great?: number;
+  /** An ally's war, begun to help in the war of this id. */
+  aid?: number;
   /** For each side: provinces it has taken, attacks it has beaten off, and its own people killed where land was taken from it. */
   taken: [number, number];
   held: [number, number];
@@ -653,6 +710,10 @@ export type WarCause =
       endless?: true;
       /** Both were great powers of the age of electricity, arming against each other. */
       rivals?: true;
+      /** The two were declared rivals. */
+      feud?: true;
+      /** The two were allies, and it broke its word. */
+      betrayal?: true;
       /** It came with guns from over the ocean against a people who had never met the like. */
       oversea?: true;
       /** It was a colony, which wants the whole country. */
@@ -662,6 +723,8 @@ export type WarCause =
     }
   /** A great power drawn into a war between two others. */
   | { by: 'great' }
+  /** The side numbered `side` went to war to stand by a friend, named as it was then. */
+  | { by: 'ally'; friend: string; side: 0 | 1 }
   | { by: 'conqueror'; leader: string }
   /** Its coasts were going under the sea. */
   | { by: 'sea' }
@@ -674,6 +737,8 @@ export type WarEnd =
   | { how: 'great'; beaten: string }
   /** One side broke apart, or ceased to exist. */
   | { how: 'broke' | 'gone'; side: 0 | 1 }
+  /** It was joined for a friend, and the friend's war ended. */
+  | { how: 'ally' }
   | { how: 'you' };
 
 /**
@@ -716,6 +781,10 @@ export interface WorldSnapshot {
   warLog?: WarRecord[];
   /** Where sickness and hunger have killed within about the last lifetime. Absent if nowhere. */
   scourges?: Scourges;
+  /** The alliances, tribute and rivalries of the states that stand. Absent if there are none. */
+  ties?: Tie[];
+  /** The body of nations that stands, if one does. */
+  leagues?: League[];
   /** Revolts of the last few years. */
   uprisings?: Uprising[];
 }
