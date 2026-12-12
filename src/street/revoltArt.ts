@@ -15,7 +15,14 @@ import type { Ground } from './place.ts';
 import { bucket, type Veil } from './renderer.ts';
 import { type Raising, type Rebel, type Revolt } from './revolt.ts';
 import { startOf } from './story.ts';
-import { colours, handcart, loadedCar, soldier, sprite, type Sprite } from './warSprites.ts';
+import { handcart, loadedCar, soldier, sprite, type Sprite } from './warSprites.ts';
+import { colours, type risen, wearOf } from './wear.ts';
+
+/** The colours of the two states, the old and the new. */
+interface Dyes {
+  from: string;
+  to: string;
+}
 
 /** What the risen carry as their own colour. */
 const banner = (revolt: Revolt) => (revolt.manner === 'future' ? '#58e6ee' : revolt.manner === 'spears' ? '#c2553a' : '#cd2b20');
@@ -28,10 +35,10 @@ function figure(c: Brush, ground: Ground, variant: number, mode: 'walk' | 'rest'
 }
 
 /** What someone of the crowd holds, over their painted body. */
-function held(c: Brush, revolt: Revolt, rebel: Rebel, variant: number) {
+function held(c: Brush, revolt: Revolt, dyes: Dyes, rebel: Rebel, variant: number) {
   const up = rebel.bearing === 'cheer' || (rebel.bearing === 'stand' && rebel.frame === 1);
   const lift = up ? 3 : 0;
-  const colour = rebel.key % 5 === 0 && revolt.manner !== 'future' ? colours(revolt.of.to.hue).coat : banner(revolt);
+  const colour = rebel.key % 5 === 0 && revolt.manner !== 'future' ? colours(dyes.to).coat : banner(revolt);
   switch (rebel.kind) {
     case 'banner':
       line(c, '#5c4630', 1.2, 3, -2, 3, -25 - lift);
@@ -82,13 +89,13 @@ function held(c: Brush, revolt: Revolt, rebel: Rebel, variant: number) {
   }
 }
 
-function picture(revolt: Revolt, ground: Ground, rebel: Rebel): Sprite {
+function picture(revolt: Revolt, dyes: Dyes, ground: Ground, rebel: Rebel): Sprite {
   const left = Math.cos((rebel.heading * Math.PI) / 4) - Math.sin((rebel.heading * Math.PI) / 4) < 0;
   if (rebel.kind === 'guard') {
     const arms = armsOf(ground.place.techniques);
     const man = rebel.key % 7 === 0 ? 'officer' : arms === 'bronze' || arms === 'iron' ? 'spear' : 'gun';
     const pose = rebel.bearing === 'yield' ? Pose.yield : rebel.bearing === 'walk' ? rebel.frame : Pose.still;
-    return soldier(arms, revolt.of.from.hue, man, pose, left);
+    return soldier(arms, dyes.from, man, pose, left);
   }
   if (rebel.kind === 'cart') {
     return revolt.manner === 'modern' || revolt.manner === 'future' ? loadedCar(rebel.heading, rebel.key % 4) : handcart(ground.style, rebel.heading, rebel.frame, rebel.key % 3);
@@ -96,7 +103,7 @@ function picture(revolt: Revolt, ground: Ground, rebel: Rebel): Sprite {
   const variant = rebel.key % 18;
   const moving = rebel.bearing === 'walk';
   const up = rebel.bearing === 'cheer' || (rebel.bearing === 'stand' && rebel.frame === 1);
-  const id = ['revolt', rebel.kind, variant, rebel.key % 5 === 0, moving, rebel.frame, up, left, revolt.manner, revolt.of.to.hue, revolt.of.from.hue, ground.style.accent, ground.style.look, ground.modern].join(':');
+  const id = ['revolt', rebel.kind, variant, rebel.key % 5 === 0, moving, rebel.frame, up, left, revolt.manner, dyes.to, dyes.from, ground.style.accent, ground.style.look, ground.modern].join(':');
   return sprite(id, 40, 44, 18, 35, (c) => {
     if (left) c.scale(-1, 1);
     rect(c, '#1c1a1440', -3, -1, 8, 2);
@@ -105,7 +112,7 @@ function picture(revolt: Revolt, ground: Ground, rebel: Rebel): Sprite {
     c.translate(0, -hop);
     figure(c, ground, variant, moving ? 'walk' : 'rest', rebel.frame);
     if (rebel.kind === 'official') {
-      const own = colours(revolt.of.from.hue);
+      const own = colours(dyes.from);
       rect(c, own.dark, -2, -8, 5, 6);
       rect(c, '#e8c566', -2, -6, 5, 1);
       // Their papers and what silver they could take.
@@ -113,7 +120,7 @@ function picture(revolt: Revolt, ground: Ground, rebel: Rebel): Sprite {
       return;
     }
     if (rebel.kind === 'speaker') {
-      const own = colours(revolt.of.to.hue);
+      const own = colours(dyes.to);
       rect(c, own.coat, -2, -8, 5, 6);
       line(c, '#f4efe2', 1.4, -2, -8, 3, -3);
       for (const [from, to] of up ? [[-1, -5], [2, 6]] : [[2, 6]]) {
@@ -124,7 +131,7 @@ function picture(revolt: Revolt, ground: Ground, rebel: Rebel): Sprite {
     }
     // A band of the new colour round an arm or a hat.
     if (variant % 3 === 0) rect(c, banner(revolt), -2, -8, 2, 2);
-    held(c, revolt, rebel, variant);
+    held(c, revolt, dyes, rebel, variant);
   });
 }
 
@@ -190,15 +197,15 @@ function logs(c: Brush) {
 }
 
 /** The pole before the seat, with whichever flags fly on it just now. */
-function paintFlags(c: Brush, revolt: Revolt, flags: { old: number; new: number }, t: number) {
+function paintFlags(c: Brush, revolt: Revolt, dyes: Dyes, flags: { old: number; new: number }, t: number) {
   oval(c, '#2a221a50', 1, 1, 5, 2.4);
   rect(c, '#8f8878', -2.4, -3, 5, 3);
   line(c, '#4a3a2a', 2, 0, -3, 0, -48);
   rect(c, '#e8c566', -1.5, -51, 3, 3);
-  const cloth = (high: number, hue: number, fresh: boolean) => {
+  const cloth = (high: number, dye: string, fresh: boolean) => {
     const y = -12 - high * 34;
     const wave = Math.sin(t * 4 + high * 3) * 1.4;
-    const own = colours(hue);
+    const own = colours(dye);
     poly(c, '#241c14', 0.5, y - 1, 20, y + wave, 20, y + 12 + wave, 0.5, y + 12);
     poly(c, own.coat, 1, y, 19, y + 1 + wave, 19, y + 11 + wave, 1, y + 11);
     if (fresh) {
@@ -209,8 +216,8 @@ function paintFlags(c: Brush, revolt: Revolt, flags: { old: number; new: number 
       rect(c, own.dark, 1, y + 9, 18, 2);
     }
   };
-  if (flags.old > 0.02) cloth(flags.old, revolt.of.from.hue, false);
-  if (flags.new > 0.02) cloth(flags.new, revolt.of.to.hue, true);
+  if (flags.old > 0.02) cloth(flags.old, dyes.from, false);
+  if (flags.new > 0.02) cloth(flags.new, dyes.to, true);
 }
 
 interface Stamp {
@@ -228,8 +235,9 @@ export class RevoltArt implements Veil {
   private readonly rows = new Map<number, Stamp[]>();
   private readonly works = new Map<number, Raising[]>();
   private readonly torches: [number, number][] = [];
+  private dyes: Dyes = { from: '', to: '' };
 
-  constructor(readonly revolt: Revolt, readonly ground: Ground) {
+  constructor(readonly revolt: Revolt, readonly ground: Ground, private readonly states: ReturnType<typeof risen>) {
     for (const w of revolt.works) {
       const b = bucket(w.depth);
       this.works.set(b, [...(this.works.get(b) ?? []), w]);
@@ -240,10 +248,11 @@ export class RevoltArt implements Veil {
   at(t: number, followed: number | null) {
     this.t = t;
     this.followed = followed;
+    this.dyes = { from: wearOf(this.states.from), to: wearOf(this.states.to) };
     this.rows.clear();
     this.torches.length = 0;
     for (const rebel of this.revolt.figures(t).sort((a, b) => a.y - b.y)) {
-      const { image, x, y } = picture(this.revolt, this.ground, rebel);
+      const { image, x, y } = picture(this.revolt, this.dyes, this.ground, rebel);
       const b = bucket(rebel.depth + 0.4);
       let row = this.rows.get(b);
       if (!row) this.rows.set(b, (row = []));
@@ -276,7 +285,7 @@ export class RevoltArt implements Veil {
     // The old rule's signs, torn down and trodden.
     if (this.t >= startOf(this.revolt.plot, this.revolt.overthrow ? 'storm' : 'expel') + 3) {
       const [x, y] = this.revolt.pole;
-      const own = colours(this.revolt.of.from.hue);
+      const own = colours(this.dyes.from);
       for (let i = 0; i < 12; i++) {
         const k = mix(this.revolt.of.polity, i, 5);
         top(c, i % 3 ? own.dark : '#e9e3d4', x + (roll(k, 1) - 0.5) * 70, y + (roll(k, 2) - 0.5) * 36 + 6, 2 + (k % 3), 3);
@@ -310,7 +319,7 @@ export class RevoltArt implements Veil {
     if (b === bucket(this.revolt.poleDepth)) {
       c.save();
       c.translate(Math.round(this.revolt.pole[0]), Math.round(this.revolt.pole[1]));
-      paintFlags(c, this.revolt, this.revolt.flags(t), t);
+      paintFlags(c, this.revolt, this.dyes, this.revolt.flags(t), t);
       c.restore();
     }
     for (const m of this.rows.get(b) ?? []) {
@@ -355,7 +364,7 @@ export class RevoltArt implements Veil {
         const k = mix(revolt.of.polity, i, 13);
         const f = (falls * (0.12 + roll(k, 1) * 0.08) + roll(k, 2)) % 1;
         const x = px - 60 + roll(k, 3) * 100 + Math.sin(falls * 2 + i) * 4, y = py - 60 + f * 84;
-        rect(c, i % 3 === 0 ? '#f4efe2' : i % 3 === 1 ? banner(revolt) : colours(revolt.of.to.hue).light, x, y, 1.8, 1.8);
+        rect(c, i % 3 === 0 ? '#f4efe2' : i % 3 === 1 ? banner(revolt) : colours(this.dyes.to).light, x, y, 1.8, 1.8);
       }
     }
   }

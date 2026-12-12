@@ -13,11 +13,16 @@ import type { Feast } from './feasts.ts';
 import type { Rite } from './occasions.ts';
 import type { Ground, Point } from './place.ts';
 import { bucket, type Veil } from './renderer.ts';
-import { colours, sprite } from './warSprites.ts';
+import { sprite } from './warSprites.ts';
+import { colours, wearOf } from './wear.ts';
 
 /** Minutes of the day the evening of a feast begins and ends. */
 export const NIGHTFALL = 1130, LATE = 1370;
 const GOLD = '#e8c566';
+
+/** What is hung out: the colours of the feast, or on a day of the crown the state's own with another. */
+const dyeOf = (feast: Feast, i: number) => (i === 0 && feast.state ? wearOf(feast.state) : feast.hues[i]);
+const hung = (feast: Feast, i: number) => colours(dyeOf(feast, i));
 
 function figure(c: Brush, ground: Ground, variant: number, walking: boolean, frame: number, coat: string, left = false) {
   c.save();
@@ -56,8 +61,8 @@ function instrument(c: Brush, feast: Feast, up: boolean) {
 
 function person(ground: Ground, feast: Feast, key: number, walking: boolean, frame: number, left: boolean, plays: boolean) {
   const variant = key % 18;
-  const coat = key % 3 === 0 ? colours(feast.hues[1]).coat : key % 3 === 1 ? colours(feast.hues[0]).coat : colours(feast.hues[0]).light;
-  const id = ['feast', variant, key % 3, walking, frame, left, plays ? feast.music : '', feast.hues[0], feast.hues[1], ground.style.look, ground.style.accent, ground.modern].join(':');
+  const coat = key % 3 === 0 ? hung(feast, 1).coat : key % 3 === 1 ? hung(feast, 0).coat : hung(feast, 0).light;
+  const id = ['feast', variant, key % 3, walking, frame, left, plays ? feast.music : '', dyeOf(feast, 0), feast.hues[1], ground.style.look, ground.style.accent, ground.modern].join(':');
   return sprite(id, 40, 44, 18, 35, (c) => {
     figure(c, ground, variant, walking, frame, coat, left);
     if (!plays) return;
@@ -76,7 +81,7 @@ function wheel(c: Brush, x: number, y: number, r: number) {
 
 /** A ruler on show, crowned and robed. */
 function ruler(c: Brush, feast: Feast, x: number, y: number) {
-  const own = colours(feast.hues[0]);
+  const own = hung(feast, 0);
   poly(c, own.dark, x - 4, y, x + 4, y, x + 2, y - 7, x - 2, y - 7);
   rect(c, '#f4efe2', x - 2.5, y - 7, 5, 1.6);
   rect(c, '#c49873', x - 1.5, y - 11, 3.4, 3.8);
@@ -84,17 +89,17 @@ function ruler(c: Brush, feast: Feast, x: number, y: number) {
 }
 
 function canopy(c: Brush, feast: Feast, high: number) {
-  const own = colours(feast.hues[0]);
+  const own = hung(feast, 0);
   for (const x of [-9, 9]) line(c, '#6f5438', 1, x, -9, x, -high);
   poly(c, own.coat, -12, -high, 0, -high - 6, 12, -high);
-  for (let i = -12; i < 12; i += 4) poly(c, colours(feast.hues[1]).light, i, -high, i + 4, -high, i + 2, -high + 3);
+  for (let i = -12; i < 12; i += 4) poly(c, hung(feast, 1).light, i, -high, i + 4, -high, i + 2, -high + 3);
   rect(c, GOLD, -1, -high - 9, 2, 3);
 }
 
 /** What goes at the head: the one thing everybody has come out to see. */
 function paintHead(c: Brush, feast: Feast, ground: Ground, era: Rite['era'], step: number) {
   const motor = era === 'modern' || era === 'industrial';
-  const own = colours(feast.hues[0]), other = colours(feast.hues[1]);
+  const own = hung(feast, 0), other = hung(feast, 1);
   oval(c, '#2a221a40', 0, 2, 17, 6);
   if (era === 'future') {
     // A platform that floats, ringed with light.
@@ -188,7 +193,7 @@ function paintHead(c: Brush, feast: Feast, ground: Ground, era: Rite['era'], ste
 
 /** One length of what is strung from pole to pole. */
 function strung(c: Brush, feast: Feast, ax: number, ay: number, bx: number, by: number, wind: number) {
-  const own = colours(feast.hues[0]), other = colours(feast.hues[1]);
+  const own = hung(feast, 0), other = hung(feast, 1);
   const sag = 7;
   const at = (f: number): [number, number] => [ax + (bx - ax) * f, ay + (by - ay) * f + Math.sin(f * Math.PI) * sag];
   const count = Math.max(4, Math.min(12, Math.round(Math.hypot(bx - ax, by - ay) / 7)));
@@ -218,14 +223,14 @@ function paintPole(c: Brush, feast: Feast) {
   line(c, '#6f5438', 1.6, 0, 0, 0, -POLE - 2);
   rect(c, GOLD, -1.2, -POLE - 4, 2.4, 2.4);
   if (feast.deco !== 'banners') return;
-  const own = colours(feast.hues[0]);
+  const own = hung(feast, 0);
   poly(c, own.coat, 1, -POLE, 9, -POLE, 9, -POLE + 17, 5, -POLE + 13, 1, -POLE + 17);
-  oval(c, feast.kind === 'crowning' ? GOLD : colours(feast.hues[1]).light, 5, -POLE + 6, 2.4, 2.4);
+  oval(c, feast.kind === 'crowning' ? GOLD : hung(feast, 1).light, 5, -POLE + 6, 2.4, 2.4);
 }
 
 function paintTable(c: Brush, ground: Ground, feast: Feast, key: number, modern: boolean) {
   oval(c, '#2a221a40', 0, 2, 13, 5);
-  const own = colours(feast.hues[key % 2]);
+  const own = hung(feast, key % 2);
   poly(c, '#7c5c40', -11, -2, 0, -7, 11, -2, 0, 3);
   poly(c, modern || ground.future.size ? '#f1ecdc' : '#a98258', -11, -4, 0, -9, 11, -4, 0, 1);
   for (let i = 0; i < 4; i++) {
@@ -339,8 +344,8 @@ export function festivalVeil(ground: Ground, feast: Feast, minute: number, t: nu
     if (ground.depth(side.u, side.v) >= -0.3) continue;
     place(side, (c) => {
       line(c, '#6f5438', 1, 0, 0, 0, -17);
-      if (feast.deco === 'lanterns') oval(c, colours(feast.hues[0]).coat, 0, -17, 2.4, 3);
-      else poly(c, colours(feast.hues[Math.round(d) % 2]).coat, 0, -17, 9, -15, 0, -12);
+      if (feast.deco === 'lanterns') oval(c, hung(feast, 0).coat, 0, -17, 2.4, 3);
+      else poly(c, hung(feast, Math.round(d) % 2).coat, 0, -17, 9, -15, 0, -12);
     });
     if (feast.deco === 'lanterns' || feast.night === 'lanterns') {
       const q = ground.project(side.u, side.v);
@@ -411,7 +416,7 @@ export function festivalVeil(ground: Ground, feast: Feast, minute: number, t: nu
       const p = { u: square.u + Math.cos(a) * r, v: square.v + Math.sin(a) * r };
       if (ground.depth(p.u, p.v) >= -0.3) continue;
       place(p, (c) => {
-        oval(c, colours(feast.hues[i % 2]).light, 0, -2, 2, 2.4);
+        oval(c, hung(feast, i % 2).light, 0, -2, 2, 2.4);
         rect(c, '#fff0b0', -0.5, -3, 1.4, 1.6);
       });
       const q = ground.project(p.u, p.v);
@@ -446,7 +451,7 @@ export function festivalVeil(ground: Ground, feast: Feast, minute: number, t: nu
         const p = i < 40 ? along(path, roll(k, 1) * Math.min(1, (minute - LEAVES) / (ARRIVES - LEAVES))) : square;
         const wide = i < 40 ? 0.4 : 3.6;
         const q = ground.project(p.u + (roll(k, 2) - 0.5) * wide, p.v + (roll(k, 3) - 0.5) * wide);
-        rect(c, i % 3 === 0 ? '#f4efe2' : colours(feast.hues[i % 2]).light, q.x, q.y, 1.6, 1.2);
+        rect(c, i % 3 === 0 ? '#f4efe2' : hung(feast, i % 2).light, q.x, q.y, 1.6, 1.2);
       }
     },
     row(c, row) {

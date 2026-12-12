@@ -15,7 +15,7 @@ import { type Chapter, chapterAt, type Plot, startOf } from './story.ts';
 export interface Side {
   id: number;
   name: string;
-  /** Degrees, as the state is coloured on the map. */
+  /** Degrees: its own hue, by which it was given the colour it has on the map (see `wear.ts`). */
   hue: number;
 }
 

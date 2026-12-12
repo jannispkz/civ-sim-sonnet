@@ -8,6 +8,7 @@ import { cellLat } from '../shared/grid.ts';
 import { hashString, mix, roll } from '../shared/rng.ts';
 import type { PlaceContext, Technique } from '../shared/world.ts';
 import { yearDays } from './place.ts';
+import type { Wearer } from './wear.ts';
 
 export type FeastKind =
   | 'harvest'
@@ -42,6 +43,8 @@ export interface Feast {
   why: string;
   /** The manner of it: the colours hung out, the music and how the night is spent. */
   hues: [number, number];
+  /** The state whose own colour takes the place of the first of those, on a day of the crown. */
+  state?: Wearer;
   deco: Deco;
   music: Music;
   night: Night;
@@ -163,6 +166,7 @@ export function crowningOf(place: Town): Feast | null {
     ...ways,
     kind: 'crowning',
     of: 'crown',
+    ...(place.polity ? { state: { id: place.polity.id, name: place.polity.name, hue: place.polity.hue } } : null),
     key,
     day: -1,
     name: `the Crowning of ${first(crowning.ruler)}`,

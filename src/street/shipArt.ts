@@ -5,25 +5,26 @@
 import type { Arms } from '../shared/war.ts';
 import { type Brush, line, oval, poly, rect } from './draw.ts';
 import { crate, hull, lying } from './movingArt.ts';
-import { colours, type Sprite, sprite } from './warSprites.ts';
+import { type Sprite, sprite } from './warSprites.ts';
+import { colours, type Dye } from './wear.ts';
 
 /** Half length, half beam and freeboard. */
 const SIZES: Record<Arms, [number, number, number]> = { bronze: [17, 4, 3.4], iron: [19, 4.4, 3.8], powder: [18, 6, 6.4], rifle: [22, 6, 4.2], motor: [26, 5.4, 5], drone: [23, 5.4, 4] };
 
 export const shipLength = (arms: Arms) => SIZES[arms][0];
 
-function flag(c: Brush, x: number, y: number, hue: number, chief: boolean) {
-  const { coat, dark } = colours(hue);
+function flag(c: Brush, x: number, y: number, dye: Dye, chief: boolean) {
+  const { coat, dark } = colours(dye);
   if (chief) poly(c, '#f0c64a', x, y - 4, x + 15, y - 1.5, x, y + 6);
   poly(c, coat, x + 1, y - 2, x + 11, y, x + 1, y + 4);
   line(c, dark, 0.8, x + 1, y + 4, x + 11, y);
   if (chief) oval(c, '#f0c64a', x, y - 4, 1.8, 1.8);
 }
 
-function paintShip(c: Brush, arms: Arms, hue: number, heading: number, frame: number, chief: boolean) {
+function paintShip(c: Brush, arms: Arms, dye: Dye, heading: number, frame: number, chief: boolean) {
   const at = lying(heading), size = SIZES[arms];
   const [l, b, d] = size;
-  const { coat, dark, light } = colours(hue);
+  const { coat, dark, light } = colours(dye);
   const near = at(0, 1)[1] >= 0 ? 1 : -1;
   const pole = (t: number, from: number, to: number) => {
     line(c, '#5e4a36', 1.2, ...at(t, 0, from), ...at(t, 0, to));
@@ -57,7 +58,7 @@ function paintShip(c: Brush, arms: Arms, hue: number, heading: number, frame: nu
     pole(0, d, d + 24);
     sail(0, d + 8, d + 22, 9, '#efe3c0', coat);
     const [x, y] = pole(-l * 0.8, d, d + 11);
-    flag(c, x, y, hue, chief);
+    flag(c, x, y, dye, chief);
     oars(near);
   } else if (arms === 'powder') {
     hull(c, at, size, '#4a3222', '#b18d5c', '#d9b57c', '#33241a');
@@ -74,11 +75,11 @@ function paintShip(c: Brush, arms: Arms, hue: number, heading: number, frame: nu
       const [x, y] = pole(t, d, d + tall);
       sail(t, d + 7, d + 18, 8, '#f1e8d0');
       sail(t, d + 20, d + tall - 3, 6, '#f7f0dc');
-      if (t === 1) flag(c, x, y, hue, chief);
+      if (t === 1) flag(c, x, y, dye, chief);
     }
     line(c, '#5e4a36', 1, ...at(l - 1, 0, d), ...at(l + 8, 0, d + 6));
     const [x, y] = pole(-l, d + 5, d + 16);
-    flag(c, x, y, hue, false);
+    flag(c, x, y, dye, false);
   } else if (arms === 'rifle') {
     hull(c, at, size, '#33383c', '#7d7568', '#a8a090', '#7c342b');
     line(c, coat, 1.8, ...at(-l * 0.9, near * b * 0.74, d * 0.6), ...at(l * 0.6, near * b * 0.74, d * 0.6));
@@ -100,7 +101,7 @@ function paintShip(c: Brush, arms: Arms, hue: number, heading: number, frame: nu
     parts.sort((p, q) => at(p[0], 0)[1] - at(q[0], 0)[1]);
     for (const [, paint] of parts) paint();
     const [x, y] = pole(9, d, d + 24);
-    flag(c, x, y, hue, chief);
+    flag(c, x, y, dye, chief);
   } else {
     const pale = arms === 'drone';
     const tone = pale ? ['#b9c6ce', '#dfe6ea', '#f4f8f9', '#6a7880'] : ['#6f777e', '#8e969c', '#aab2b8', '#7c342b'];
@@ -121,7 +122,7 @@ function paintShip(c: Brush, arms: Arms, hue: number, heading: number, frame: nu
     for (const [, paint] of parts) paint();
     const [x, y] = pole(-1, d + 11, d + 24);
     line(c, '#5e4a36', 1, x - 4, y + 5, x + 4, y + 5);
-    flag(c, x, y, hue, chief);
+    flag(c, x, y, dye, chief);
     if (pale) {
       const [gx, gy] = at(8, near * b * 0.8, d * 0.6);
       rect(c, '#6ff2ff', gx - 2, gy - 1, 4, 2);
@@ -129,8 +130,7 @@ function paintShip(c: Brush, arms: Arms, hue: number, heading: number, frame: nu
   }
 }
 
-export function ship(arms: Arms, hue: number, heading: number, frame: number, chief: boolean): Sprite {
-  const h = Math.round(hue);
+export function ship(arms: Arms, dye: Dye, heading: number, frame: number, chief: boolean): Sprite {
   const oared = arms === 'bronze' || arms === 'iron';
-  return sprite(`ship:${arms}:${h}:${heading}:${oared ? frame : 0}:${chief}`, 120, 108, 60, 78, (c) => paintShip(c, arms, h, heading, frame, chief));
+  return sprite(`ship:${arms}:${dye}:${heading}:${oared ? frame : 0}:${chief}`, 120, 108, 60, 78, (c) => paintShip(c, arms, dye, heading, frame, chief));
 }

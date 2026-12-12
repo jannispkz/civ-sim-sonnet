@@ -53,6 +53,7 @@ import { nextTarget, SPEEDS, stepAt, yearsPerSecond } from './time.ts';
 import { Ordeal, type OrdealAt, ordealLine, ordealsAt } from './ordeal.ts';
 import { OrdealArt } from './ordealArt.ts';
 import { Revolt, revoltLine } from './revolt.ts';
+import { risen } from './wear.ts';
 import { RevoltArt } from './revoltArt.ts';
 
 /** Camera scales (screen pixels per degree): towns are got ready, begin to show, and have fully come. */
@@ -1357,7 +1358,7 @@ export class NearView {
   }
 
   /** The rising a town is to be seen going through, if it is `watched`. A fight for the town takes the stage from it. */
-  private revolt(town: Town, watched: boolean): RevoltArt | null {
+  private revolt(town: Town, watched: boolean, world: WorldSnapshot): RevoltArt | null {
     const stage = town.stage!;
     const ground = stage.ground;
     const of = watched && !stage.war?.plot && ground.radius > 0 && !ground.ruined && stage.place.population > 0 ? stage.place.uprising : undefined;
@@ -1366,7 +1367,7 @@ export class NearView {
       return null;
     }
     const had = town.revolt?.revolt;
-    if (!had || had.ground !== ground || revoltOf(town.cell, had.of) !== revoltOf(town.cell, of)) town.revolt = new RevoltArt(new Revolt(of, ground), ground);
+    if (!had || had.ground !== ground || revoltOf(town.cell, had.of) !== revoltOf(town.cell, of)) town.revolt = new RevoltArt(new Revolt(of, ground), ground, risen(world, of));
     stage.revolt = town.revolt!.revolt;
     return town.revolt;
   }
@@ -1742,7 +1743,7 @@ export class NearView {
       town.art!.breach(siege ? siege.breached(t) : []);
       const reach = (stage.ground.radius + 20) * 23;
       const near = z >= 0.2 && seen.x0 < reach && seen.x1 > -reach && seen.y0 < reach / 2 && seen.y1 > -reach / 2;
-      const revolt = this.revolt(town, near && !harm);
+      const revolt = this.revolt(town, near && !harm, world);
       const ordeal = this.ordeal(town, near && !harm && !revolt);
       if (ordeal) {
         const { of } = ordeal.ordeal;
