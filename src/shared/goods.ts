@@ -22,7 +22,7 @@ export function goodsIn(mask: number): Good[] {
 export const GOOD_COLOURS: Record<Good, string> = {
   salt: '#dfe3e6', obsidian: '#3d4350', copper: '#5aa893', tin: '#9fb0b8', iron: '#6c6f78', silver: '#b9c4d6', gold: '#d9a520', amber: '#e08a1e',
   furs: '#7a5238', horses: '#9a6b3f', ivory: '#eadfbf', incense: '#b58bb0', silk: '#c23b6b', spices: '#c5521f', cotton: '#f2eee2', sugar: '#f0c9c9',
-  tea: '#5d8a4a', coffee: '#5b3a24', porcelain: '#4f83c4', coal: '#26262b', oil: '#51406b', rubber: '#7f8f5b', machines: '#3f7f86', chips: '#2f9e6e',
+  tea: '#5d8a4a', coffee: '#5b3a24', porcelain: '#4f83c4', coal: '#26262b', oil: '#51406b', rubber: '#7f8f5b', machines: '#3f7f86', chips: '#9ccb3b',
 };
 
 /** The narrow ways that trade by sea has to pass. The two canals are there only once they are dug. */
