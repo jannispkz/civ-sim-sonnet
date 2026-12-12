@@ -13,7 +13,14 @@ export function branchYears(parent: Parent | undefined, worlds: readonly WorldMe
 /** "hearth", "hearth, branch from 1348", or for a branch of that one "hearth, branch from 1348, then 1500". */
 export const titleOf = (seed: string, years: readonly number[]): string => (years.length > 0 ? `${seed}, branch from ${years.map(formatYear).join(', then ')}` : seed);
 
-export const worldTitle = (world: WorldMeta, worlds?: readonly WorldMeta[]): string => titleOf(world.seed, branchYears(world.parent, worlds));
+/** What a world is called: the name the user gave it, or its seed and the years it was branched at. */
+export const worldTitle = (world: WorldMeta, worlds?: readonly WorldMeta[]): string => world.name ?? titleOf(world.seed, branchYears(world.parent, worlds));
+
+/** What the world a branch was made from is called, also when it is gone or its entry has not been read. */
+export function parentTitle(seed: string, parent: Parent, worlds: readonly WorldMeta[]): string {
+  const original = worlds.find((w) => w.id === parent.id);
+  return original ? worldTitle(original, worlds) : titleOf(seed, parent.line ?? []);
+}
 
 export interface Family {
   world: WorldMeta;

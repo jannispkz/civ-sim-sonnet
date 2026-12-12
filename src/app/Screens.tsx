@@ -1,117 +1,153 @@
 /** The screens that stand in front of the map: the start, the guided tour and "Today". */
 import { useState } from 'preact/hooks';
-import { TODAY, formatYear } from '../shared/time.ts';
+import { formatYear } from '../shared/time.ts';
 import type { ChronicleEvent, EventKind, Mode } from '../shared/world.ts';
 import { ActList } from './ActList.tsx';
-import { inFamilies, worldTitle } from './branches.ts';
+import { worldTitle } from './branches.ts';
 import { tally } from './Chrome.tsx';
-import { ago, area, count, money, percent } from './format.ts';
+import { area, count, money, percent } from './format.ts';
 import { useStore } from './hooks.ts';
+import { DiceIcon } from './icons.tsx';
+import { Continue, Discarded, OpenFile, SavedWorlds } from './Saved.tsx';
 import type { Session, Shell } from './session.ts';
-import type { WorldMeta } from './storage.ts';
+import { SEED_LENGTH } from './share.ts';
 
 export const MODES: { mode: Mode; title: string; text: string }[] = [
   { mode: 'wild', title: 'Anything can happen', text: 'Nobody steers. Knowledge can be lost, wars can go atomic, and 2026 may still ride horses.' },
   { mode: 'real', title: 'Like real history', text: 'People and inventions keep close to the real dates. Names, states and wars are new.' },
 ];
 
-/** The most recent worlds with their branches under them, as many as asked for. */
-function listed(worlds: readonly WorldMeta[], families: number) {
-  let roots = 0;
-  return inFamilies(worlds).filter((row) => (roots += row.depth === 0 ? 1 : 0) <= families);
-}
-
 const SEEDS = ['hearth', 'ember', 'saltmarsh', 'loom', 'kiln', 'granary', 'ford', 'meridian', 'lantern', 'harvest', 'obsidian', 'monsoon', 'caravan', 'estuary', 'threshing', 'solstice'];
+
+/** A seed nobody has to think of. */
+const anySeed = (): string => `${SEEDS[Math.floor(Math.random() * SEEDS.length)]} ${Math.floor(Math.random() * 900 + 100)}`;
 
 export function StartScreen({ shell }: { shell: Shell }) {
   useStore(shell.store);
-  const [seed, setSeed] = useState('hearth');
-  const [mode, setMode] = useState<Mode>('wild');
-  const [showAll, setShowAll] = useState(false);
-  const busy = shell.busy !== null;
-  const recent = listed(shell.worlds, 5);
-  const older = shell.worlds.length - recent.length;
-  const another = () => setSeed(`${SEEDS[Math.floor(Math.random() * SEEDS.length)]} ${Math.floor(Math.random() * 900 + 100)}`);
+  /** The form for a new world is up, in place of the worlds there are. */
+  const [making, setMaking] = useState(Boolean(shell.invited));
+  const back = shell.worlds.length > 0;
   return (
     <div class="start">
       <div class="start-card panel">
         <p class="eyebrow">A history of the world that never was</p>
         <h1>Hearth</h1>
-        <p class="lede">The real Earth, at the end of the last ice age. A few million people, no farms, no towns, no states. Watch twelve thousand years go by, and see what they make of it this time.</p>
-        <form
-          class="seed"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void shell.begin(seed, mode).then((session) => {
-              if (!session) return;
-              session.setPace('watch');
-              let toured = false;
-              try {
-                toured = localStorage.getItem('hearth2.toured') === '1';
-                localStorage.setItem('hearth2.toured', '1');
-              } catch {
-                // A browser that refuses storage simply sees the tour again.
-              }
-              if (!toured) {
-                session.tour = 0;
-                session.ui.emit();
-              }
-            });
-          }}
-        >
-          <label for="seed">Seed</label>
-          <div class="seed-row">
-            <input id="seed" value={seed} onInput={(e) => setSeed((e.target as HTMLInputElement).value)} maxLength={40} spellcheck={false} autocomplete="off" disabled={busy} />
-            <button type="button" class="quiet" onClick={another} disabled={busy}>
-              Another
-            </button>
-          </div>
-          <p class="hint">The same seed and choice always give the same history.</p>
-          <fieldset class="modes" disabled={busy}>
-            <legend>What kind of history</legend>
-            {MODES.map((option) => (
-              <label key={option.mode} class={mode === option.mode ? 'on' : ''}>
-                <input type="radio" name="mode" value={option.mode} checked={mode === option.mode} onChange={() => setMode(option.mode)} />
-                <strong>{option.title}</strong>
-                <span>{option.text}</span>
-              </label>
-            ))}
-          </fieldset>
-          <button type="submit" class="primary large" disabled={busy}>
-            {shell.busy ?? 'Begin in 10,000 BCE'}
-          </button>
-          {shell.error && <p class="error">{shell.error}</p>}
-        </form>
-        {shell.worlds.length > 0 && (
-          <section class="saved">
-            <h3>Continue a saved world</h3>
-            <ul>
-              {(showAll ? listed(shell.worlds, Infinity) : recent).map(({ world, depth }) => (
-                <li key={world.id} class={depth > 0 ? 'branch' : ''} style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 18}px` } : undefined}>
-                  <button class="world" onClick={() => void shell.resume(world.id)} disabled={busy}>
-                    <strong>{world.parent ? (depth > 0 ? `Branch from ${formatYear(world.parent.year)}` : worldTitle(world, shell.worlds)) : world.seed}</strong>
-                    <span>
-                      {world.finished && world.year < TODAY + 1 ? 'Reached today' : formatYear(world.year)}, {count(world.population)} people
-                    </span>
-                    <span class="minor">
-                      {MODES.find((m) => m.mode === (world.mode ?? 'real'))!.title}. Saved {ago(world.savedAt)}
-                    </span>
-                  </button>
-                  <button class="quiet small" onClick={() => void shell.remove(world.id)} disabled={busy} aria-label={`Delete the saved world ${world.seed}`}>
-                    Delete
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {older > 0 && (
-              <button class="quiet small" onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>
-                {showAll ? 'Show fewer' : `Show all ${shell.worlds.length} worlds`}
+        {shell.looking ? (
+          <p class="hint">Looking for your worlds</p>
+        ) : back && !making ? (
+          <>
+            <Continue shell={shell} />
+            <div class="start-ways">
+              <button class="quiet" onClick={() => setMaking(true)} disabled={shell.busy !== null}>
+                New world
               </button>
-            )}
-          </section>
+              <OpenFile shell={shell} />
+            </div>
+            {shell.error && <p class="error">{shell.error}</p>}
+            <Discarded shell={shell} />
+            <SavedWorlds shell={shell} />
+          </>
+        ) : (
+          <>
+            <NewWorld shell={shell} />
+            {shell.error && <p class="error">{shell.error}</p>}
+            <div class="start-ways">
+              {back && (
+                <button class="quiet" onClick={() => setMaking(false)} disabled={shell.busy !== null}>
+                  Your worlds
+                </button>
+              )}
+              <OpenFile shell={shell} />
+            </div>
+            <Discarded shell={shell} />
+          </>
         )}
       </div>
+      <Behind shell={shell} />
     </div>
+  );
+}
+
+/** Says whose history the planet behind is living through, and when. */
+function Behind({ shell }: { shell: Shell }) {
+  useStore(shell.scenery);
+  const now = shell.backdrop.now;
+  const world = now && shell.worlds.find((w) => w.id === now.world);
+  if (!now || !world) return null;
+  return (
+    <p class="behind" aria-hidden="true">
+      {worldTitle(world, shell.worlds)}
+      <strong>{formatYear(now.year)}</strong>
+    </p>
+  );
+}
+
+function NewWorld({ shell }: { shell: Shell }) {
+  const [seed, setSeed] = useState(() => shell.invited?.seed ?? anySeed());
+  const [mode, setMode] = useState<Mode>(shell.invited?.mode ?? 'wild');
+  const busy = shell.busy !== null;
+  // The same seed and kind would be the same history over again.
+  const same = shell.worlds.find((w) => !w.parent && w.seed === seed.trim() && (w.mode ?? 'real') === mode);
+  return (
+    <>
+      <p class="lede">
+        {shell.invited
+          ? 'Someone sent you this world. Begin it and you will see the same history they did, from the end of the last ice age.'
+          : 'The real Earth, at the end of the last ice age. A few million people, no farms, no towns, no states. Watch twelve thousand years go by, and see what they make of it this time.'}
+      </p>
+      <form
+        class="seed"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void shell.begin(seed, mode).then((session) => {
+            if (!session) return;
+            session.setPace('watch');
+            let toured = false;
+            try {
+              toured = localStorage.getItem('hearth2.toured') === '1';
+              localStorage.setItem('hearth2.toured', '1');
+            } catch {
+              // A browser that refuses storage simply sees the tour again.
+            }
+            if (!toured) {
+              session.tour = 0;
+              session.ui.emit();
+            }
+          });
+        }}
+      >
+        <label for="seed">Seed</label>
+        <div class="seed-row">
+          <input id="seed" value={seed} onInput={(e) => setSeed((e.target as HTMLInputElement).value)} maxLength={SEED_LENGTH} spellcheck={false} autocomplete="off" disabled={busy} />
+          <button type="button" class="quiet dice" onClick={() => setSeed(anySeed())} disabled={busy} title="Surprise me" aria-label="Surprise me with another seed">
+            <DiceIcon />
+          </button>
+        </div>
+        {same ? (
+          <p class="hint">
+            You have this world already, in {formatYear(same.year)}.{' '}
+            <button type="button" class="link" onClick={() => void shell.resume(same.id)} disabled={busy}>
+              Open it
+            </button>
+          </p>
+        ) : (
+          <p class="hint">The same seed and choice always give the same history.</p>
+        )}
+        <fieldset class="modes" disabled={busy}>
+          <legend>What kind of history</legend>
+          {MODES.map((option) => (
+            <label key={option.mode} class={mode === option.mode ? 'on' : ''}>
+              <input type="radio" name="mode" value={option.mode} checked={mode === option.mode} onChange={() => setMode(option.mode)} />
+              <strong>{option.title}</strong>
+              <span>{option.text}</span>
+            </label>
+          ))}
+        </fieldset>
+        <button type="submit" class="primary large" disabled={busy}>
+          {shell.busy ?? 'Begin in 10,000 BCE'}
+        </button>
+      </form>
+    </>
   );
 }
 
@@ -214,7 +250,7 @@ export function Today({ session, shell }: { session: Session; shell: Shell }) {
         <p class="eyebrow">History has reached</p>
         <h1>Today</h1>
         <p class="lede">
-          Twelve thousand years after the ice, the world of "{session.seed}" holds {count(stats.population)} people in {stats.states} {stats.states === 1 ? 'state' : 'states'}.
+          Twelve thousand years after the ice, the world of "{session.title}" holds {count(stats.population)} people in {stats.states} {stats.states === 1 ? 'state' : 'states'}.
         </p>
         {wild && (
           <p class="lede kind">

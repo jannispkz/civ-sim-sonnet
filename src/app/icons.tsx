@@ -47,6 +47,21 @@ export const MenuIcon = () => (
     <rect x="2" y="11.1" width="12" height="1.4" rx="0.7" />
   </Icon>
 );
+export const DiceIcon = () => (
+  <Icon>
+    <path d="M4 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2m0 1.4a.6.6 0 0 0-.6.6v8c0 .3.3.6.6.6h8c.3 0 .6-.3.6-.6V4a.6.6 0 0 0-.6-.6z" />
+    <circle cx="5.7" cy="5.7" r="1.1" />
+    <circle cx="8" cy="8" r="1.1" />
+    <circle cx="10.3" cy="10.3" r="1.1" />
+  </Icon>
+);
+export const MoreIcon = () => (
+  <Icon>
+    <circle cx="3.4" cy="8" r="1.3" />
+    <circle cx="8" cy="8" r="1.3" />
+    <circle cx="12.6" cy="8" r="1.3" />
+  </Icon>
+);
 export const SoundIcon = ({ off }: { off: boolean }) => (
   <Icon>
     <path d="M2 5.8h2.6L8.4 2.6v10.8L4.6 10.2H2z" />

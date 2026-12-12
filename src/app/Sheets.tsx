@@ -7,6 +7,7 @@ import { heightOf, nearestSample, valueAxis } from './chart.ts';
 import { ago, area, count, money, percent, short } from './format.ts';
 import { useMountEffect, useStore } from './hooks.ts';
 import { CloseIcon } from './icons.tsx';
+import { CopyLink, RenameForm } from './Saved.tsx';
 import type { SeriesKey } from './series.ts';
 import type { Session, Shell } from './session.ts';
 import { positionOf, timelineEnd, yearAtPosition } from './timeline.ts';
@@ -297,12 +298,13 @@ export function HelpSheet({ session }: { session: Session }) {
 export function MenuSheet({ session, shell }: { session: Session; shell: Shell }) {
   useStore(session.ui);
   useStore(shell.store);
+  const [naming, setNaming] = useState(false);
   // Branches made since the list was last read.
   useMountEffect(() => void shell.refresh());
   const branches = shell.worlds.filter((world) => world.parent?.id === session.id);
   const kept = session.checkpoints.size;
   return (
-    <Sheet title={`The world of "${session.seed}"`} sub={session.saving ? 'Saving' : session.savedAt ? `Saved ${ago(session.savedAt)}. It is saved by itself as history goes on.` : 'Not saved yet. It is saved by itself as history goes on.'} onClose={() => session.openSheet(null)}>
+    <Sheet title={`The world of "${session.title}"`} sub={session.saving ? 'Saving' : session.savedAt ? `Saved ${ago(session.savedAt)}. It is saved by itself as history goes on.` : 'Not saved yet. It is saved by itself as history goes on.'} onClose={() => session.openSheet(null)}>
       <div class="menu">
         <button onClick={() => void session.save(true)} disabled={session.saving}>
           Save now
@@ -318,6 +320,12 @@ export function MenuSheet({ session, shell }: { session: Session; shell: Shell }
         </button>
         {session.parent && <button onClick={() => session.openSheet('compare')}>Compare with the original</button>}
         {session.parent && <button onClick={() => void shell.switchTo(session.parent!.id)}>Open the original</button>}
+        {naming ? <RenameForm world={session} busy={false} done={() => setNaming(false)} rename={(id, name) => shell.rename(id, name)} /> : <button onClick={() => setNaming(true)}>Rename this world</button>}
+        <CopyLink seed={session.seed} mode={session.mode} small={false} />
+        <button onClick={() => void shell.exportWorld(session.id)} disabled={shell.busy !== null}>
+          {shell.busy ?? 'Save to a file'}
+        </button>
+        {shell.error && <p class="error">{shell.error}</p>}
         <button onClick={() => void shell.leave()}>Save and leave this world</button>
       </div>
       {branches.length > 0 && (
