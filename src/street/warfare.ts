@@ -65,12 +65,16 @@ export interface FieldAt extends Fought {
   lord?: boolean;
 }
 
-type World = Pick<WorldSnapshot, 'battles' | 'polities' | 'cells'>;
+type World = Pick<WorldSnapshot, 'battles' | 'polities' | 'cells' | 'warLog'>;
 
 /** A state by its id, whether or not it still stands. */
-function side(world: Pick<WorldSnapshot, 'polities'>, id: number): Side {
+function side(world: Pick<WorldSnapshot, 'polities' | 'warLog'>, id: number): Side {
   const found = world.polities.find((p) => p.id === id);
-  return found ? { id, name: found.name, hue: found.hue } : { id, name: '', hue: (id * 137) % 360 };
+  if (found) return { id, name: found.name, hue: found.hue };
+  // One that fell in the war is still known by the name it fought under.
+  const war = world.warLog?.findLast((w) => w.sides.includes(id));
+  const at = war ? war.sides.indexOf(id) : -1;
+  return war ? { id, name: war.names[at], hue: war.hues[at] } : { id, name: '', hue: (id * 137) % 360 };
 }
 
 const keyOf = (battle: Battle) => mix(battle.cell, Math.round(battle.year * 4), battle.winner);

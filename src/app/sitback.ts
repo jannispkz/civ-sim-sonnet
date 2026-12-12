@@ -351,7 +351,11 @@ export class SitBack extends Store {
       kind: 'war',
       cell: b.cell,
       importance: 1,
-      before: wild ? (sea ? `The fleet of ${attacker} sails against ${defender}.` : `${attacker} marches against ${defender}.`) : `${attacker} marches on ${place}, which ${defender} holds.`,
+      before: sea
+        ? `The fleet of ${attacker} sails against ${defender}.`
+        : wild
+          ? `${attacker} marches against ${defender}.`
+          : `${attacker} marches on ${place}, which ${defender} holds.`,
       text: wild ? (b.repelled ? `${defender} beats off ${attacker}.` : `${attacker} takes the land from ${defender}.`) : b.repelled ? `${defender} beats off ${attacker} at ${place}.` : `${attacker} takes ${place} from ${defender}.`,
       threads: [...(war ? storyOf(war) : [`war:${b.war}`]), `state:${b.winner}`, `state:${b.loser}`],
       drama: { what: 'battle', years: FRESH_YEARS },
@@ -451,7 +455,7 @@ export class SitBack extends Store {
     const place = show.cell >= 0 ? placeOf(session, show.cell) : lead ? 'The whole world' : '';
     if (scene.how === 'down') {
       show.heldAt = this.clock;
-      this.say(year, place, lead!.before ?? lead!.text, this.aside(lead!));
+      this.say(year, place, lead!.before ?? lead!.text, this.aside(lead!, true));
       this.layer('natural');
       this.goDown(lead!);
       session.near.setPace(SLOW);
@@ -690,8 +694,8 @@ export class SitBack extends Store {
 
   // ---------------------------------------------------------------- what is said
 
-  /** What led up to a piece of news, or how it went on: one sentence, or nothing. */
-  private aside(lead: Lead): string {
+  /** What led up to a piece of news, or how it went on: one sentence, or nothing. Never how it ends while it has yet to be seen. */
+  private aside(lead: Lead, unseen = false): string {
     const { session } = this;
     const { live } = session;
     const thread = (kind: string): number => Number(lead.threads.find((t) => t.startsWith(kind))?.slice(kind.length) ?? NaN);
@@ -699,6 +703,7 @@ export class SitBack extends Store {
       const war = warsOf(live).find((w) => w.id === thread('war:'));
       if (!war) return '';
       if (lead.kind === 'peace') return verdict(war).side === null ? ending(war) : verdict(war).text;
+      if (unseen && (war.began ?? lead.year) < lead.year) return `They have been at war since ${formatYear(war.began!)}.`;
       if ((war.began ?? lead.year) < lead.year) return war.ended === undefined ? `They have been at war since ${formatYear(war.began!)}. ${verdict(war).text}` : verdict(war).text;
       return beginning(war)?.text ?? '';
     }
