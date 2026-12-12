@@ -111,7 +111,7 @@ export function MapView({ shell }: { shell: Shell }) {
         tell(tip.current, under(shell, at.x, at.y), at.x, at.y);
       }
       session?.tick();
-      shell.sound.frame(now, session && !away ? { earth: shell.earth, camera, near: session.near, shown: session.shown } : null);
+      shell.sound.frame(now, session && !away ? { earth: shell.earth, camera, near: session.near, shown: session.shown, layer: session.layer } : null);
     });
     return () => {
       cancelAnimationFrame(frame);
