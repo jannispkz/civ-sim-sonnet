@@ -5,9 +5,10 @@ import { Flag } from '../src/shared/earth.ts';
 import { fromArt, geographyOf, type Spot, toTown } from '../src/shared/geography.ts';
 import { cellAt, cellLat, cellLon, CELLS } from '../src/shared/grid.ts';
 import type { PlaceContext } from '../src/shared/world.ts';
+import { Countryside } from '../src/street/countryside.ts';
 import { position } from '../src/street/day.ts';
 import { examplePlace } from '../src/street/examples.ts';
-import { layoutFor, type Point, riverWidth } from '../src/street/layout.ts';
+import { EXTENT, layoutFor, type Point, riverWidth } from '../src/street/layout.ts';
 import { herds, rigs } from '../src/street/moving.ts';
 import { Ground } from '../src/street/place.ts';
 import { StreetRegister } from '../src/street/register.ts';
@@ -117,6 +118,53 @@ describe('towns by the water', () => {
     expect(carts).toBeGreaterThan(300);
     expect(beasts).toBeGreaterThan(300);
   }, 120_000);
+
+  test('railways end at the shore and bridge only what has a far bank', () => {
+    let tracks = 0, cut = 0;
+    for (const { cell, id } of sample(40)) {
+      const spot = geography.townSpot(cell, id), ground = new Ground(place(cell, 5), earth, undefined, spot);
+      if (!ground.track) continue;
+      const deep = watered(spot), [from, to] = ground.track;
+      const wetAt = (t: number) => deep(ground.rail(t)) > 0;
+      expect([cell, wetAt(from), wetAt(to)]).toEqual([cell, false, false]);
+      let gap = 0, widest = 0;
+      for (let t = from; t <= to; t += 0.25) widest = Math.max(widest, gap = wetAt(t) ? gap + 0.25 : 0);
+      expect([cell, widest <= 12]).toEqual([cell, true]);
+      expect(ground.stops.every((s) => s >= from && s <= to)).toBe(true);
+      tracks++;
+      if (from > -EXTENT || to < EXTENT) cut++;
+    }
+    expect(tracks).toBeGreaterThan(300);
+    expect(cut).toBeGreaterThan(5);
+  }, 120_000);
+
+  test('roads and railways between towns stop at the shore', () => {
+    const country = new Countryside(earth);
+    const at = (points: number[]) => {
+      const lon = (points[0] + points[2]) / 2, lat = (points[1] + points[3]) / 2;
+      const camera = { lon, lat, width: 1200, height: 800, scale: 1000, scaleX: 1000, px: 1000, toWorld: (x: number, y: number) => [lon + (x - 600) / 1000, lat - (y - 400) / 1000] };
+      const drawn: [number, number][] = [];
+      let from = [0, 0];
+      const c = new Proxy({}, {
+        get: (_, key) => (x: number, y: number) => {
+          if (key === 'lineTo') for (let i = 0; i <= 50; i++) drawn.push([lon + (from[0] + (x - from[0]) * i / 50 - 600) / 1000, lat - (from[1] + (y - from[1]) * i / 50 - 400) / 1000]);
+          if (key === 'lineTo' || key === 'moveTo') from = [x, y];
+        },
+        set: () => true,
+      });
+      country.drawRoutes(c as never, camera as never, [{ kind: 'road', points, weight: 1 }] as never, 1);
+      return drawn;
+    };
+    // Across the mouth of the Tiber's bay, across Lake Geneva, and over dry land.
+    const coast = at([12.1, 41.95, 11.9, 41.6]), lake = at([6.5, 46.6, 6.55, 46.3]), dry = at([12.6, 42.2, 12.9, 42.5]);
+    // A point may stand a hair off the line it was cut at.
+    const sunk = (points: [number, number][]) => points.filter(([lon, lat]) => ![[0, 0], [0.003, 0], [-0.003, 0], [0, 0.003], [0, -0.003]].some(([x, y]) => geography.onLand(lon + x, lat + y))).length;
+    expect([sunk(coast), sunk(lake), sunk(dry)]).toEqual([0, 0, 0]);
+    expect(coast.length).toBeGreaterThan(0);
+    expect(lake.length).toBeGreaterThan(51);
+    expect(dry.length).toBe(51);
+    expect(Math.min(...coast.map((p) => p[1]))).toBeGreaterThan(41.65);
+  });
 
   test('nobody walks into the water of the map', () => {
     for (const cell of famous.slice(0, 8)) {

@@ -341,7 +341,7 @@ function paintLaid(c: CanvasRenderingContext2D, g: Ground, weather: Weather, [r,
     }
     if (g.scorch) paintAsh(c, g);
     if (g.rise) paintFlood(c, g, weather);
-    if (g.place.transport.rail && !g.ruined) paintRail(c, g);
+    if (g.track && !g.ruined) paintRail(c, g);
     paintGangways(c, g);
   } else if (g.camp && g.radius > 0) {
     for (const tent of g.props.filter((q) => q.kind === 'tent')) {
@@ -392,7 +392,7 @@ function paintTerraces(c: Brush, g: Ground) {
 
 function paintRail(c: Brush, g: Ground) {
   const runs: { wet: boolean; at: number[] }[] = [];
-  for (let t = -EXTENT; t <= EXTENT; t += .5) {
+  for (let t = g.track![0]; t <= g.track![1]; t += .5) {
     const p = g.rail(t), wet = g.depth(p.u, p.v) > -.5;
     const last = runs[runs.length - 1];
     if (last?.wet === wet) last.at.push(t);

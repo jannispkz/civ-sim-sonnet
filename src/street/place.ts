@@ -134,6 +134,8 @@ export function conditions(place: PlaceContext, earth: Earth, offset = 0): Weath
   };
 }
 
+/** The widest water a railway bridges, in steps. */
+const VIADUCT = 12;
 const SPREAD = [[1.7, 5.5], [2.3, 8], [3, 11.5], [3.7, 15], [4.3, 18.5], [5, 22], [6, 26], [7, 30]];
 
 /**
@@ -234,6 +236,8 @@ export class Ground {
   readonly paths: Paths;
   /** The middle of the burial ground, where the town has one clear of everything. */
   graveyard: Point | null = null;
+  /** From where to where the railway runs: it ends at the shore, and only crosses water that has a far bank. */
+  readonly track: [number, number] | null;
   /** Places along the railway where one can board. */
   stops: number[] = [];
   private cleared: { u: number; v: number; r: number }[] = [];
@@ -267,6 +271,7 @@ export class Ground {
     this.reach = Math.max(this.radius, place.population || this.ruined ? Math.max(past.reach, was) : 0);
     this.camp = !has('farming') && !this.ruined && this.radius < 9;
     this.rise = this.flood();
+    this.track = this.place.transport.rail ? this.trackbed() : null;
     this.seawall = Boolean(town?.seawall) && this.layout.water;
     // Once history looks ahead it names what each city has built; a ruin or a village has none of it.
     // Only a place that history says nothing about is left to what its people know how to build.
@@ -356,6 +361,19 @@ export class Ground {
   rail(t: number): Point {
     return this.layout.at(t, 4.6);
   }
+  private trackbed(): [number, number] | null {
+    const runs: [number, number][] = [];
+    for (let t = -EXTENT; t <= EXTENT; t += 0.5) {
+      const p = this.rail(t);
+      if (this.layout.depth(p.u, p.v) > -0.8) continue;
+      const last = runs[runs.length - 1];
+      if (last && t - last[1] <= VIADUCT) last[1] = t;
+      else runs.push([t, t]);
+    }
+    const away = ([from, to]: [number, number]) => Math.max(0, from, -to);
+    runs.sort((a, b) => away(a) - away(b) || b[1] - b[0] - (a[1] - a[0]));
+    return runs[0] && runs[0][1] - runs[0][0] >= 8 ? runs[0] : null;
+  }
   railAt(p: Point) {
     return this.layout.frame(p.u, p.v).s;
   }
@@ -421,8 +439,9 @@ export class Ground {
     }
     this.countryside();
     this.reachable();
-    if (p.transport.rail) {
+    if (this.track) {
       for (let s = -16; s <= 16; s += 4) {
+        if (s < this.track[0] || s > this.track[1]) continue;
         const at = this.rail(s);
         if (this.depth(at.u, at.v) < -0.6 && this.paths.node(at, 6) >= 0) this.stops.push(s);
       }
@@ -591,7 +610,7 @@ export class Ground {
       this.raise('market', { u: 1.7, v: -1.2 }, 'market');
       if (this.radius >= 16) this.raise('market', { u: -1.6, v: 1.4 }, 'market');
     }
-    if (p.transport.rail) {
+    if (this.track && this.track[0] <= 0 && this.track[1] >= 0) {
       const at = this.layout.at(0, 5.9);
       if (this.depth(at.u, at.v) < -1) this.raise('station', at, 'station');
     }

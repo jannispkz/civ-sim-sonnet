@@ -109,6 +109,8 @@ export class Countryside {
   private readonly sprites = new Map<string, HTMLCanvasElement>();
   private readonly bounds: Float32Array[] = [];
   private readonly routeBounds = new WeakMap<Route, [number, number, number, number]>();
+  /** Which parts of a leg of road lie on land, by its ends. */
+  private readonly legs = new Map<string, [number, number][]>();
   private pixels = 0;
   private readonly outskirts = new Map<number, Outskirts>();
   /** The pieces of outskirts drawn this frame, and where. */
@@ -403,7 +405,25 @@ export class Countryside {
     return { image, lamps };
   }
 
-  /** Roads, tracks and rails between places, along the same lines as on the map. */
+  /** The stretches of a leg between two points that lie on land, as shares of its length. The map draws its lines straight across a bay. */
+  private ashore(ax: number, ay: number, bx: number, by: number): [number, number][] {
+    const key = `${ax},${ay},${bx},${by}`;
+    let runs = this.legs.get(key);
+    if (runs) return runs;
+    runs = [];
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.002));
+    for (let i = 0; i <= n; i++) {
+      if (!this.geography.onLand(ax + (bx - ax) * i / n, ay + (by - ay) * i / n)) continue;
+      const last = runs[runs.length - 1];
+      if (last && Math.round(last[1] * n) === i - 1) last[1] = i / n;
+      else runs.push([i / n, i / n]);
+    }
+    if (this.legs.size > 2000) this.legs.clear();
+    this.legs.set(key, runs);
+    return runs;
+  }
+
+  /** Roads, tracks and rails between places, along the same lines as on the map, up to the shore. */
   drawRoutes(c: CanvasRenderingContext2D, camera: Camera, routes: readonly Route[], dpr: number): void {
     const [west, north] = camera.toWorld(0, 0);
     const [, south] = camera.toWorld(0, camera.height);
@@ -424,13 +444,22 @@ export class Countryside {
       }
       if (box[3] < south || box[1] > north || wrapLon(box[2] - west) < 0 || wrapLon(box[0] - west) > across) continue;
       c.beginPath();
-      let before = 0;
-      for (let i = 0; i < route.points.length; i += 2) {
-        const x = (camera.width / 2 + wrapLon(route.points[i] - camera.lon) * camera.scaleX) * dpr;
-        const y = (camera.height / 2 - (route.points[i + 1] - camera.lat) * camera.scale) * dpr;
-        if (i === 0 || Math.abs(route.points[i] - before) > 180) c.moveTo(x, y);
-        else c.lineTo(x, y);
-        before = route.points[i];
+      const p = route.points;
+      let on = false;
+      for (let i = 2; i < p.length; i += 2) {
+        const east = wrapLon(p[i - 2] - west);
+        if (Math.abs(p[i] - p[i - 2]) > 180 || Math.max(p[i - 1], p[i + 1]) < south || Math.min(p[i - 1], p[i + 1]) > north || Math.max(east, east + p[i] - p[i - 2]) < 0 || Math.min(east, east + p[i] - p[i - 2]) > across) {
+          on = false;
+          continue;
+        }
+        const x = (camera.width / 2 + wrapLon(p[i - 2] - camera.lon) * camera.scaleX) * dpr, y = (camera.height / 2 - (p[i - 1] - camera.lat) * camera.scale) * dpr;
+        const dx = (p[i] - p[i - 2]) * camera.scaleX * dpr, dy = (p[i - 1] - p[i + 1]) * camera.scale * dpr;
+        const runs = this.ashore(p[i - 2], p[i - 1], p[i], p[i + 1]);
+        for (const [from, to] of runs) {
+          if (!on || from > 0) c.moveTo(x + dx * from, y + dy * from);
+          c.lineTo(x + dx * to, y + dy * to);
+        }
+        on = runs.length > 0 && runs[runs.length - 1][1] === 1;
       }
       const stroke = (width: number, color: string, dash: number[] = []) => {
         c.lineWidth = Math.max(dpr * 0.8, width * z);
