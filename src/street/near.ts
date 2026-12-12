@@ -332,6 +332,11 @@ export class NearView {
     return this.target !== null;
   }
 
+  /** On the way to someone, who will be followed there. */
+  get meeting(): boolean {
+    return Boolean(this.target && (this.target.follow || this.target.meet));
+  }
+
   get speed() {
     return SPEEDS[this.pace];
   }

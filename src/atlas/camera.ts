@@ -368,6 +368,20 @@ export class Camera {
     return [(this.inset.left + this.width - this.inset.right) / 2, (this.inset.top + this.height - this.inset.bottom) / 2];
   }
 
+  /** Takes note of what the panels cover now. A flight under way ends in the middle of what is left free. */
+  clear(inset: Inset): void {
+    const [x, y] = this.focus;
+    this.inset = inset;
+    const { flight } = this;
+    if (!flight) return;
+    const target = 2 ** flight.to[2];
+    // The planet is brought to its own middle, which no panel covers.
+    if (target < this.minScale * 0.999) return;
+    const [fx, fy] = this.focus;
+    const lat = flight.to[1] + (fy - y) / target;
+    flight.to = [flight.to[0] - (fx - x) / (target * Camera.stretch(target, lat)), lat, flight.to[2]];
+  }
+
   flyTo(lon: number, lat: number, scale = this.scale, seconds = 1.6): void {
     const target = clamp(scale, this.outerScale, this.ceiling);
     this.tracked = null;
