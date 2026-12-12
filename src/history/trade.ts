@@ -551,9 +551,18 @@ export function trade(w: World, dt: number): void {
 
 /** How much more of what carriage leaves behind stays in the town itself than in as many people of the country around. */
 const SEAT = 4;
+/** The most that trade can be of what people earn: everywhere they live mainly by what they grow and make for each other. */
+const MOST_TRADE = 0.6;
 
 /** How much of what carriage leaves at a mart comes to a person here. */
 const nearness = (r: Reckoning, p: number): number => (r.way[p] < 0 ? SEAT : 1 / (1 + r.dist[p]));
+
+/** What a province sells of a good in a year. No more than all its people earn: what is paid beyond that stays with the merchants. */
+export function salesOf(w: World, r: Reckoning, p: number, g: number): number {
+  const at = g * r.M + r.mart[p];
+  if (r.supply[at] <= 0) return 0;
+  return Math.min(w.pPop[p] * w.income[p], (r.sells[at] * Math.min(r.supply[at], yieldOf(w, p, g))) / r.supply[at]);
+}
 
 /** What one province can buy, earns and learns. `each` is what carriage leaves per person here. */
 function earn(w: World, r: Reckoning, p: number, offers: number, suits: number, all: number, near: boolean, each: number, years: number): void {
@@ -565,11 +574,10 @@ function earn(w: World, r: Reckoning, p: number, offers: number, suits: number, 
   let earns = each * pop;
   for (let left = offers; left; left &= left - 1) {
     const g = 31 - Math.clz32(left & -left);
-    const at = g * M + m;
-    if (r.sells[at] > 0) earns += (r.sells[at] * yieldOf(w, p, g)) / r.supply[at] / 2;
+    earns += salesOf(w, r, p, g) / 2;
   }
   w.sold[p] = sold;
-  w.trade[p] = clamp(earns / (pop * w.income[p]), 0, 1);
+  w.trade[p] = clamp(earns / (pop * w.income[p]), 0, MOST_TRADE);
   const wants = sold & CARRIED & suits & ~w.makes[p] & ~offers;
   if (wants) plant(w, p, wants, r, years);
   const silver = (offers >>> G.silver) & 1;

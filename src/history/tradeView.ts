@@ -6,7 +6,7 @@ import { GOODS, GOOD_COUNT, goodsIn, type Flow, type Lane, type Origin, type Pur
 import { EdgeKind } from './geo.ts';
 import { wantedBy, yieldOf } from './goods.ts';
 import { LIVES_BY, crownOf } from './straits.ts';
-import { tradeOf, type Reckoning } from './trade.ts';
+import { salesOf, tradeOf, type Reckoning } from './trade.ts';
 import type { Polity, World } from './world.ts';
 
 /** Lanes shown at most, the busiest first. */
@@ -245,7 +245,7 @@ export function placeTrade(w: World, p: number): TradeInfo | undefined {
   const buys = new Float64Array(GOOD_COUNT);
   for (let g = 0; g < GOOD_COUNT; g++) {
     const at = g * M + m;
-    if ((r.offers[p] >>> g) & 1 && r.supply[at] > 0) sells[g] = (r.sells[at] * Math.min(r.supply[at], yieldOf(w, p, g))) / r.supply[at];
+    if ((r.offers[p] >>> g) & 1) sells[g] = salesOf(w, r, p, g);
     if ((w.sold[p] >>> g) & 1) buys[g] = r.buys[at] * part;
   }
   const seat = r.way[p] < 0;
