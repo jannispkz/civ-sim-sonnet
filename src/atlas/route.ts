@@ -149,8 +149,8 @@ export class Router {
   }
 
   /** The roads, railways and canals there are now. Ways already found stay as they were marched. */
-  setRoads(routes: readonly Route[]): void {
-    this.setCanals(openCanals(routes));
+  setRoads(routes: readonly Route[], canals: readonly CanalId[] = openCanals(routes)): void {
+    this.setCanals(canals);
     this.roads.fill(0);
     for (const route of routes) {
       if (route.kind !== 'road' && route.kind !== 'rail' && route.kind !== 'track') continue;

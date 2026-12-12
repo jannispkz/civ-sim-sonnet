@@ -533,6 +533,8 @@ uniform vec4 uColor;
 uniform vec4 uColor2;
 /** Period in pixels (0 for a solid line) and the share of it that is drawn. */
 uniform vec2 uDash;
+/** How far the dashes have moved along the line, in periods. */
+uniform float uShift;
 /** How much the line dims on the planet's night side. */
 uniform float uDim;
 in float vAcross;
@@ -545,7 +547,7 @@ void main() {
   float alpha = clamp(vHalf + 0.5 - abs(vAcross), 0.0, 1.0);
   vec4 color = uColor;
   if (uDash.x > 0.0) {
-    float t = fract(vAlong / uDash.x);
+    float t = fract(vAlong / uDash.x - uShift);
     float on = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(uDash.y, uDash.y + 0.08, t));
     color = mix(uColor2, uColor, on);
   }

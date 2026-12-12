@@ -8,6 +8,9 @@ import { Rng, hashString, mix, roll } from '../shared/rng.ts';
 import { START_YEAR, formatYear } from '../shared/time.ts';
 import type { ActRecord, Battle, Breakup, Fall, Jolt, WarRecord, ChronicleEvent, CultureInfo, EventKind, FaithKind, Government, Greatness, NotableRole, Service, Tie, League, Uprising } from '../shared/world.ts';
 import type { Future } from './future.ts';
+import type { Money } from './money.ts';
+import type { Strait } from './straits.ts';
+import type { Trade } from './trade.ts';
 import type { Wild } from './wild.ts';
 import { SITES, geoOf, type Geo } from './geo.ts';
 import { TECH_COUNT } from './techs.ts';
@@ -67,6 +70,8 @@ export interface Polity {
   foreign: number;
   /** A conqueror sent by the user leads it: the factor on its strength, until they die. */
   drive?: number;
+  /** What its people pay with (see money.ts). Absent until the first reckoning of its trade. */
+  money?: Money;
   // Only records, for those who look on: nothing in the history reads them back.
   jolts?: Jolt[];
   broke?: Breakup;
@@ -252,6 +257,9 @@ export interface Named {
   grudges?: Record<string, number>;
   /** The leagues of nations there have been, oldest first; at most the last one still stands. */
   leagues?: League[];
+  // What is traded (see trade.ts and straits.ts). Both absent from older saves until their first step.
+  trade?: Trade;
+  straits?: Strait[];
   diseases: Disease[];
   waves: Wave[];
   nextWave: number;
@@ -373,6 +381,13 @@ export class World {
   hub: Int32Array;
   parent: Int32Array;
   flow: Float32Array;
+  // Goods, one bit each in the order of `GOODS` (see trade.ts).
+  /** Crops and crafts that have been carried here and taken root. */
+  makes: Uint32Array;
+  /** What can be had at the market here, from near or far. */
+  sold: Uint32Array;
+  /** What trade earns here, as a share of income. */
+  trade: Float32Array;
   unrest: Float32Array;
   everHit: Uint32Array;
   lastHit: Int16Array;
@@ -454,6 +469,9 @@ export class World {
     this.hub = new Int32Array(P).fill(-1);
     this.parent = new Int32Array(P).fill(-1);
     this.flow = new Float32Array(P);
+    this.makes = new Uint32Array(P);
+    this.sold = new Uint32Array(P);
+    this.trade = new Float32Array(P);
     this.unrest = new Float32Array(P);
     this.everHit = new Uint32Array(P);
     this.lastHit = new Int16Array(P * MAX_DISEASES).fill(-32000);

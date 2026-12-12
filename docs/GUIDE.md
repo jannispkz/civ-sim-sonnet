@@ -330,13 +330,13 @@ the iron age on. They look like the age (spears and riders, then muskets and can
 planes). A war band is two or three small figures under a small mark; the host of an empire is a long
 column of large ones.
 
-The two great ship canals are on the map once the world has the works to dig them, whatever the
-calendar says: Suez once a railway reaches its isthmus, and Panama once people fly (which brings
-Suez with it, wherever the rails run). Each shows as a short cut with its name beside it, from the
+The two great ship canals are on the map once history has dug them (see "Trade and money"): Suez in
+the railway age, and Panama once people also know where fevers come from and have electricity. Each shows as a short cut with its name beside it, from the
 whole globe down, and ships pass through it. Before that, a long voyage goes round Africa or South
 America. Only those who set out from near an isthmus walk across it and take ship on the far side, as
-people did, and a trip ending on the near side of the far sea may land and march. History does not
-know of the canals, and its trade lanes are drawn as before (`src/atlas/canal.ts`).
+people did, and a trip ending on the near side of the far sea may land and march. In a
+world saved before history dug canals, the map judges by the railways and airlines it can see
+(`src/atlas/canal.ts`).
 
 An army that sets out from near a coast on a long journey keeps to the sea as far as the sea goes,
 and does not march across the middle of a continent to save distance, unless its own roads and
@@ -455,6 +455,50 @@ A state's card lists its allies, rivals and tribute with the reasons and the yea
 sheet shows the two sides of a great war, for whom a smaller war is fought, and the cold wars of
 the day. On the political map the **Camps** switch in the legend colours every state by the camp it
 is in (`src/history/diplomacy.ts`, `coalitions.ts`).
+
+### Trade and money
+
+Twenty four goods that mattered are traded, from salt and obsidian to machines and chips. Each is
+found or grown where it really was: tin in Cornwall and Malaya, amber on the Baltic, nutmeg in the
+Moluccas, silver at Potosi. A good needs the art to get it and an age that wants it. Crops and crafts
+such as silk, sugar, tea and porcelain are carried in time to other lands that suit them.
+
+Every few years history works out who can have what from where, and at what price. Goods take the
+cheapest way along the roads, rivers and sea lanes there are, and cost more the longer and harder it
+is: a border, a war and bad money all add to it. What carriers and market towns earn on the way makes
+those places richer and larger. People who grow rich buy only so much more pepper or silk, and part of what
+is left over goes on machines. No route is written in. When a mine gives out, a way is shut or a
+crop is planted nearer to home, trade moves.
+
+Ten straits and canals matter to it, from the Danish straits to Malacca. Whoever holds the shore can
+take a toll, and shuts the strait to enemies in a war. Trade then goes round or stops. States that
+live by a strait fall out with whoever holds it. One with harbours and ships may go to war over it from
+far off and land on its shore. The card of the war says so.
+
+Money comes in stages:
+
+- **Barter:** goods are swapped for goods.
+- **Weighed metal:** silver, copper and gold go by weight.
+- **Coins:** a state with towns and metal stamps its own, or uses those of its neighbours.
+- **Bills:** banks in different cities honour each other's paper.
+- **Paper:** notes are worth what people believe, so a state can print too many.
+- **Electronic:** most money is a number in a machine.
+
+Each stage makes trade cheaper. A ruler worn down by war waters the coin or prints notes, and prices
+rise until people are used to them. New silver makes everything dearer, and mines that give out make
+coin scarce. Where there are banks, credit builds up and breaks, and a crash runs along the lines of
+trade to the states that trade most with the first to fall. Bad money weighs on how steady a state is.
+
+To see it, choose **Trade** among the map layers (key `8`). Lines are as wide as what they carry is
+worth, in the colour of what is worth most on them, and the dashes run the way it goes. Pick one good
+in the legend to see it alone, with rings where most of it comes from. Rest the pointer on a lane or
+a strait to read what passes. The card of a state or a town lists what it sells and buys, from how far
+off, what it lives by and what money it uses, and a good on a card leads to its map. Down in the
+streets the same goods lie on the stalls, the quays and the carts, and coins are heard only where
+there are coins.
+
+The table of goods, with where the places were taken from, is in `src/history/goods.ts`. The rest is in
+`trade.ts`, `straits.ts` and `money.ts` beside it.
 
 ## God powers
 

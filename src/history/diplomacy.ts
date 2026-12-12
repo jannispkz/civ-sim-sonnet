@@ -10,6 +10,7 @@
  */
 import { Cause, type Government, type Tie, type TieKind } from '../shared/world.ts';
 import { EdgeKind } from './geo.ts';
+import { straitBetween, troubledStraits } from './straits.ts';
 import { T } from './techs.ts';
 import type { Polity, World } from './world.ts';
 
@@ -229,6 +230,7 @@ export class Court {
     if (feared && feared === this.threat(b) && feared !== a.id && feared !== b.id) add(0.35, Cause.SharedThreat);
     if (a.wars.includes(b.id) || until(s.truces, key) > s.year) add(-0.35, Cause.OldWar);
     if (until(s.grudges, key) > s.year) add(-0.7, Cause.Betrayal);
+    if (straitBetween(w, a.id, b.id) || straitBetween(w, b.id, a.id)) add(-0.35, Cause.Strait);
     if (this.greatIds.has(a.id) && this.greatIds.has(b.id) && w.uses(a.capital, T.printing)) {
       if (a.power < 2 * b.power && b.power < 2 * a.power) add(-0.2, Cause.Contest);
       if (a.nuclear && b.nuclear) add(-0.1, Cause.Bomb);
@@ -253,7 +255,7 @@ function because(why: number): string {
 /** The reasons that can hold an alliance together; without one of them nobody swears anything. */
 const BINDING = Cause.SharedEnemy | Cause.SharedThreat | Cause.Marriage | Cause.Faith | Cause.Language | Cause.Government;
 /** What a rivalry can rest on. */
-const HOSTILE = Cause.Neighbours | Cause.OtherFaith | Cause.OtherGovernment | Cause.Betrayal | Cause.OldWar | Cause.Contest | Cause.Bomb;
+const HOSTILE = Cause.Neighbours | Cause.OtherFaith | Cause.OtherGovernment | Cause.Betrayal | Cause.OldWar | Cause.Contest | Cause.Bomb | Cause.Strait;
 /** Marks that stay with a tie however things stand later. */
 const KEPT = Cause.Might | Cause.Beaten | Cause.Comrades | Cause.ColdWar;
 /** A power with the bomb faces at most this many others in a cold war. */
@@ -345,6 +347,8 @@ export function diplomacy(w: World, dt: number): number {
   };
   for (const pol of alive) for (const id of court.next.get(pol.id) ?? []) consider(pol, s.polities[id - 1]);
   for (const a of court.great) for (const b of court.great) consider(a, b);
+  // A toll or a chain across a strait is felt by states far from its shores.
+  for (const { holder, user } of troubledStraits(w)) consider(s.polities[holder - 1], s.polities[user - 1]);
   for (const foe of alive) {
     if (foe.wars.length < 2) continue;
     for (const x of foe.wars) for (const y of foe.wars) consider(s.polities[x - 1], s.polities[y - 1]);

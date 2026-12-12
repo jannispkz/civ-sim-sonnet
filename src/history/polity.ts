@@ -8,6 +8,7 @@ import { Biome, Flag } from '../shared/earth.ts';
 import { personName, placeName } from '../shared/names.ts';
 import { hashString, mix } from '../shared/rng.ts';
 import { cellAt, cellLat, cellLon } from '../shared/grid.ts';
+import { STRAIT_NAMES } from '../shared/goods.ts';
 import { ARMS_TECHNIQUES, BATTLE_MEMORY, armsOf, calledTo, fallenOf, fallsAt } from '../shared/war.ts';
 import { Cause, PULLS, type BreakCause, type Battle, type Fall, type Government, type Jolt, type Obituary, type Peril, type Pull, type StateAffairs, type WarCause, type WarEnd, type WarRecord } from '../shared/world.ts';
 import { answered, breakLeague, callAllies, congress, councils, greatCamps, names, openGreatWar, sameLeague, settle } from './coalitions.ts';
@@ -16,8 +17,10 @@ import { EdgeKind } from './geo.ts';
 import { modern } from './future.ts';
 import { Heap } from './heap.ts';
 import { clamp, pow, ramp } from './math.ts';
+import { dismay } from './money.ts';
 import { addNotable } from './people.ts';
 import { round, sack } from './settlements.ts';
+import { shoresOf, straitBetween, troubledStraits } from './straits.ts';
 import { T } from './techs.ts';
 import { rose } from './uprisings.ts';
 import { forget, ruinOfStates, unsteered } from './wild.ts';
@@ -42,6 +45,7 @@ const SALT_FIELD = 77;
 const SALT_LEAD = 78;
 const SALT_BOW = 79;
 const SALT_DISTRUST = 80;
+const SALT_FLEET = 607;
 
 const worst = new Float32Array(65536);
 // For each state, worked out afresh every step: the strength of those who would stand by it, and of those who are doing so.
@@ -92,6 +96,7 @@ export function politics(w: World, dt: number): void {
   if (span) councils(w, span);
   muster(w);
   act(w, dt);
+  if (w.s.straits) fleets(w, dt);
   wars(w, dt);
   order(w, dt);
 }
@@ -146,6 +151,9 @@ export function createPolity(w: World, capital: number, government: Government, 
     far: 0,
     foreign: 0,
   };
+  // People go on paying with the money they had, whoever rules them now.
+  const before = w.polity(overlord || w.owner[capital]);
+  if (before?.money) pol.money = { ...before.money };
   s.polities.push(pol);
   s.alive.push(id);
   crown(w, pol);
@@ -327,6 +335,7 @@ function finish(w: World, pol: Polity): void {
     pol.fall ??= { how: 'landless' };
     pol.ended = s.year;
   }
+  delete pol.money;
   forgetState(w, pol.id);
   for (const other of pol.wars) {
     const enemy = s.polities[other - 1];
@@ -492,6 +501,8 @@ function act(w: World, dt: number): void {
     if (bond?.kind === 'alliance') hazard *= 0.5;
     if (bond?.kind === 'rivalry' && !(pol.nuclear && them.nuclear)) hazard *= 1.8;
     if (sameLeague(w, id, other)) hazard *= 0.4;
+    // Whoever lives by a strait wants it open, or its own.
+    if (w.s.straits && straitBetween(w, other, id)) hazard *= 2.5;
     // The camps of a cold war fight each other where their patrons are not.
     if (camps && patronsOf(w, camps, id, other)) hazard *= 3;
     if (w.roll(SALT_DECLARE, p, q) >= hazard) continue;
@@ -499,6 +510,67 @@ function act(w: World, dt: number): void {
     if (until !== undefined && until > s.year) continue;
     declare(w, pol, them, q, edge);
   }
+}
+
+/**
+ * A state that lives by a strait seldom borders on whoever holds it. One with ships may go to war
+ * over it from afar, if enough of its strength gets there, and while that war lasts it may land on
+ * the shore and hold the way itself.
+ */
+export function fleets(w: World, dt: number): void {
+  const s = w.s;
+  for (const { strait, holder, user } of troubledStraits(w)) {
+    const them = s.polities[holder - 1];
+    const pol = s.polities[user - 1];
+    if (them.ended || pol.ended || related(pol, them) || pol.government === 'colony' || pol.government === 'stewardship' || !uses(w, pol, T.sail)) continue;
+    const shore = shoresOf(w.geo, strait.id).find((p) => w.owner[p] === them.id);
+    if (shore === undefined || w.movedAt[shore] === s.step) continue;
+    const war = findWar(w, pol.id, them.id);
+    if (war ? !overStrait(w, war, pol) : pol.wars.length >= 2 || pol.exhaustion > 0.5) continue;
+    const bond = tieBetween(w, pol.id, them.id)?.kind;
+    if (!war && (bond === 'tribute' || bond === 'alliance' || (pol.nuclear && them.nuclear))) continue;
+    const days = w.km(pol.capital, shore) / (uses(w, pol, T.steam) ? 400 : 120);
+    const mine = pol.power * arrives(days, pol.reach);
+    const shield = !war && uses(w, them, T.printing) ? Math.max(0, guard[them.id]) : 0;
+    const theirs = (them.power * 1.25 + shield) * arrives(w.days[shore], them.reach);
+    if (!war) {
+      const edge = mine / (theirs + 1e-9);
+      if (edge < 0.8) continue;
+      const hazard = dt * 0.07 * (0.3 + 1.4 * pol.martial) * Math.min(1.2, (edge - 0.8) / 1.2 + 0.1) * (uses(w, pol, T.television) ? 0.25 : 1);
+      if (w.roll(SALT_FLEET, pol.id, them.id) >= hazard) continue;
+      const until = s.truces[truceKey(pol.id, them.id)];
+      if ((until !== undefined && until > s.year) || portTowards(w, pol, shore) < 0) continue;
+      declare(w, pol, them, shore, edge);
+      continue;
+    }
+    const odds = mine / (mine + theirs + 1e-9);
+    if (w.roll(SALT_FLEET, pol.id, shore) >= dt * odds * odds) continue;
+    const port = portTowards(w, pol, shore);
+    if (port >= 0) conquer(w, port, shore, pol, pol, them, days);
+  }
+}
+
+/** Whether a state began this war over a strait. */
+function overStrait(w: World, war: War, pol: Polity): boolean {
+  if (war.a !== pol.id) return false;
+  const why = w.s.warLog?.find((entry) => entry.id === war.id)?.why;
+  return why?.by === 'quarrel' && why.strait !== undefined;
+}
+
+/** The harbour of a state that is nearest to a shore, -1 if it has none. */
+function portTowards(w: World, pol: Polity, shore: number): number {
+  const geo = w.geo;
+  let best = -1;
+  let least = Infinity;
+  for (let p = 0; p < geo.P; p++) {
+    if (w.owner[p] !== pol.id || !geo.pCoast[p]) continue;
+    const km = w.km(p, shore);
+    if (km < least) {
+      least = km;
+      best = p;
+    }
+  }
+  return best;
 }
 
 /** How many times its numbers a force from over the sea is worth against people who have never met horses, steel, guns or its diseases. */
@@ -819,6 +891,7 @@ function quarrel(w: World, pol: Polity, them: Polity, q: number, edge: number): 
   const zeal = pol.faith !== them.faith && pol.zeal > ZEALOUS;
   const martial = pol.martial > WARLIKE;
   const bond = tieBetween(w, pol.id, them.id)?.kind;
+  const strait = straitBetween(w, them.id, pol.id)?.id;
   return {
     by: 'quarrel',
     ...(edge >= 1 ? { stronger: true } : null),
@@ -831,6 +904,7 @@ function quarrel(w: World, pol: Polity, them: Polity, q: number, edge: number): 
     ...(fromOverSea(w, pol, them) ? { oversea: true } : null),
     ...(pol.government === 'colony' ? { colony: true } : null),
     ...(bond === 'rivalry' ? { feud: true } : null),
+    ...(strait ? { strait } : null),
     ...(bond === 'alliance' ? { betrayal: true } : null),
     ...(zeal || martial ? { ruler: pol.ruler } : null),
   };
@@ -854,7 +928,7 @@ function declare(w: World, pol: Polity, them: Polity, q: number, edge: number): 
     if (broken) betrayal(w, pol);
     const answer = callAllies(w, war, pol, them);
     const wide = answer.defenders.length + answer.attackers.length >= 2 && great.includes(them.id);
-    const news = broken ? `${pol.name} breaks its word and falls on ${them.name}, its ally, over ${w.placeName(q)}.` : `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`;
+    const news = broken ? `${pol.name} breaks its word and falls on ${them.name}, its ally, over ${w.placeName(q)}.` : why.by === 'quarrel' && why.strait ? `${pol.name} goes to war with ${them.name}, which holds ${STRAIT_NAMES[why.strait]}, over the way through.` : `${pol.name} goes to war with ${them.name} over ${w.placeName(q)}.`;
     const behind = proxy ? ` Behind them stand ${proxy[0].name} and ${proxy[1].name}, who dare not fight each other.` : '';
     w.log('war', big || wide || broken || proxy ? 2 : 1, news + answered(answer, pol, them) + behind, cell);
     return;
@@ -1061,6 +1135,7 @@ export function leanings(w: World, pol: Polity): Record<Pull, number> {
     hardship: w.plagueUntil[cap] > year || w.famineUntil[cap] > year ? -0.1 : 0,
     faith: w.faith[cap] === pol.faith ? 0.05 : 0,
     wealth: 0.1 * ramp(pol.income, 5000, 25000),
+    money: -0.12 * dismay(pol, year),
   };
 }
 

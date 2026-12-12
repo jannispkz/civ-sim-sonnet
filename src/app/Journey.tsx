@@ -1,6 +1,7 @@
 /** The followed person's road to a war, or home from it, walked on the map before the view goes to them. */
 import { useRef } from 'preact/hooks';
 import { wrapLon } from '../atlas/camera.ts';
+import { canalsOf } from '../atlas/canal.ts';
 import { Router, type Way } from '../atlas/route.ts';
 import { Flag } from '../shared/earth.ts';
 import { cellAt } from '../shared/grid.ts';
@@ -18,7 +19,7 @@ function Walk({ session, journey }: { session: Session; journey: Journey }) {
   useMountEffect(() => {
     const { camera, earth } = session.shell;
     const router = new Router(earth, (lon, lat) => (earth.flags[cellAt(lon, lat)] & Flag.Land) !== 0);
-    router.setRoads(session.shown.routes);
+    router.setRoads(session.shown.routes, canalsOf(session.shown));
     let road: Road | null = null;
     let walked = 0;
     let stood = 0;

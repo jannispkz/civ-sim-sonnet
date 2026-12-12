@@ -6,6 +6,7 @@
 import { gardens, recomputeCapacity, refreshUse } from './field.ts';
 import { catchUp, increase, longevity, modern as isModern, prosperity, since, wantedBirths } from './future.ts';
 import { clamp, log10, pow, ramp } from './math.ts';
+import { slumpOf } from './money.ts';
 import { COAL, OIL, T } from './techs.ts';
 import { unsteered, wildHarvest, wildLand } from './wild.ts';
 import type { World } from './world.ts';
@@ -171,13 +172,15 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   const density = pop / geo.pArea[p];
   const market = clamp((log10(w.access[p] + 1) - 2.5) / 4, 0, 1);
   const atWar = w.warUntil[p] > year;
+  const trades = Math.min(0.6, w.trade[p]);
+  const slump = pol?.money?.crash === undefined ? 1 : slumpOf(pol, year, w.ind[p]);
   const wild = w.s.wild;
   const later = isModern(w);
   const dark = wild !== undefined && w.darkUntil[p] > year;
 
   // Food brought in: a capital is fed by its realm, a trading town by its trade.
   // Steamships, rails and boxes let a great market eat from far further off than carts ever could.
-  let imports = (0.02 + 3 * Math.max(0, w.integ[p] - 0.1)) * Math.max(0, w.flow[p] - w.urb[p] * pop);
+  let imports = (0.014 + 0.3 * Math.max(0, w.integ[p] - 0.1)) * Math.max(0, w.flow[p] - w.urb[p] * pop);
   if (pol && pol.capital === p) imports += 0.02 * pol.pop * (0.4 + 0.6 * stable);
   const localK = w.pK[p] / Math.max(1e-6, w.kmul[p]);
   const fed = Math.min(10 + 40 * w.integ[p], imports / Math.max(1, localK));
@@ -211,7 +214,7 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   let town: number;
   if (!farms) town = 0.1;
   else {
-    town = 0.03 + 0.01 * u(lo, hi, K_MASONRY) + 0.01 * u(lo, hi, K_WRITING) + 0.01 * u(lo, hi, K_COINAGE) + 0.005 * u(lo, hi, K_ROADS) + 0.005 * u(lo, hi, K_PAPER) + 0.01 * u(lo, hi, K_PRINTING) + 0.015 * u(lo, hi, K_BANKING) + 0.03 * market;
+    town = 0.03 + 0.01 * u(lo, hi, K_MASONRY) + 0.01 * u(lo, hi, K_WRITING) + 0.01 * u(lo, hi, K_COINAGE) + 0.005 * u(lo, hi, K_ROADS) + 0.005 * u(lo, hi, K_PAPER) + 0.01 * u(lo, hi, K_PRINTING) + 0.015 * u(lo, hi, K_BANKING) + 0.02 * market + 0.08 * trades;
     town += 0.8 * (fed / (1 + fed));
     town += 0.62 * ind + 0.16 * ramp(income, 6000, 30000);
     if (town > 0.93) town = 0.93;
@@ -221,11 +224,11 @@ function province(w: World, p: number, dt: number, year: number, births: number,
   w.urb[p] += (town - w.urb[p]) * near(dt, 0.02);
 
   const old = 1 + 0.055 * bits(lo & PRE_INDUSTRIAL);
-  const base = (farms ? 520 : 475) * old * (0.8 + 0.25 * market) * (0.8 + 0.4 * stable);
+  const base = (farms ? 520 : 475) * old * (0.8 + 0.25 * market) * (0.8 + 0.4 * stable) * (0.985 + 0.25 * trades);
   // Half an industrial economy earns far less than half as much: plant, skills, roads and
   // suppliers each make the others pay.
   const modern = 1 + ind * (0.15 + 0.85 * ind) * (5.8 + 1.5 * u(lo, hi, K_RAILWAYS) + 3 * u(lo, hi, K_ELECTRICITY) + 1.5 * u(lo, hi, K_AUTOMOBILE) + 3.5 * u(lo, hi, K_COMPUTING) + 1.5 * u(lo, hi, K_CONTAINERS) + 2.5 * w.net[p] + 2 * u(lo, hi, K_AI));
-  let goalIncome = base * modern * (geo.pRes[p] & OIL && u(lo, hi, K_OIL) ? 1.3 : 1) * (atWar ? 0.8 : 1);
+  let goalIncome = base * modern * (geo.pRes[p] & OIL && u(lo, hi, K_OIL) ? 1.3 : 1) * (atWar ? 0.8 : 1) * slump;
   if (later) goalIncome = Math.min(220000, goalIncome * prosperity(w, p) + catchUp(w, p, stable));
   if (dark) goalIncome *= 0.7;
   w.income[p] = income + (goalIncome - income) * near(dt, goalIncome > income ? 0.03 : 0.06);

@@ -41,6 +41,7 @@ export function pullLines(affairs: StateAffairs, state: { government: Government
     hardship: () => 'Sickness or hunger is in the capital',
     faith: () => 'The capital shares the faith of the state',
     wealth: () => 'Its people are well off',
+    money: () => 'Its money is losing its worth, or its banks have failed',
   };
   return PULLS.map((pull, i) => ({ pull, by: affairs.pulls[i] ?? 0 }))
     .filter(({ by }) => Math.abs(by) >= 0.01)
@@ -96,6 +97,7 @@ const DRAGS: Record<Pull, string> = {
   hardship: 'sickness or hunger in the capital',
   faith: 'quarrels of faith',
   wealth: 'want',
+  money: 'bad money',
 };
 
 const BROKE: Record<BreakCause, string> = {

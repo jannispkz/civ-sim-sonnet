@@ -7,6 +7,7 @@
 import { EdgeKind } from './geo.ts';
 import { Heap } from './heap.ts';
 import { T } from './techs.ts';
+import { oresSold } from './trade.ts';
 import type { World } from './world.ts';
 
 const heap = new Heap(16384);
@@ -82,7 +83,10 @@ function markets(w: World, years: number): void {
     w.flow[p] = own;
     w.hub[p] = p;
     w.parent[p] = -1;
-    if (own > 0) heap.push(-own, p);
+    // `access` holds less precision than the heap's keys, so only what it holds goes in as a key.
+    // Otherwise every province whose reach was rounded up would look out of date when its turn
+    // came, and be dropped: no trade would pass through it, and what lay behind would be cut off.
+    if (own > 0) heap.push(-w.access[p], p);
   }
   let count = 0;
   while (heap.size) {
@@ -94,7 +98,7 @@ function markets(w: World, years: number): void {
       const days = w.edgeDays[e];
       if (days > 1e8) continue;
       const x = days / 25;
-      const offer = at / (1 + x + 0.5 * x * x);
+      const offer = Math.fround(at / (1 + x + 0.5 * x * x));
       const q = geo.edgeTo[e];
       if (offer > w.access[q]) {
         w.access[q] = offer;
@@ -113,7 +117,8 @@ function markets(w: World, years: number): void {
   sphere.fill(0);
   for (let p = 0; p < P; p++) if (w.access[p] >= 0.03 * w.access[w.hub[p]] && w.pPop[p] >= 1) sphere[w.hub[p]] |= geo.pRes[p];
   for (let p = 0; p < P; p++) {
-    let ores = geo.pRes[p];
+    // Metal and fuel come from farther off too, where traders can land them at a price.
+    let ores = geo.pRes[p] | oresSold(w, p);
     if (w.access[p] >= 0.03 * w.access[w.hub[p]]) ores |= sphere[w.hub[p]];
     for (let e = geo.edgeStart[p]; e < geo.edgeStart[p + 1]; e++) if (geo.edgeKind[e] <= EdgeKind.River) ores |= geo.pRes[geo.edgeTo[e]];
     const had = w.ores[p];

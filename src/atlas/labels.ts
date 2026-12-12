@@ -8,6 +8,7 @@ import { CANALS, type CanalId } from './canal.ts';
 import type { Rgb } from './layers.ts';
 import type { PlacedCity } from './scene.ts';
 import { NEWS_RADIUS } from './news.ts';
+import type { StraitMark } from './trade.ts';
 import { MARK_LIFT, MARK_RADIUS, warAlpha, warSize, type BattleMark } from './war.ts';
 
 export const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'P052', 'C059', 'Century Schoolbook', 'Noto Serif', Georgia, serif";
@@ -173,6 +174,7 @@ export class Labels {
   /** Change without movement. */
   still = false;
   private canals: Candidate[] = [];
+  private straits: Candidate[] = [];
   private readonly shown = new Map<string, Shown>();
   private readonly metrics = new Map<string, Metrics>();
   private readonly slots = new Map<string, Slot>();
@@ -287,7 +289,7 @@ export class Labels {
   /** The canals dug by now. A cut a few pixels long is found by its name. */
   setCanals(open: readonly CanalId[]): void {
     const dug = CANALS.filter((canal) => open.includes(canal.id));
-    if (dug.length === this.canals.length) return;
+    if (dug.map((canal) => `n${canal.id}`).join() === this.canals.map((c) => c.key).join()) return;
     this.canals = dug.map(({ id, name, line }) => {
       const middle = 2 * Math.floor(line.length / 4);
       return {
@@ -304,6 +306,28 @@ export class Labels {
         lift: 0,
       };
     });
+    this.stale = true;
+  }
+
+  /** The straits, named on the map of trade only. */
+  setStraits(marks: readonly StraitMark[]): void {
+    const straits = marks.map(
+      ({ lon, lat, color, text }): Candidate => ({
+        key: `x${text}`,
+        text,
+        style: { size: 12, weight: 600, color: 'rgba(38, 34, 34, 0.96)', halo: `rgba(${color.join(', ')}, 0.9)`, haloWidth: 2.6 },
+        lon,
+        lat,
+        priority: 130,
+        minPx: 3,
+        maxPx: FEATURE_LAST_PX,
+        point: 8,
+        angle: 0,
+        lift: 0,
+      }),
+    );
+    if (straits.map((c) => c.key).join() === this.straits.map((c) => c.key).join()) return;
+    this.straits = straits;
     this.stale = true;
   }
 
@@ -398,7 +422,9 @@ export class Labels {
     };
     gather(this.features);
     gather(this.cities);
-    gather(this.canals);
+    gather(this.straits);
+    // On the map of trade a canal is one of the straits.
+    if (!this.straits.length) gather(this.canals);
     if (showTerritories) gather(this.territories);
     // A name already on screen keeps its place against a slightly better newcomer: no flicker.
     const rank = (c: Candidate) => c.priority + ((this.shown.get(c.key)?.target ?? 0) > 0 ? 4 : 0);

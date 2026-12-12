@@ -72,6 +72,7 @@ const EVENT_COLORS: Partial<Record<EventKind, Rgb>> = {
   space: [196, 168, 255],
   act: GROUP_RGB.wrath,
   treaty: [132, 214, 150],
+  trade: [240, 196, 110],
 };
 const GOLD: Rgb = [255, 214, 107];
 
@@ -118,6 +119,8 @@ export class Session {
   layer: Layer = 'natural';
   /** Whether the map of states paints them by the camp they are in. */
   camps = false;
+  /** On the map of trade: the good shown alone, by its place in the list of goods, or all of them. */
+  good: number | null = null;
   chronicleOpen = false;
   sheet: Sheet | null = null;
   /** The war the Wars sheet was opened to tell of, if one in particular. */
@@ -300,6 +303,7 @@ export class Session {
     if (map) {
       map.setLayer(this.layer);
       map.setCamps(this.camps);
+      map.setGood(this.good);
       map.setWorld(this.shown);
     }
     if (saved) shell.camera.view = saved.data.view;
@@ -689,6 +693,20 @@ export class Session {
     this.camps = camps;
     this.map?.setCamps(camps);
     this.ui.emit();
+  }
+
+  /** Shows one good alone on the map of trade, or all of them. */
+  setGood(good: number | null): void {
+    this.good = good;
+    this.map?.setGood(good);
+    this.ui.emit();
+  }
+
+  /** Goes to the map of trade with one good picked. */
+  showGood(good: number): void {
+    this.comeHome();
+    this.setGood(good);
+    this.setLayer('trade');
   }
 
   /** Goes to the map of states with the camps shown. */
@@ -1797,6 +1815,7 @@ export class Shell {
     if (map && session) {
       map.setLayer(session.layer);
       map.setCamps(session.camps);
+      map.setGood(session.good);
       map.setWorld(session.shown);
       session.applyInsets();
     }

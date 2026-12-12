@@ -10,6 +10,7 @@ const REASONS: [number, string][] = [
   [Cause.ColdWar, 'a cold war'],
   [Cause.Beaten, 'beaten in war'],
   [Cause.Betrayal, 'broken faith'],
+  [Cause.Strait, 'a strait shut or taxed'],
   [Cause.SharedEnemy, 'a common enemy'],
   [Cause.Comrades, 'have fought side by side'],
   [Cause.Marriage, 'ruling houses joined by marriage'],
@@ -27,7 +28,7 @@ const REASONS: [number, string][] = [
 ];
 
 const FRIENDLY = Cause.SharedEnemy | Cause.Comrades | Cause.Marriage | Cause.SharedThreat | Cause.Government | Cause.Faith | Cause.Language | Cause.Neighbours;
-const HOSTILE = Cause.ColdWar | Cause.Betrayal | Cause.Bomb | Cause.Contest | Cause.OtherGovernment | Cause.OldWar | Cause.OtherFaith | Cause.Neighbours;
+const HOSTILE = Cause.ColdWar | Cause.Betrayal | Cause.Bomb | Cause.Contest | Cause.OtherGovernment | Cause.OldWar | Cause.OtherFaith | Cause.Neighbours | Cause.Strait;
 const TRIBUTE = Cause.Beaten | Cause.Might | Cause.Neighbours;
 
 /** Why a tie is what it is, the weightiest first, at most three. */

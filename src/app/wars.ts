@@ -3,6 +3,7 @@
  * and what was fought where. It reads the history's record and changes nothing.
  */
 import { cellLat, cellLon, distanceKm } from '../shared/grid.ts';
+import { STRAIT_NAMES } from '../shared/goods.ts';
 import { formatYear } from '../shared/time.ts';
 import type { Battle, CityInfo, WarCause, WarEnd, WorldSnapshot } from '../shared/world.ts';
 import { coordinates, count } from './format.ts';
@@ -158,6 +159,7 @@ export function beginning(war: War): Beginning | null {
       why.shaky ? `${b} was unsteady at home` : '',
       why.rivals ? `${a} and ${b} were great powers, arming against each other` : '',
       why.feud ? `${a} and ${b} were already rivals` : '',
+      why.strait ? `${b} held ${STRAIT_NAMES[why.strait]}, which ${a} lived by` : '',
       why.oversea ? `${a} came with guns from over the ocean, against a people who had never met the like` : '',
       why.colony ? `${a} was a colony, and wanted the whole country` : '',
       why.martial ? `${ruler} of ${a} was warlike` : '',

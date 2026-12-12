@@ -1,6 +1,6 @@
 /** The map canvas, and how the pointer, the wheel and the frame clock drive it. */
 import { useRef } from 'preact/hooks';
-import { whatIsThere, type Told } from './hover.ts';
+import { whatIsCarried, whatIsThere, type Told } from './hover.ts';
 import { AtlasMap, webgl2 } from '../atlas/map.ts';
 import { battleWords, standoffWords } from '../atlas/war.ts';
 import { prefersStill } from './backdrop.ts';
@@ -20,6 +20,7 @@ function under(shell: Shell, x: number, y: number): Told | null {
   const session = shell.session;
   const map = shell.map;
   if (!session || !map || session.aim || session.near.close || map.battleAt(x, y) || map.newsAt(x, y) || map.standoffAt(x, y)) return null;
+  if (session.layer === 'trade') return whatIsCarried(session, map.tradeAt(x, y));
   const land = map.landUnder(x, y);
   return land && whatIsThere(session, session.layer, land.cell, land.city?.city ?? null);
 }

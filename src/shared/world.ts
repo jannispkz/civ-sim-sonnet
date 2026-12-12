@@ -4,6 +4,7 @@
  * The one thing that does is an `Act`, asked for on purpose and written into the world: the same
  * seed, mode and acts at the same steps always give the same history.
  */
+import type { StraitId, TradeInfo, WorldTrade } from './goods.ts';
 import type { Arms } from './war.ts';
 import type { Scourge, Scourges } from './scourge.ts';
 
@@ -114,6 +115,8 @@ export const Cause = {
   Comrades: 32768,
   /** A rivalry between two great powers with the bomb. */
   ColdWar: 65536,
+  /** One taxes or shuts a strait that the other lives by. */
+  Strait: 131072,
 } as const;
 
 export type TieKind = 'alliance' | 'tribute' | 'rivalry';
@@ -162,10 +165,12 @@ export interface PolityInfo {
   bloc?: number;
   /** Why it is as steady as it is. Absent from stand-ins that run no engine, and from old saves. */
   affairs?: StateAffairs;
+  /** What it sells and buys, what it lives by and the money it uses. Absent where there is no trade yet. */
+  trade?: TradeInfo;
 }
 
 /** The things that pull a state's stability up or down, in the order the engine adds them up. */
-export const PULLS = ['ruler', 'distance', 'war', 'strangers', 'age', 'hardship', 'faith', 'wealth'] as const;
+export const PULLS = ['ruler', 'distance', 'war', 'strangers', 'age', 'hardship', 'faith', 'wealth', 'money'] as const;
 export type Pull = (typeof PULLS)[number];
 
 /** A sudden thing that moved a state's stability, written down as it happened. */
@@ -331,6 +336,7 @@ export type EventKind =
   | 'climate'
   /** Alliances, tribute, rivalries and the gatherings of states. */
   | 'treaty'
+  | 'trade'
   /** Something the user did to the world. */
   | 'act';
 
@@ -718,6 +724,8 @@ export type WarCause =
       oversea?: true;
       /** It was a colony, which wants the whole country. */
       colony?: true;
+      /** The other held a strait it lived by, and taxed it or kept it shut. */
+      strait?: StraitId;
       /** Who ruled it. */
       ruler?: string;
     }
@@ -769,6 +777,8 @@ export interface WorldSnapshot {
   faiths: FaithInfo[];
   routes: Route[];
   stats: WorldStats;
+  /** What is traded where, and the straits it passes. Absent in worlds saved before there was trade, until their first step. */
+  trade?: WorldTrade;
   /** Present once history has run past today, or in a wild world once engines run. */
   future?: FutureInfo;
   /** Present in a world where anything can happen, and in one the user has acted on. */
@@ -832,6 +842,8 @@ export interface PlaceContext {
   uprising?: Uprising;
   /** A ruler just crowned, where this town is the seat they are crowned in. */
   crowning?: { year: number; ruler: string };
+  /** What is traded here, and the money it is paid in. Absent until there is a first reckoning of trade. */
+  trade?: TradeInfo;
   /** Crops grown and animals kept here (names from earth.ts). Empty for foragers. */
   grows: string[];
   keeps: string[];

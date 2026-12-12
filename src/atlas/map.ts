@@ -6,6 +6,7 @@
  * markers and names are cheap and are drawn over it every frame.
  */
 import { Flag, type Earth } from '../shared/earth.ts';
+import type { Lane, Source, StraitInfo } from '../shared/goods.ts';
 import { geographyOf } from '../shared/geography.ts';
 import { HEIGHT, WIDTH, cellAt } from '../shared/grid.ts';
 import type { ChronicleEvent, RouteKind, WorldSnapshot } from '../shared/world.ts';
@@ -13,7 +14,7 @@ import { bakeNoise, staticsOf, type StaticLayers } from './bake.ts';
 import { Borders } from './borders.ts';
 import { campColours, fillCamps } from './camps.ts';
 import { Camera, wrapLon } from './camera.ts';
-import { canalSegments, openCanals } from './canal.ts';
+import { canalSegments, canalsOf } from './canal.ts';
 import { mapColours } from './colours.ts';
 import { QuadBuffer, Shader, Texture, type GL } from './gl.ts';
 import { FLAT, SUN } from './globe.ts';
@@ -24,6 +25,7 @@ import { NEWS_STRIDE, News, type Disc } from './news.ts';
 import { drawNewsAtlas } from './newsArt.ts';
 import { NEWS_FRAGMENT, NEWS_VERTEX } from './newsShaders.ts';
 import { CellPacker, ROUTE_KINDS, buildRoutes, citySprites, eraOf, fillPalette, lookYear, patches, placeCities, routeSignature, segmentRuns, sortSegments, stateShapes, type PlacedCity, type SortedSegments } from './scene.ts';
+import { goodColour, laneAt, straitMarks, tradeLines, type StraitMark } from './trade.ts';
 import {
   BLIT_FRAGMENT,
   COVER_FRAGMENT,
@@ -153,6 +155,8 @@ export class AtlasMap {
   private dpr = 1;
   private layer: Layer = 'natural';
   private camps = false;
+  /** On the map of trade: the good shown alone, or all of them. */
+  private good: number | null = null;
   private world: WorldSnapshot | null = null;
   private pending: WorldSnapshot | null = null;
   private stage = 0;
@@ -256,6 +260,12 @@ export class AtlasMap {
   private readonly rivers: LineBatch;
   private readonly canals: LineBatch;
   private readonly routes: Record<RouteKind, LineBatch>;
+  /** The trade lanes, one batch for each good that leads on one. Filled only while their map is on show. */
+  private readonly trade: { good: number; batch: LineBatch }[] = [];
+  private traded: { world: WorldSnapshot; good: number | null } | null = null;
+  private straits: StraitMark[] = [];
+  private sources: Source[] = [];
+  private tradeClock = 0;
   private readonly markerBuffer: QuadBuffer;
   private readonly markerVao: WebGLVertexArrayObject;
   private readonly spriteBuffer: QuadBuffer;
@@ -265,7 +275,7 @@ export class AtlasMap {
   private readonly labelBuffer: QuadBuffer;
   private readonly labelVao: WebGLVertexArrayObject;
   private spriteData = new Float32Array(12 * 1024);
-  private readonly overlayData = new Float32Array(12 * 40);
+  private readonly overlayData = new Float32Array(12 * 64);
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -482,6 +492,7 @@ export class AtlasMap {
     if (layer === this.layer) return;
     this.layer = layer;
     this.labels.setTone(layer === 'night' ? 'night' : 'day');
+    this.layTrade();
     if (this.world) {
       this.uploadCategory(this.world);
       this.nameCountries(this.world);
@@ -498,6 +509,30 @@ export class AtlasMap {
       this.nameCountries(this.world);
     }
     this.groundDirty = true;
+  }
+
+  /** Which good the map of trade shows: its place in the list of goods, or null for all. */
+  setGood(good: number | null): void {
+    if (good === this.good) return;
+    this.good = good;
+    this.layTrade();
+  }
+
+  /** Lays out the lanes of the world on show, if their map is the one looked at. */
+  private layTrade(): void {
+    const world = this.layer === 'trade' ? this.world : null;
+    if (world ? this.traded?.world === world && this.traded.good === this.good : !this.traded) return;
+    this.traded = world && { world, good: this.good };
+    const lines = tradeLines(world?.trade, this.good);
+    while (this.trade.length < lines.length) this.trade.push({ good: 0, batch: this.lineBatch([0.25]) });
+    this.trade.forEach((held, i) => {
+      held.good = lines[i]?.good ?? 0;
+      this.setLines(held.batch, lines[i]?.segments ?? new Float32Array(0));
+    });
+    this.straits = straitMarks(world?.trade?.straits ?? []);
+    this.sources = this.good === null ? [] : (world?.trade?.sources ?? []).filter((source) => source.good === this.good);
+    this.labels.setStraits(this.straits);
+    this.redraw = true;
   }
 
   setSelection(place: { lon: number; lat: number } | null): void {
@@ -545,6 +580,21 @@ export class AtlasMap {
       }
     }
     return { lon, lat, cell, land: seen !== null && (this.earth.flags[cell] & Flag.Land) !== 0, city, space: seen === null };
+  }
+
+  /** On the map of trade: the strait or the busiest lane under a point of the screen. */
+  tradeAt(x: number, y: number): { strait: StraitInfo } | { lane: Lane } | null {
+    const trade = this.traded?.world.trade;
+    if (!trade) return null;
+    const mark = this.straits.find(({ lon, lat }) => {
+      const at = this.camera.locate(lon, lat);
+      return at.facing > 0.05 && Math.hypot(at.x - x, at.y - y) < 14;
+    });
+    const strait = mark && trade.straits.find((s) => s.id === mark.id);
+    if (strait) return { strait };
+    const pick = this.pick(x, y);
+    const lane = pick.space ? null : laneAt(trade, pick.lon, pick.lat, 8 / this.camera.px, this.good);
+    return lane && { lane };
   }
 
   /** The square of land under a point of the screen, and any town there; null over water or space. */
@@ -604,7 +654,7 @@ export class AtlasMap {
     const far = standoffs(world, world.cells.polity, this.statics.land, this.earth.flags, quiet, fronts, this.wars);
     this.warFronts = [...fronts, ...far.touching];
     this.wars = far.apart;
-    if (this.warShown.length > 0 || this.wars.length > 0 || this.streams.shown.length > 0) this.router.setRoads(world.routes);
+    if (this.warShown.length > 0 || this.wars.length > 0 || this.streams.shown.length > 0) this.router.setRoads(world.routes, canalsOf(world));
     this.buildWar(world);
   }
 
@@ -786,6 +836,7 @@ export class AtlasMap {
         return true;
       case 8:
         this.placeWar(next);
+        this.layTrade();
         this.redraw = true;
         return true;
       default: {
@@ -858,7 +909,7 @@ export class AtlasMap {
     const maxRows = Math.min(8192, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
     const scene = buildRoutes(world.routes, { samples: PATH_SAMPLES, maxRows, maxMarkers: MAX_MARKERS, exact: this.crowd });
     for (const kind of ROUTE_KINDS) this.setLines(this.routes[kind], scene.segments[kind]);
-    const dug = openCanals(world.routes);
+    const dug = canalsOf(world);
     this.setLines(this.canals, canalSegments(dug));
     this.labels.setCanals(dug);
     this.tex.paths?.dispose();
@@ -944,7 +995,7 @@ export class AtlasMap {
     this.stats.groundPaints++;
   }
 
-  private drawLines(batch: LineBatch, width: number, weightWidth: number, minWeight: number, color: number[], color2: number[] = color, dash: [number, number] = [0, 1]): void {
+  private drawLines(batch: LineBatch, width: number, weightWidth: number, minWeight: number, color: number[], color2: number[] = color, dash: [number, number] = [0, 1], shift = 0): void {
     if (batch.buffer.count === 0 || !batch.sorted || color[3] <= 0) return;
     const gl = this.gl;
     const d = this.dpr;
@@ -954,7 +1005,8 @@ export class AtlasMap {
       .f('uMinWeight', minWeight)
       .f('uColor', color[0], color[1], color[2], color[3])
       .f('uColor2', color2[0], color2[1], color2[2], color2[3])
-      .f('uDash', dash[0] * d, dash[1]);
+      .f('uDash', dash[0] * d, dash[1])
+      .f('uShift', shift);
     gl.bindVertexArray(batch.vao);
     // Three copies of the world side by side cover any view, also one across the date line.
     // The planet has one copy, drawn whole: the vertex shader turns it to face the view.
@@ -965,6 +1017,20 @@ export class AtlasMap {
       if (runs.length === 0) continue;
       this.lines.f('uOffset', offset);
       for (let i = 0; i < runs.length; i += 2) batch.buffer.draw(runs[i], runs[i + 1]);
+    }
+  }
+
+  /** The lanes of trade: a dark edge, the colour of the good, and dashes that run the way it goes. */
+  private drawTrade(dt: number, zoom: number): void {
+    this.tradeClock = (this.tradeClock + dt * this.motion * 0.9) % 1000;
+    const px = this.camera.px;
+    const least = px < 6 ? 0.25 : 0;
+    const thin = 1 + Math.min(1.2, zoom * 0.2);
+    const wide = 5 + Math.min(6, zoom * 1.1);
+    for (const { batch } of this.trade) this.drawLines(batch, thin + 1.6, wide, least, [0.16, 0.13, 0.12, 0.5]);
+    for (const { good, batch } of this.trade) {
+      const [r, g, b] = goodColour(good).map((v) => v / 255);
+      this.drawLines(batch, thin, wide, least, [r + (1 - r) * 0.5, g + (1 - g) * 0.5, b + (1 - b) * 0.5, 1], [r, g, b, 1], [22, 0.22], this.tradeClock);
     }
   }
 
@@ -1023,7 +1089,7 @@ export class AtlasMap {
     if (this.news.count > 0) this.seen.news = seconds;
     const lively = newsBusy || seconds < this.towns.until;
     const labelsBusy = this.labels.update(c, now, dt, !night);
-    const hasMarkers = this.stats.markers > 0 && this.motion > 0;
+    const hasMarkers = (this.stats.markers > 0 || this.traded !== null) && this.motion > 0;
     const hasRipples = this.ripples.length > 0;
     const warShows = this.warBuffer.count > 0 && !(this.mute & 16) && !this.bare ? warFade : 0;
     const hasWar = warShows > 0;
@@ -1065,7 +1131,7 @@ export class AtlasMap {
 
     const zoom = Math.log2(Math.max(1, px / 3.5));
     const fade = (from: number, to: number) => Math.min(1, Math.max(0, (px - from) / (to - from)));
-    const quiet = plain ? 1 : night ? 0.5 : 0.45;
+    const quiet = plain ? 1 : night ? 0.5 : this.layer === 'trade' ? 0.18 : 0.45;
 
     if (!(this.mute & 1) && !hidden) {
     this.common(this.lines.use(), target.width, target.height, this.dpr);
@@ -1095,6 +1161,7 @@ export class AtlasMap {
     const climb = [1, 0.7, 0.24, 0.95];
     this.lines.f('uDim', 0);
     this.drawLines(r.space, 1.3, 1.1, 0, climb, [climb[0], climb[1], climb[2], 0.15], [8, 0.55]);
+    if (this.traded) this.drawTrade(dt, zoom);
     }
 
     if (this.spriteBuffer.count > 0 && !(this.mute & 2) && !hidden) {
@@ -1105,7 +1172,7 @@ export class AtlasMap {
       this.spriteBuffer.draw();
     }
 
-    if (this.stats.markers > 0 && this.tex.paths && !(this.mute & 4) && !hidden) {
+    if (this.stats.markers > 0 && this.tex.paths && !(this.mute & 4) && !hidden && !this.traded) {
       // Markers keep a gentle pace on screen: they slow down in world terms as the view closes in.
       const pace = this.motion * (px / 3.5) ** -0.72;
       for (let k = 0; k < 7; k++) this.clocks[k] += dt * pace;
@@ -1145,6 +1212,11 @@ export class AtlasMap {
     for (const ripple of this.ripples) {
       if (seconds < ripple.born) continue;
       o.set([ripple.lon, ripple.lat, ripple.radius, 0, 9, 0, (seconds - ripple.born) / ripple.life, 0, ripple.color[0] / 255, ripple.color[1] / 255, ripple.color[2] / 255, 1], n++ * 12);
+    }
+    if (this.traded && !hidden) {
+      for (const { lon, lat, color } of this.straits) o.set([lon, lat, 7, 0, 8, 0, 0, 0, color[0] / 255, color[1] / 255, color[2] / 255, 1], n++ * 12);
+      const at = goodColour(this.good ?? 0).map((v) => v / 255);
+      for (const { lon, lat } of this.sources) o.set([lon, lat, 12, 0, 8, 0, 0, 0, at[0], at[1], at[2], 1], n++ * 12);
     }
     if (this.selection) o.set([this.selection.lon, this.selection.lat, 15, 0, 8, 0, 0, 0, 1, 0.84, 0.42, 1], n++ * 12);
     for (const spot of this.aim.spots) o.set([spot.lon, spot.lat, 24, 0, 10, 0, 0, 0, this.aim.color[0] / 255, this.aim.color[1] / 255, this.aim.color[2] / 255, 1], n++ * 12);

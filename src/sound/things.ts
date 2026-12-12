@@ -685,12 +685,11 @@ export function watermill(r: Rand): Float32Array[] {
   return out;
 }
 
-/** A market: many people haggling close together, with goods being set down. */
+/** A market: many people haggling close together, with goods being set down. What they pay with is heard apart. */
 export function market(r: Rand): Float32Array[] {
   const out = crowd(r, 11, 26, 2200);
   const long = out[0].length / RATE;
   for (let i = 0; i < 7; i++) place(out, bowl(r), r() * long, 0.12, r() * 1.6 - 0.8, true);
-  for (let i = 0; i < 6; i++) place(out, coins(r), r() * long, 0.07, r() * 1.6 - 0.8, true);
   for (let i = 0; i < 5; i++) place(out, knock(r, between(r, 150, 350)), r() * long, 0.08, r() * 1.6 - 0.8, true);
   for (let i = 0; i < 3; i++) place(out, vendor(r), r() * long, 0.18, r() * 1.8 - 0.9, true);
   return out;

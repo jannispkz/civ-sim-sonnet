@@ -17,6 +17,7 @@ import { clamp, greatCircleKm, ln, log10, ramp } from './math.ts';
 import { rebuilt } from './settlements.ts';
 import { childMortality } from './society.ts';
 import { T } from './techs.ts';
+import { placeTrade, stateTrade, worldTrade } from './tradeView.ts';
 import { wildInfo } from './wild.ts';
 import type { City, NotableRecord, Polity, World } from './world.ts';
 import { STRIDE, scourgeAt, type Scourge } from '../shared/scourge.ts';
@@ -157,6 +158,7 @@ function cityInfo(w: World, city: City): CityInfo {
 
 function polityInfo(w: World, pol: Polity): PolityInfo {
   const city = w.cityOf(pol.capital);
+  const trade = stateTrade(w, pol);
   return {
     id: pol.id,
     name: pol.name,
@@ -170,6 +172,7 @@ function polityInfo(w: World, pol: Polity): PolityInfo {
     overlord: pol.overlord,
     atWarWith: pol.wars.slice(),
     affairs: affairs(w, pol),
+    ...(trade ? { trade } : null),
   };
 }
 
@@ -202,6 +205,7 @@ export function worldStats(w: World): WorldStats {
 export function snapshot(w: World): WorldSnapshot {
   const camps = blocsOf(w);
   const league = standingLeague(w);
+  const trade = worldTrade(w, (e) => course(w, e));
   const geo = w.geo;
   const s = w.s;
   const year = s.year;
@@ -301,6 +305,7 @@ export function snapshot(w: World): WorldSnapshot {
     faiths: s.faiths.map((f) => ({ ...f, followers: Math.round(f.followers) })),
     routes: later ? [...routes(w), ...futureRoutes(w)] : routes(w),
     stats: worldStats(w),
+    ...(trade ? { trade } : null),
     ...(later ? { future: futureInfo(w) } : null),
     // A steered world that the user has harmed is still told by the calendar.
     ...(s.wild && !s.wild.steered ? { wild: wildInfo(w) } : null),
@@ -607,6 +612,8 @@ export function place(w: World, cell: number): PlaceContext {
     if (n.cell === cell) notables.push(publicNotable(n));
   }
 
+  const trade = onLand ? placeTrade(w, p) : undefined;
+
   return {
     seed: s.seed,
     year,
@@ -632,6 +639,7 @@ export function place(w: World, cell: number): PlaceContext {
     ...scourgesHere(w, p),
     ...uprisingHere(w, cell),
     ...crowningHere(w, onLand ? pol : null, cell),
+    ...(trade ? { trade } : null),
     grows,
     keeps,
     notables,
