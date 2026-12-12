@@ -3,7 +3,7 @@
  * each other along a border, and the quads the war shader draws. Everything here reads the world
  * and changes nothing, and needs no browser, so it can be tested under Bun.
  */
-import { mapColours } from './colours.ts';
+import { mapColours, tooAlike } from './colours.ts';
 import { Flag, type Earth } from '../shared/earth.ts';
 import { WIDTH, cellAt, cellIndex, cellLat, cellLon, cellX, cellY, distanceKm } from '../shared/grid.ts';
 import { mix, roll } from '../shared/rng.ts';
@@ -11,7 +11,7 @@ import { battlesNow, bearing, type Arms } from '../shared/war.ts';
 import type { Battle, WorldSnapshot } from '../shared/world.ts';
 import { wrapLon, type Camera } from './camera.ts';
 import { onCanal } from './canal.ts';
-import { hsl, type Rgb } from './layers.ts';
+import type { Rgb } from './layers.ts';
 import type { Place, Way } from './route.ts';
 import type { Stream } from './streams.ts';
 
@@ -807,17 +807,15 @@ export const WAR_STRIDE = 16;
 
 export const markLook = (where: Where, held: boolean): number => (where === 'town' ? (held ? MarkLook.Held : MarkLook.Town) : where === 'field' ? (held ? MarkLook.FieldHeld : MarkLook.Field) : held ? MarkLook.SeaHeld : MarkLook.Sea);
 
-/** A state's colour, strong enough to be told apart on a small figure. */
-export function armyColor(hue: number | undefined, deep = false): Rgb {
-  if (hue === undefined) return [150, 140, 128];
-  const yellowish = Math.max(0, 1 - Math.abs((((hue % 360) + 360) % 360) - 62) / 50);
-  return hsl(hue, 0.74, (deep ? 0.28 : 0.5) - yellowish * 0.06);
+/** The colour of a state's armies: the one its land has on the map, or a deeper shade of it. */
+export function armyColor(state: Rgb | undefined, deep = false): Rgb {
+  if (!state) return [150, 140, 128];
+  return deep ? [state[0] * 0.5, state[1] * 0.5, state[2] * 0.5] : state;
 }
 
 /** The second of two armies whose colours could be mistaken for each other is drawn darker. */
-function foeColor(first: number | undefined, second: number | undefined): Rgb {
-  const alike = first !== undefined && second !== undefined && Math.abs(((((first - second) % 360) + 540) % 360) - 180) < 32;
-  return armyColor(second, alike);
+function foeColor(first: Rgb | undefined, second: Rgb | undefined): Rgb {
+  return armyColor(second, first !== undefined && second !== undefined && tooAlike(first, second));
 }
 
 export interface WarQuads {
@@ -939,7 +937,7 @@ const SETTLERS: Rgb = [236, 206, 140];
 
 export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontStation[], world: Pick<WorldSnapshot, 'polities'>, arms: Arms, wars: readonly Standoff[] = [], streams: readonly Stream[] = [], still = false): WarQuads {
   // Armies wear the colour their state has on the map.
-  const hues = new Map(world.polities.map((p) => [p.id, mapColours.hue('political', p)]));
+  const colours = new Map(world.polities.map((p) => [p.id, mapColours.rgb('political', p)]));
   // Layers from the ground up.
   const ground: number[] = [];
   const troops: number[] = [];
@@ -969,8 +967,8 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     const born = -1e4;
     quad(ground, place, Quad.Front, null, 24, seed, WAR_RED, f.minPx, 0, 0, born, 1e9);
     for (const [color, side] of [
-      [armyColor(hues.get(f.a)), -1],
-      [foeColor(hues.get(f.a), hues.get(f.b)), 1],
+      [armyColor(colours.get(f.a)), -1],
+      [foeColor(colours.get(f.a), colours.get(f.b)), 1],
     ] as const) {
       quad(troops, place, Quad.Stand, host.troops[0], 24, (seed + side * 0.17 + 1) % 1, color, f.minPx, side * 19, 8, born, 1e9);
       quad(troops, place, Quad.Stand, host.lead, 27, (seed + side * 0.31 + 1) % 1, color, f.minPx, side * 22, -9, born, 1e9);
@@ -983,8 +981,8 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     const seed = roll(mix(war.a, war.b), 3);
     const born = -1e4;
     ribbon(follow(war.way), Ribbon.War, 7, seed, WAR_RED, 0, born, 1e9);
-    const a = armyColor(hues.get(war.a));
-    const b = foeColor(hues.get(war.a), hues.get(war.b));
+    const a = armyColor(colours.get(war.a));
+    const b = foeColor(colours.get(war.a), colours.get(war.b));
     const off = fleetAt(war.way);
     const facing = [-off.dx * 0.3, -off.dy * 0.3];
     const end = [wrapLon(war.way[war.way.length - 3]), war.way[war.way.length - 2], facing[0], facing[1]];
@@ -1011,7 +1009,7 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
     if (!s.way) continue;
     const place = follow(s.way);
     const seed = roll(mix(s.from, s.to), 4);
-    const color = s.polity ? armyColor(hues.get(s.polity)) : SETTLERS;
+    const color = s.polity ? armyColor(colours.get(s.polity)) : SETTLERS;
     ribbon(place, Ribbon.Settle, s.great ? 6 : 5, seed, color, 0, s.born, s.until);
     // Where nothing is to move, the row of beads says enough.
     for (let i = 0; !still && i < (s.great ? 4 : 3); i++) quad(troops, place, Quad.Settle, i === 1 ? 'cart' : 'walker', i === 1 ? 20 : 18, seed, color, 0, i, (i % 2 === 0 ? 1 : -1) * 2, s.born, s.until);
@@ -1023,8 +1021,8 @@ export function warQuads(marks: readonly BattleMark[], fronts: readonly FrontSta
   for (const m of latestFirst) {
     // A battle is drawn as the town below would show it; a front goes by the age.
     const host = HOSTS[m.battle.arms ?? arms];
-    const winner = armyColor(hues.get(m.battle.winner));
-    const loser = foeColor(hues.get(m.battle.winner), hues.get(m.battle.loser));
+    const winner = armyColor(colours.get(m.battle.winner));
+    const loser = foeColor(colours.get(m.battle.winner), colours.get(m.battle.loser));
     const seed = roll(mix(m.battle.cell, m.battle.from, Math.round(m.battle.year * 10)), 2);
     const { born, until, minPx, arrowPx, fullPx, scale } = m;
     // Which way the army came in, for what stands and flies there.
